@@ -1,0 +1,532 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<bpmn:definitions xmlns:bpmn="http://www.omg.org/spec/BPMN/20100524/MODEL" xmlns:bpmndi="http://www.omg.org/spec/BPMN/20100524/DI" xmlns:dc="http://www.omg.org/spec/DD/20100524/DC" xmlns:di="http://www.omg.org/spec/DD/20100524/DI" id="Definitions_Fase2_Vagtbytte_Sygdom_TO_BE" targetNamespace="http://bpmn.io/schema/bpmn" exporter="Camunda Modeler" exporterVersion="5.51.1">
+  <bpmn:collaboration id="Collaboration_Fase2_Vagtbytte_TO_BE">
+    <bpmn:participant id="Participant_TheBodyShop_F2_TOBE" name="Vagtbytte, akut sygdom og vagtkommunikation (TO-BE)" processRef="Process_Fase2_Vagtbytte_TO_BE" />
+    <bpmn:participant id="Participant_PrivatKalender_F2" name="Privat kalender (Apple / Google)" />
+    <bpmn:messageFlow id="MsgFlow_KalenderSynk_F2" name="Opdateret vagt (kalendersynk)" sourceRef="Activity_SynkKalender_F2" targetRef="Participant_PrivatKalender_F2" />
+  </bpmn:collaboration>
+  <bpmn:process id="Process_Fase2_Vagtbytte_TO_BE" name="Vagtbytte, akut sygdom og vagtkommunikation (TO-BE)" isExecutable="false">
+    <bpmn:laneSet id="LaneSet_F2_TOBE">
+      <bpmn:lane id="Lane_Butiksmedarbejder_F2" name="Butiksmedarbejder (Fuldtid / Deltid 18+)">
+        <bpmn:flowNodeRef>StartEvent_Fase2_TOBE</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>Gateway_Aendringstype</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>Activity_OpretVagtbytte</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>Activity_MeldSygdom</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>EndEvent_IngenBytte_TOBE</bpmn:flowNodeRef>
+      </bpmn:lane>
+      <bpmn:lane id="Lane_Kollega_F2" name="Kollega / Øvrigt butiksteam">
+        <bpmn:flowNodeRef>Activity_OvertagAkut</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>BoundaryTimer_IngenAfloeser</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>Activity_BesvarVagtbytte</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>BoundaryTimer_IntetSvar_TOBE</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>Gateway_KollegaAccepterer</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>EndEvent_KollegaAfvist</bpmn:flowNodeRef>
+      </bpmn:lane>
+      <bpmn:lane id="Lane_Butikschef_F2" name="Butikschef">
+        <bpmn:flowNodeRef>Activity_FrigivVagt</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>EndEvent_IngenAfloeser</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>Activity_GodkendVagtAendring</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>Gateway_ChefGodkender</bpmn:flowNodeRef>
+      </bpmn:lane>
+      <bpmn:lane id="Lane_Vagtplansystem_F2" name="Vagtplansystem (SSOT &#38; Regelmotor)">
+        <bpmn:flowNodeRef>Activity_LogSygdom</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>Activity_HasteNotifikation</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>Activity_FiltrerKvalificerede</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>Activity_SendBytteNotif</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>Gateway_MergeTilKontrol</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>Activity_VerificerRegler_F2</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>Activity_SendAfvisning</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>EndEvent_Afvist_TOBE</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>Activity_OpdaterVagtplan</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>Gateway_AndSplit_F2</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>Activity_SendBekraeftelse_F2</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>Activity_SynkKalender_F2</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>Gateway_AndJoin_F2</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>EndEvent_VagtOpdateret_TOBE</bpmn:flowNodeRef>
+      </bpmn:lane>
+    </bpmn:laneSet>
+    <bpmn:startEvent id="StartEvent_Fase2_TOBE" name="Behov for vagtændring opstået">
+      <bpmn:outgoing>Flow_F2_01</bpmn:outgoing>
+    </bpmn:startEvent>
+    <bpmn:exclusiveGateway id="Gateway_Aendringstype" name="Vagtbytte eller akut sygdom?">
+      <bpmn:incoming>Flow_F2_01</bpmn:incoming>
+      <bpmn:outgoing>Flow_F2_Vagtbytte</bpmn:outgoing>
+      <bpmn:outgoing>Flow_F2_AkutSygdom</bpmn:outgoing>
+    </bpmn:exclusiveGateway>
+    <bpmn:userTask id="Activity_OpretVagtbytte" name="Opret vagtbytte (direkte / vagtbørs) i vagtchat">
+      <bpmn:incoming>Flow_F2_Vagtbytte</bpmn:incoming>
+      <bpmn:outgoing>Flow_F2_TilFiltrer</bpmn:outgoing>
+    </bpmn:userTask>
+    <bpmn:userTask id="Activity_MeldSygdom" name="Indmeld akut sygdom på vagt i app">
+      <bpmn:incoming>Flow_F2_AkutSygdom</bpmn:incoming>
+      <bpmn:outgoing>Flow_F2_TilLogSyg</bpmn:outgoing>
+    </bpmn:userTask>
+    <bpmn:serviceTask id="Activity_LogSygdom" name="Log sygemelding (SSOT) og notificér chef">
+      <bpmn:incoming>Flow_F2_TilLogSyg</bpmn:incoming>
+      <bpmn:outgoing>Flow_F2_TilFrigiv</bpmn:outgoing>
+    </bpmn:serviceTask>
+    <bpmn:userTask id="Activity_FrigivVagt" name="Frigiv akut ledig vagt med ét klik">
+      <bpmn:incoming>Flow_F2_TilFrigiv</bpmn:incoming>
+      <bpmn:outgoing>Flow_F2_TilHaste</bpmn:outgoing>
+    </bpmn:userTask>
+    <bpmn:serviceTask id="Activity_HasteNotifikation" name="Find kvalificerede afløsere og send hastebesked">
+      <bpmn:incoming>Flow_F2_TilHaste</bpmn:incoming>
+      <bpmn:outgoing>Flow_F2_TilOvertag</bpmn:outgoing>
+    </bpmn:serviceTask>
+    <bpmn:userTask id="Activity_OvertagAkut" name="Overtag akut ledig vagt med ét klik">
+      <bpmn:incoming>Flow_F2_TilOvertag</bpmn:incoming>
+      <bpmn:outgoing>Flow_F2_AkutMerge</bpmn:outgoing>
+    </bpmn:userTask>
+    <bpmn:boundaryEvent id="BoundaryTimer_IngenAfloeser" name="Ingen afløser i tide" attachedToRef="Activity_OvertagAkut">
+      <bpmn:outgoing>Flow_F2_TimeoutAkut</bpmn:outgoing>
+      <bpmn:timerEventDefinition id="TimerEventDef_F2_Akut" />
+    </bpmn:boundaryEvent>
+    <bpmn:endEvent id="EndEvent_IngenAfloeser" name="Eskaleret til chef – manuel dækning">
+      <bpmn:incoming>Flow_F2_TimeoutAkut</bpmn:incoming>
+    </bpmn:endEvent>
+    <bpmn:businessRuleTask id="Activity_FiltrerKvalificerede" name="Filtrér ledige og kvalificerede kolleger">
+      <bpmn:incoming>Flow_F2_TilFiltrer</bpmn:incoming>
+      <bpmn:outgoing>Flow_F2_TilBytteNotif</bpmn:outgoing>
+    </bpmn:businessRuleTask>
+    <bpmn:serviceTask id="Activity_SendBytteNotif" name="Send vagtbytte-notifikation med kontekstlink">
+      <bpmn:incoming>Flow_F2_TilBytteNotif</bpmn:incoming>
+      <bpmn:outgoing>Flow_F2_TilBesvar</bpmn:outgoing>
+    </bpmn:serviceTask>
+    <bpmn:userTask id="Activity_BesvarVagtbytte" name="Vurdér og acceptér vagtbytte i vagtchat">
+      <bpmn:incoming>Flow_F2_TilBesvar</bpmn:incoming>
+      <bpmn:outgoing>Flow_F2_TilKollegaGw</bpmn:outgoing>
+    </bpmn:userTask>
+    <bpmn:boundaryEvent id="BoundaryTimer_IntetSvar_TOBE" name="Frist udløbet / intet svar" attachedToRef="Activity_BesvarVagtbytte">
+      <bpmn:outgoing>Flow_F2_TimeoutBytte</bpmn:outgoing>
+      <bpmn:timerEventDefinition id="TimerEventDef_F2_Bytte" />
+    </bpmn:boundaryEvent>
+    <bpmn:endEvent id="EndEvent_IngenBytte_TOBE" name="Vagtbytte ikke gennemført">
+      <bpmn:incoming>Flow_F2_TimeoutBytte</bpmn:incoming>
+    </bpmn:endEvent>
+    <bpmn:exclusiveGateway id="Gateway_KollegaAccepterer" name="Kollega accepterer?">
+      <bpmn:incoming>Flow_F2_TilKollegaGw</bpmn:incoming>
+      <bpmn:outgoing>Flow_F2_KollegaNej</bpmn:outgoing>
+      <bpmn:outgoing>Flow_F2_KollegaJa</bpmn:outgoing>
+    </bpmn:exclusiveGateway>
+    <bpmn:endEvent id="EndEvent_KollegaAfvist" name="Vagtbytte afslået af kollega">
+      <bpmn:incoming>Flow_F2_KollegaNej</bpmn:incoming>
+    </bpmn:endEvent>
+    <bpmn:exclusiveGateway id="Gateway_MergeTilKontrol">
+      <bpmn:incoming>Flow_F2_KollegaJa</bpmn:incoming>
+      <bpmn:incoming>Flow_F2_AkutMerge</bpmn:incoming>
+      <bpmn:outgoing>Flow_F2_TilVerificer</bpmn:outgoing>
+    </bpmn:exclusiveGateway>
+    <bpmn:businessRuleTask id="Activity_VerificerRegler_F2" name="Validér lovregler og nøglekompetencer i realtid">
+      <bpmn:incoming>Flow_F2_TilVerificer</bpmn:incoming>
+      <bpmn:outgoing>Flow_F2_TilChefGodkend</bpmn:outgoing>
+      <bpmn:property id="Property_F2_Verificer" name="__targetRef_placeholder" />
+      <bpmn:dataInputAssociation id="DataInputAssoc_F2_Verificer">
+        <bpmn:sourceRef>DataStoreRef_SSOT_F2</bpmn:sourceRef>
+        <bpmn:targetRef>Property_F2_Verificer</bpmn:targetRef>
+      </bpmn:dataInputAssociation>
+    </bpmn:businessRuleTask>
+    <bpmn:userTask id="Activity_GodkendVagtAendring" name="Gennemse regelstatus og godkend med ét klik">
+      <bpmn:incoming>Flow_F2_TilChefGodkend</bpmn:incoming>
+      <bpmn:outgoing>Flow_F2_TilChefGw</bpmn:outgoing>
+    </bpmn:userTask>
+    <bpmn:exclusiveGateway id="Gateway_ChefGodkender" name="Godkendt af butikschef?">
+      <bpmn:incoming>Flow_F2_TilChefGw</bpmn:incoming>
+      <bpmn:outgoing>Flow_F2_ChefNej</bpmn:outgoing>
+      <bpmn:outgoing>Flow_F2_ChefJa</bpmn:outgoing>
+    </bpmn:exclusiveGateway>
+    <bpmn:serviceTask id="Activity_SendAfvisning" name="Notificér parter om afvisning">
+      <bpmn:incoming>Flow_F2_ChefNej</bpmn:incoming>
+      <bpmn:outgoing>Flow_F2_TilEndAfvist</bpmn:outgoing>
+    </bpmn:serviceTask>
+    <bpmn:endEvent id="EndEvent_Afvist_TOBE" name="Vagtændring afvist">
+      <bpmn:incoming>Flow_F2_TilEndAfvist</bpmn:incoming>
+    </bpmn:endEvent>
+    <bpmn:serviceTask id="Activity_OpdaterVagtplan" name="Opdatér vagtplan i database (SSOT)">
+      <bpmn:incoming>Flow_F2_ChefJa</bpmn:incoming>
+      <bpmn:outgoing>Flow_F2_TilAndSplit</bpmn:outgoing>
+      <bpmn:dataOutputAssociation id="DataOutputAssoc_F2_SSOT">
+        <bpmn:targetRef>DataStoreRef_SSOT_F2</bpmn:targetRef>
+      </bpmn:dataOutputAssociation>
+    </bpmn:serviceTask>
+    <bpmn:parallelGateway id="Gateway_AndSplit_F2">
+      <bpmn:incoming>Flow_F2_TilAndSplit</bpmn:incoming>
+      <bpmn:outgoing>Flow_F2_Push</bpmn:outgoing>
+      <bpmn:outgoing>Flow_F2_Synk</bpmn:outgoing>
+    </bpmn:parallelGateway>
+    <bpmn:serviceTask id="Activity_SendBekraeftelse_F2" name="Udsend push-bekræftelse i app">
+      <bpmn:incoming>Flow_F2_Push</bpmn:incoming>
+      <bpmn:outgoing>Flow_F2_PushJoin</bpmn:outgoing>
+    </bpmn:serviceTask>
+    <bpmn:serviceTask id="Activity_SynkKalender_F2" name="Synkronisér ændret vagt til privat kalender">
+      <bpmn:incoming>Flow_F2_Synk</bpmn:incoming>
+      <bpmn:outgoing>Flow_F2_SynkJoin</bpmn:outgoing>
+    </bpmn:serviceTask>
+    <bpmn:parallelGateway id="Gateway_AndJoin_F2">
+      <bpmn:incoming>Flow_F2_PushJoin</bpmn:incoming>
+      <bpmn:incoming>Flow_F2_SynkJoin</bpmn:incoming>
+      <bpmn:outgoing>Flow_F2_TilEndOpdateret</bpmn:outgoing>
+    </bpmn:parallelGateway>
+    <bpmn:endEvent id="EndEvent_VagtOpdateret_TOBE" name="Vagtændring godkendt og opdateret">
+      <bpmn:incoming>Flow_F2_TilEndOpdateret</bpmn:incoming>
+    </bpmn:endEvent>
+    <bpmn:dataStoreReference id="DataStoreRef_SSOT_F2" name="Vagtplansystem DB (SSOT: vagter, regler, kompetencer &#38; vagtchat)" />
+    <bpmn:sequenceFlow id="Flow_F2_01" sourceRef="StartEvent_Fase2_TOBE" targetRef="Gateway_Aendringstype" />
+    <bpmn:sequenceFlow id="Flow_F2_Vagtbytte" name="Vagtbytte" sourceRef="Gateway_Aendringstype" targetRef="Activity_OpretVagtbytte" />
+    <bpmn:sequenceFlow id="Flow_F2_AkutSygdom" name="Akut sygdom" sourceRef="Gateway_Aendringstype" targetRef="Activity_MeldSygdom" />
+    <bpmn:sequenceFlow id="Flow_F2_TilLogSyg" sourceRef="Activity_MeldSygdom" targetRef="Activity_LogSygdom" />
+    <bpmn:sequenceFlow id="Flow_F2_TilFrigiv" sourceRef="Activity_LogSygdom" targetRef="Activity_FrigivVagt" />
+    <bpmn:sequenceFlow id="Flow_F2_TilHaste" sourceRef="Activity_FrigivVagt" targetRef="Activity_HasteNotifikation" />
+    <bpmn:sequenceFlow id="Flow_F2_TilOvertag" sourceRef="Activity_HasteNotifikation" targetRef="Activity_OvertagAkut" />
+    <bpmn:sequenceFlow id="Flow_F2_TimeoutAkut" sourceRef="BoundaryTimer_IngenAfloeser" targetRef="EndEvent_IngenAfloeser" />
+    <bpmn:sequenceFlow id="Flow_F2_AkutMerge" sourceRef="Activity_OvertagAkut" targetRef="Gateway_MergeTilKontrol" />
+    <bpmn:sequenceFlow id="Flow_F2_TilFiltrer" sourceRef="Activity_OpretVagtbytte" targetRef="Activity_FiltrerKvalificerede" />
+    <bpmn:sequenceFlow id="Flow_F2_TilBytteNotif" sourceRef="Activity_FiltrerKvalificerede" targetRef="Activity_SendBytteNotif" />
+    <bpmn:sequenceFlow id="Flow_F2_TilBesvar" sourceRef="Activity_SendBytteNotif" targetRef="Activity_BesvarVagtbytte" />
+    <bpmn:sequenceFlow id="Flow_F2_TimeoutBytte" sourceRef="BoundaryTimer_IntetSvar_TOBE" targetRef="EndEvent_IngenBytte_TOBE" />
+    <bpmn:sequenceFlow id="Flow_F2_TilKollegaGw" sourceRef="Activity_BesvarVagtbytte" targetRef="Gateway_KollegaAccepterer" />
+    <bpmn:sequenceFlow id="Flow_F2_KollegaNej" name="Nej" sourceRef="Gateway_KollegaAccepterer" targetRef="EndEvent_KollegaAfvist" />
+    <bpmn:sequenceFlow id="Flow_F2_KollegaJa" name="Ja" sourceRef="Gateway_KollegaAccepterer" targetRef="Gateway_MergeTilKontrol" />
+    <bpmn:sequenceFlow id="Flow_F2_TilVerificer" sourceRef="Gateway_MergeTilKontrol" targetRef="Activity_VerificerRegler_F2" />
+    <bpmn:sequenceFlow id="Flow_F2_TilChefGodkend" sourceRef="Activity_VerificerRegler_F2" targetRef="Activity_GodkendVagtAendring" />
+    <bpmn:sequenceFlow id="Flow_F2_TilChefGw" sourceRef="Activity_GodkendVagtAendring" targetRef="Gateway_ChefGodkender" />
+    <bpmn:sequenceFlow id="Flow_F2_ChefNej" name="Nej" sourceRef="Gateway_ChefGodkender" targetRef="Activity_SendAfvisning" />
+    <bpmn:sequenceFlow id="Flow_F2_TilEndAfvist" sourceRef="Activity_SendAfvisning" targetRef="EndEvent_Afvist_TOBE" />
+    <bpmn:sequenceFlow id="Flow_F2_ChefJa" name="Ja" sourceRef="Gateway_ChefGodkender" targetRef="Activity_OpdaterVagtplan" />
+    <bpmn:sequenceFlow id="Flow_F2_TilAndSplit" sourceRef="Activity_OpdaterVagtplan" targetRef="Gateway_AndSplit_F2" />
+    <bpmn:sequenceFlow id="Flow_F2_Push" sourceRef="Gateway_AndSplit_F2" targetRef="Activity_SendBekraeftelse_F2" />
+    <bpmn:sequenceFlow id="Flow_F2_Synk" sourceRef="Gateway_AndSplit_F2" targetRef="Activity_SynkKalender_F2" />
+    <bpmn:sequenceFlow id="Flow_F2_PushJoin" sourceRef="Activity_SendBekraeftelse_F2" targetRef="Gateway_AndJoin_F2" />
+    <bpmn:sequenceFlow id="Flow_F2_SynkJoin" sourceRef="Activity_SynkKalender_F2" targetRef="Gateway_AndJoin_F2" />
+    <bpmn:sequenceFlow id="Flow_F2_TilEndOpdateret" sourceRef="Gateway_AndJoin_F2" targetRef="EndEvent_VagtOpdateret_TOBE" />
+  </bpmn:process>
+  <bpmndi:BPMNDiagram id="BPMNDiagram_F2_TOBE">
+    <bpmndi:BPMNPlane id="BPMNPlane_F2_TOBE" bpmnElement="Collaboration_Fase2_Vagtbytte_TO_BE">
+      <bpmndi:BPMNShape id="Participant_TheBodyShop_F2_TOBE_di" bpmnElement="Participant_TheBodyShop_F2_TOBE" isHorizontal="true">
+        <dc:Bounds x="160" y="60" width="2520" height="980" />
+        <bpmndi:BPMNLabel />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Lane_Butiksmedarbejder_F2_di" bpmnElement="Lane_Butiksmedarbejder_F2" isHorizontal="true">
+        <dc:Bounds x="190" y="60" width="2490" height="220" />
+        <bpmndi:BPMNLabel />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Lane_Kollega_F2_di" bpmnElement="Lane_Kollega_F2" isHorizontal="true">
+        <dc:Bounds x="190" y="280" width="2490" height="230" />
+        <bpmndi:BPMNLabel />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Lane_Butikschef_F2_di" bpmnElement="Lane_Butikschef_F2" isHorizontal="true">
+        <dc:Bounds x="190" y="510" width="2490" height="200" />
+        <bpmndi:BPMNLabel />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Lane_Vagtplansystem_F2_di" bpmnElement="Lane_Vagtplansystem_F2" isHorizontal="true">
+        <dc:Bounds x="190" y="710" width="2490" height="330" />
+        <bpmndi:BPMNLabel />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Participant_PrivatKalender_F2_di" bpmnElement="Participant_PrivatKalender_F2" isHorizontal="true">
+        <dc:Bounds x="160" y="1105" width="2520" height="80" />
+        <bpmndi:BPMNLabel />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="StartEvent_Fase2_TOBE_di" bpmnElement="StartEvent_Fase2_TOBE">
+        <dc:Bounds x="242" y="152" width="36" height="36" />
+        <bpmndi:BPMNLabel>
+          <dc:Bounds x="216" y="196" width="88" height="27" />
+        </bpmndi:BPMNLabel>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Gateway_Aendringstype_di" bpmnElement="Gateway_Aendringstype" isMarkerVisible="true">
+        <dc:Bounds x="335" y="145" width="50" height="50" />
+        <bpmndi:BPMNLabel>
+          <dc:Bounds x="275" y="102" width="82" height="27" />
+        </bpmndi:BPMNLabel>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Activity_OpretVagtbytte_di" bpmnElement="Activity_OpretVagtbytte">
+        <dc:Bounds x="445" y="78" width="165" height="76" />
+        <bpmndi:BPMNLabel />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Activity_MeldSygdom_di" bpmnElement="Activity_MeldSygdom">
+        <dc:Bounds x="445" y="184" width="165" height="76" />
+        <bpmndi:BPMNLabel />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Activity_LogSygdom_di" bpmnElement="Activity_LogSygdom">
+        <dc:Bounds x="445" y="885" width="165" height="76" />
+        <bpmndi:BPMNLabel />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Activity_FrigivVagt_di" bpmnElement="Activity_FrigivVagt">
+        <dc:Bounds x="660" y="570" width="150" height="80" />
+        <bpmndi:BPMNLabel />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Activity_HasteNotifikation_di" bpmnElement="Activity_HasteNotifikation">
+        <dc:Bounds x="660" y="885" width="150" height="76" />
+        <bpmndi:BPMNLabel />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Activity_OvertagAkut_di" bpmnElement="Activity_OvertagAkut">
+        <dc:Bounds x="865" y="400" width="160" height="80" />
+        <bpmndi:BPMNLabel />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="BoundaryTimer_IngenAfloeser_di" bpmnElement="BoundaryTimer_IngenAfloeser">
+        <dc:Bounds x="967" y="462" width="36" height="36" />
+        <bpmndi:BPMNLabel>
+          <dc:Bounds x="880" y="488" width="82" height="27" />
+        </bpmndi:BPMNLabel>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="EndEvent_IngenAfloeser_di" bpmnElement="EndEvent_IngenAfloeser">
+        <dc:Bounds x="967" y="592" width="36" height="36" />
+        <bpmndi:BPMNLabel>
+          <dc:Bounds x="935" y="636" width="100" height="40" />
+        </bpmndi:BPMNLabel>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Activity_FiltrerKvalificerede_di" bpmnElement="Activity_FiltrerKvalificerede">
+        <dc:Bounds x="1080" y="750" width="155" height="80" />
+        <bpmndi:BPMNLabel />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Activity_SendBytteNotif_di" bpmnElement="Activity_SendBytteNotif">
+        <dc:Bounds x="1275" y="750" width="155" height="80" />
+        <bpmndi:BPMNLabel />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Activity_BesvarVagtbytte_di" bpmnElement="Activity_BesvarVagtbytte">
+        <dc:Bounds x="1275" y="305" width="155" height="80" />
+        <bpmndi:BPMNLabel />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="BoundaryTimer_IntetSvar_TOBE_di" bpmnElement="BoundaryTimer_IntetSvar_TOBE">
+        <dc:Bounds x="1377" y="287" width="36" height="36" />
+        <bpmndi:BPMNLabel>
+          <dc:Bounds x="1418" y="284" width="84" height="27" />
+        </bpmndi:BPMNLabel>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="EndEvent_IngenBytte_TOBE_di" bpmnElement="EndEvent_IngenBytte_TOBE">
+        <dc:Bounds x="1377" y="152" width="36" height="36" />
+        <bpmndi:BPMNLabel>
+          <dc:Bounds x="1354" y="114" width="82" height="27" />
+        </bpmndi:BPMNLabel>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Gateway_KollegaAccepterer_di" bpmnElement="Gateway_KollegaAccepterer" isMarkerVisible="true">
+        <dc:Bounds x="1475" y="320" width="50" height="50" />
+        <bpmndi:BPMNLabel>
+          <dc:Bounds x="1464" y="288" width="72" height="27" />
+        </bpmndi:BPMNLabel>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="EndEvent_KollegaAfvist_di" bpmnElement="EndEvent_KollegaAfvist">
+        <dc:Bounds x="1482" y="427" width="36" height="36" />
+        <bpmndi:BPMNLabel>
+          <dc:Bounds x="1456" y="470" width="88" height="27" />
+        </bpmndi:BPMNLabel>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Gateway_MergeTilKontrol_di" bpmnElement="Gateway_MergeTilKontrol" isMarkerVisible="true">
+        <dc:Bounds x="1555" y="765" width="50" height="50" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Activity_VerificerRegler_F2_di" bpmnElement="Activity_VerificerRegler_F2">
+        <dc:Bounds x="1645" y="750" width="155" height="80" />
+        <bpmndi:BPMNLabel />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="DataStoreRef_SSOT_F2_di" bpmnElement="DataStoreRef_SSOT_F2">
+        <dc:Bounds x="1697" y="898" width="50" height="50" />
+        <bpmndi:BPMNLabel>
+          <dc:Bounds x="1612" y="954" width="165" height="40" />
+        </bpmndi:BPMNLabel>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Activity_GodkendVagtAendring_di" bpmnElement="Activity_GodkendVagtAendring">
+        <dc:Bounds x="1645" y="570" width="155" height="80" />
+        <bpmndi:BPMNLabel />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Gateway_ChefGodkender_di" bpmnElement="Gateway_ChefGodkender" isMarkerVisible="true">
+        <dc:Bounds x="1845" y="585" width="50" height="50" />
+        <bpmndi:BPMNLabel>
+          <dc:Bounds x="1834" y="544" width="72" height="27" />
+        </bpmndi:BPMNLabel>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Activity_SendAfvisning_di" bpmnElement="Activity_SendAfvisning">
+        <dc:Bounds x="1800" y="885" width="140" height="76" />
+        <bpmndi:BPMNLabel />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="EndEvent_Afvist_TOBE_di" bpmnElement="EndEvent_Afvist_TOBE">
+        <dc:Bounds x="1972" y="905" width="36" height="36" />
+        <bpmndi:BPMNLabel>
+          <dc:Bounds x="1950" y="948" width="80" height="27" />
+        </bpmndi:BPMNLabel>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Activity_OpdaterVagtplan_di" bpmnElement="Activity_OpdaterVagtplan">
+        <dc:Bounds x="2035" y="750" width="150" height="80" />
+        <bpmndi:BPMNLabel />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Gateway_AndSplit_F2_di" bpmnElement="Gateway_AndSplit_F2">
+        <dc:Bounds x="2225" y="765" width="50" height="50" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Activity_SendBekraeftelse_F2_di" bpmnElement="Activity_SendBekraeftelse_F2">
+        <dc:Bounds x="2315" y="750" width="150" height="80" />
+        <bpmndi:BPMNLabel />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Activity_SynkKalender_F2_di" bpmnElement="Activity_SynkKalender_F2">
+        <dc:Bounds x="2315" y="885" width="150" height="80" />
+        <bpmndi:BPMNLabel />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Gateway_AndJoin_F2_di" bpmnElement="Gateway_AndJoin_F2">
+        <dc:Bounds x="2505" y="765" width="50" height="50" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="EndEvent_VagtOpdateret_TOBE_di" bpmnElement="EndEvent_VagtOpdateret_TOBE">
+        <dc:Bounds x="2597" y="772" width="36" height="36" />
+        <bpmndi:BPMNLabel>
+          <dc:Bounds x="2568" y="816" width="94" height="40" />
+        </bpmndi:BPMNLabel>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNEdge id="Flow_F2_01_di" bpmnElement="Flow_F2_01">
+        <di:waypoint x="278" y="170" />
+        <di:waypoint x="335" y="170" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Flow_F2_Vagtbytte_di" bpmnElement="Flow_F2_Vagtbytte">
+        <di:waypoint x="360" y="145" />
+        <di:waypoint x="360" y="116" />
+        <di:waypoint x="445" y="116" />
+        <bpmndi:BPMNLabel>
+          <dc:Bounds x="376" y="98" width="48" height="14" />
+        </bpmndi:BPMNLabel>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Flow_F2_AkutSygdom_di" bpmnElement="Flow_F2_AkutSygdom">
+        <di:waypoint x="360" y="195" />
+        <di:waypoint x="360" y="222" />
+        <di:waypoint x="445" y="222" />
+        <bpmndi:BPMNLabel>
+          <dc:Bounds x="369" y="228" width="66" height="14" />
+        </bpmndi:BPMNLabel>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Flow_F2_TilLogSyg_di" bpmnElement="Flow_F2_TilLogSyg">
+        <di:waypoint x="527" y="260" />
+        <di:waypoint x="527" y="885" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Flow_F2_TilFrigiv_di" bpmnElement="Flow_F2_TilFrigiv">
+        <di:waypoint x="610" y="923" />
+        <di:waypoint x="635" y="923" />
+        <di:waypoint x="635" y="610" />
+        <di:waypoint x="660" y="610" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Flow_F2_TilHaste_di" bpmnElement="Flow_F2_TilHaste">
+        <di:waypoint x="735" y="650" />
+        <di:waypoint x="735" y="885" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Flow_F2_TilOvertag_di" bpmnElement="Flow_F2_TilOvertag">
+        <di:waypoint x="810" y="923" />
+        <di:waypoint x="838" y="923" />
+        <di:waypoint x="838" y="440" />
+        <di:waypoint x="865" y="440" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Flow_F2_TimeoutAkut_di" bpmnElement="Flow_F2_TimeoutAkut">
+        <di:waypoint x="985" y="498" />
+        <di:waypoint x="985" y="592" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Flow_F2_AkutMerge_di" bpmnElement="Flow_F2_AkutMerge">
+        <di:waypoint x="1025" y="440" />
+        <di:waypoint x="1050" y="440" />
+        <di:waypoint x="1050" y="923" />
+        <di:waypoint x="1580" y="923" />
+        <di:waypoint x="1580" y="815" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Flow_F2_TilFiltrer_di" bpmnElement="Flow_F2_TilFiltrer">
+        <di:waypoint x="610" y="116" />
+        <di:waypoint x="1157" y="116" />
+        <di:waypoint x="1157" y="750" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Flow_F2_TilBytteNotif_di" bpmnElement="Flow_F2_TilBytteNotif">
+        <di:waypoint x="1235" y="790" />
+        <di:waypoint x="1275" y="790" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Flow_F2_TilBesvar_di" bpmnElement="Flow_F2_TilBesvar">
+        <di:waypoint x="1352" y="750" />
+        <di:waypoint x="1352" y="385" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Flow_F2_TimeoutBytte_di" bpmnElement="Flow_F2_TimeoutBytte">
+        <di:waypoint x="1395" y="287" />
+        <di:waypoint x="1395" y="188" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Flow_F2_TilKollegaGw_di" bpmnElement="Flow_F2_TilKollegaGw">
+        <di:waypoint x="1430" y="345" />
+        <di:waypoint x="1475" y="345" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Flow_F2_KollegaNej_di" bpmnElement="Flow_F2_KollegaNej">
+        <di:waypoint x="1500" y="370" />
+        <di:waypoint x="1500" y="427" />
+        <bpmndi:BPMNLabel>
+          <dc:Bounds x="1508" y="390" width="20" height="14" />
+        </bpmndi:BPMNLabel>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Flow_F2_KollegaJa_di" bpmnElement="Flow_F2_KollegaJa">
+        <di:waypoint x="1525" y="345" />
+        <di:waypoint x="1580" y="345" />
+        <di:waypoint x="1580" y="765" />
+        <bpmndi:BPMNLabel>
+          <dc:Bounds x="1546" y="327" width="15" height="14" />
+        </bpmndi:BPMNLabel>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Flow_F2_TilVerificer_di" bpmnElement="Flow_F2_TilVerificer">
+        <di:waypoint x="1605" y="790" />
+        <di:waypoint x="1645" y="790" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Flow_F2_TilChefGodkend_di" bpmnElement="Flow_F2_TilChefGodkend">
+        <di:waypoint x="1722" y="750" />
+        <di:waypoint x="1722" y="650" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Flow_F2_TilChefGw_di" bpmnElement="Flow_F2_TilChefGw">
+        <di:waypoint x="1800" y="610" />
+        <di:waypoint x="1845" y="610" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Flow_F2_ChefNej_di" bpmnElement="Flow_F2_ChefNej">
+        <di:waypoint x="1870" y="635" />
+        <di:waypoint x="1870" y="885" />
+        <bpmndi:BPMNLabel>
+          <dc:Bounds x="1878" y="662" width="20" height="14" />
+        </bpmndi:BPMNLabel>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Flow_F2_TilEndAfvist_di" bpmnElement="Flow_F2_TilEndAfvist">
+        <di:waypoint x="1940" y="923" />
+        <di:waypoint x="1972" y="923" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Flow_F2_ChefJa_di" bpmnElement="Flow_F2_ChefJa">
+        <di:waypoint x="1895" y="610" />
+        <di:waypoint x="2110" y="610" />
+        <di:waypoint x="2110" y="750" />
+        <bpmndi:BPMNLabel>
+          <dc:Bounds x="1992" y="592" width="15" height="14" />
+        </bpmndi:BPMNLabel>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Flow_F2_TilAndSplit_di" bpmnElement="Flow_F2_TilAndSplit">
+        <di:waypoint x="2185" y="790" />
+        <di:waypoint x="2225" y="790" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Flow_F2_Push_di" bpmnElement="Flow_F2_Push">
+        <di:waypoint x="2275" y="790" />
+        <di:waypoint x="2315" y="790" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Flow_F2_Synk_di" bpmnElement="Flow_F2_Synk">
+        <di:waypoint x="2250" y="815" />
+        <di:waypoint x="2250" y="925" />
+        <di:waypoint x="2315" y="925" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Flow_F2_PushJoin_di" bpmnElement="Flow_F2_PushJoin">
+        <di:waypoint x="2465" y="790" />
+        <di:waypoint x="2505" y="790" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Flow_F2_SynkJoin_di" bpmnElement="Flow_F2_SynkJoin">
+        <di:waypoint x="2465" y="925" />
+        <di:waypoint x="2530" y="925" />
+        <di:waypoint x="2530" y="815" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Flow_F2_TilEndOpdateret_di" bpmnElement="Flow_F2_TilEndOpdateret">
+        <di:waypoint x="2555" y="790" />
+        <di:waypoint x="2597" y="790" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="DataInputAssoc_F2_Verificer_di" bpmnElement="DataInputAssoc_F2_Verificer">
+        <di:waypoint x="1722" y="898" />
+        <di:waypoint x="1722" y="830" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="DataOutputAssoc_F2_SSOT_di" bpmnElement="DataOutputAssoc_F2_SSOT">
+        <di:waypoint x="2110" y="830" />
+        <di:waypoint x="2110" y="1012" />
+        <di:waypoint x="1722" y="1012" />
+        <di:waypoint x="1722" y="948" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="MsgFlow_KalenderSynk_F2_di" bpmnElement="MsgFlow_KalenderSynk_F2">
+        <di:waypoint x="2390" y="965" />
+        <di:waypoint x="2390" y="1105" />
+        <bpmndi:BPMNLabel>
+          <dc:Bounds x="2398" y="1050" width="120" height="27" />
+        </bpmndi:BPMNLabel>
+      </bpmndi:BPMNEdge>
+    </bpmndi:BPMNPlane>
+  </bpmndi:BPMNDiagram>
+</bpmn:definitions>

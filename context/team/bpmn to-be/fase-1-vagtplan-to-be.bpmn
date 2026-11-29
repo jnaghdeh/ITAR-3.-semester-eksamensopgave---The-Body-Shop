@@ -1,0 +1,364 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<bpmn:definitions xmlns:bpmn="http://www.omg.org/spec/BPMN/20100524/MODEL" xmlns:bpmndi="http://www.omg.org/spec/BPMN/20100524/DI" xmlns:dc="http://www.omg.org/spec/DD/20100524/DC" xmlns:di="http://www.omg.org/spec/DD/20100524/DI" id="Definitions_Fase1_Vagtplan_TO_BE" targetNamespace="http://bpmn.io/schema/bpmn" exporter="Camunda Modeler" exporterVersion="5.51.1">
+  <bpmn:dataStore id="DataStore_SSOT_F1" name="Vagtplansystem DB (SSOT)" />
+  <bpmn:collaboration id="Collaboration_Fase1_Vagtplan_TO_BE">
+    <bpmn:participant id="Participant_TheBodyShop_F1_TOBE" name="Udarbejdelse og udgivelse af vagtplan (TO-BE)" processRef="Process_Fase1_Vagtplan_TO_BE" />
+    <bpmn:participant id="Participant_PrivatKalender_F1" name="Privat kalender (Apple / Google)" />
+    <bpmn:messageFlow id="MsgFlow_KalenderSynk_F1" name="Synkroniserede vagter (kalendersynk)" sourceRef="Activity_SynkKalender_F1" targetRef="Participant_PrivatKalender_F1" />
+  </bpmn:collaboration>
+  <bpmn:process id="Process_Fase1_Vagtplan_TO_BE" name="Udarbejdelse og udgivelse af vagtplan (TO-BE)" isExecutable="false">
+    <bpmn:laneSet id="LaneSet_F1_TOBE">
+      <bpmn:lane id="Lane_Butiksmedarbejder_F1" name="Butiksmedarbejder (Fuldtid / Deltid 18+)">
+        <bpmn:flowNodeRef>Activity_IndmeldUtilgaengelighed</bpmn:flowNodeRef>
+      </bpmn:lane>
+      <bpmn:lane id="Lane_Butikschef_F1" name="Butikschef">
+        <bpmn:flowNodeRef>StartEvent_Fase1_TOBE</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>Activity_AabnPeriode</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>Event_DeadlineUdloebet</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>Gateway_MergeKladde</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>Activity_UdarbejdKladde</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>Activity_UdgivVagtplan</bpmn:flowNodeRef>
+      </bpmn:lane>
+      <bpmn:lane id="Lane_Vagtplansystem_F1" name="Vagtplansystem (SSOT &#38; Regelmotor)">
+        <bpmn:flowNodeRef>Activity_SendOenskeNotifikation</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>Activity_AutoRegelkontrol</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>Gateway_Regelbrud_TOBE</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>Activity_VisAdvarsel</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>Activity_OpdaterSSOT_F1</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>Gateway_AndSplit_F1</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>Activity_SendPushPlan</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>Activity_SynkKalender_F1</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>Gateway_AndJoin_F1</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>EndEvent_PlanUdgivet_TOBE</bpmn:flowNodeRef>
+      </bpmn:lane>
+    </bpmn:laneSet>
+    <bpmn:startEvent id="StartEvent_Fase1_TOBE" name="Planlægningsperiode startet (min. 4 uger før)">
+      <bpmn:outgoing>Flow_F1_01</bpmn:outgoing>
+      <bpmn:timerEventDefinition id="TimerEventDef_F1_Start" />
+    </bpmn:startEvent>
+    <bpmn:userTask id="Activity_AabnPeriode" name="Åbn periode for utilgængelighed og ferieønsker">
+      <bpmn:incoming>Flow_F1_01</bpmn:incoming>
+      <bpmn:outgoing>Flow_F1_02</bpmn:outgoing>
+    </bpmn:userTask>
+    <bpmn:serviceTask id="Activity_SendOenskeNotifikation" name="Udsend push-notifikation om ønske-deadline">
+      <bpmn:incoming>Flow_F1_02</bpmn:incoming>
+      <bpmn:outgoing>Flow_F1_03</bpmn:outgoing>
+    </bpmn:serviceTask>
+    <bpmn:userTask id="Activity_IndmeldUtilgaengelighed" name="Indmeld utilgængelighed og ferieønsker i app">
+      <bpmn:incoming>Flow_F1_03</bpmn:incoming>
+      <bpmn:outgoing>Flow_F1_04</bpmn:outgoing>
+    </bpmn:userTask>
+    <bpmn:intermediateCatchEvent id="Event_DeadlineUdloebet" name="Deadline for ønsker udløbet">
+      <bpmn:incoming>Flow_F1_04</bpmn:incoming>
+      <bpmn:outgoing>Flow_F1_05</bpmn:outgoing>
+      <bpmn:timerEventDefinition id="TimerEventDef_F1_Deadline" />
+    </bpmn:intermediateCatchEvent>
+    <bpmn:exclusiveGateway id="Gateway_MergeKladde">
+      <bpmn:incoming>Flow_F1_05</bpmn:incoming>
+      <bpmn:incoming>Flow_F1_Rework</bpmn:incoming>
+      <bpmn:outgoing>Flow_F1_06</bpmn:outgoing>
+    </bpmn:exclusiveGateway>
+    <bpmn:userTask id="Activity_UdarbejdKladde" name="Udarbejd vagtplankladde via skabelon og budget">
+      <bpmn:incoming>Flow_F1_06</bpmn:incoming>
+      <bpmn:outgoing>Flow_F1_07</bpmn:outgoing>
+      <bpmn:dataOutputAssociation id="DataOutputAssoc_Kladde">
+        <bpmn:targetRef>DataObjectRef_Vagtplankladde</bpmn:targetRef>
+      </bpmn:dataOutputAssociation>
+    </bpmn:userTask>
+    <bpmn:businessRuleTask id="Activity_AutoRegelkontrol" name="Kontrollér arbejdstidsregler og kompetencekrav">
+      <bpmn:incoming>Flow_F1_07</bpmn:incoming>
+      <bpmn:outgoing>Flow_F1_08</bpmn:outgoing>
+      <bpmn:property id="Property_F1_Regelkontrol" name="__targetRef_placeholder" />
+      <bpmn:dataInputAssociation id="DataInputAssoc_F1_Regelkontrol">
+        <bpmn:sourceRef>DataStoreRef_Regler_F1</bpmn:sourceRef>
+        <bpmn:targetRef>Property_F1_Regelkontrol</bpmn:targetRef>
+      </bpmn:dataInputAssociation>
+    </bpmn:businessRuleTask>
+    <bpmn:exclusiveGateway id="Gateway_Regelbrud_TOBE" name="Regel- eller kompetencebrud?">
+      <bpmn:incoming>Flow_F1_08</bpmn:incoming>
+      <bpmn:outgoing>Flow_F1_Ja</bpmn:outgoing>
+      <bpmn:outgoing>Flow_F1_Nej</bpmn:outgoing>
+    </bpmn:exclusiveGateway>
+    <bpmn:serviceTask id="Activity_VisAdvarsel" name="Vis realtidsadvarsel og blokér udgivelse">
+      <bpmn:incoming>Flow_F1_Ja</bpmn:incoming>
+      <bpmn:outgoing>Flow_F1_Rework</bpmn:outgoing>
+    </bpmn:serviceTask>
+    <bpmn:userTask id="Activity_UdgivVagtplan" name="Godkend og udgiv vagtplan">
+      <bpmn:incoming>Flow_F1_Nej</bpmn:incoming>
+      <bpmn:outgoing>Flow_F1_09</bpmn:outgoing>
+    </bpmn:userTask>
+    <bpmn:serviceTask id="Activity_OpdaterSSOT_F1" name="Gem udgivet vagtplan i database (SSOT)">
+      <bpmn:incoming>Flow_F1_09</bpmn:incoming>
+      <bpmn:outgoing>Flow_F1_10</bpmn:outgoing>
+      <bpmn:dataOutputAssociation id="DataOutputAssoc_F1_SSOT">
+        <bpmn:targetRef>DataStoreRef_SSOT_F1</bpmn:targetRef>
+      </bpmn:dataOutputAssociation>
+    </bpmn:serviceTask>
+    <bpmn:parallelGateway id="Gateway_AndSplit_F1">
+      <bpmn:incoming>Flow_F1_10</bpmn:incoming>
+      <bpmn:outgoing>Flow_F1_Push</bpmn:outgoing>
+      <bpmn:outgoing>Flow_F1_Synk</bpmn:outgoing>
+    </bpmn:parallelGateway>
+    <bpmn:serviceTask id="Activity_SendPushPlan" name="Udsend push-notifikation om ny vagtplan">
+      <bpmn:incoming>Flow_F1_Push</bpmn:incoming>
+      <bpmn:outgoing>Flow_F1_PushJoin</bpmn:outgoing>
+    </bpmn:serviceTask>
+    <bpmn:serviceTask id="Activity_SynkKalender_F1" name="Synkronisér vagter til privat kalender">
+      <bpmn:incoming>Flow_F1_Synk</bpmn:incoming>
+      <bpmn:outgoing>Flow_F1_SynkJoin</bpmn:outgoing>
+    </bpmn:serviceTask>
+    <bpmn:parallelGateway id="Gateway_AndJoin_F1">
+      <bpmn:incoming>Flow_F1_PushJoin</bpmn:incoming>
+      <bpmn:incoming>Flow_F1_SynkJoin</bpmn:incoming>
+      <bpmn:outgoing>Flow_F1_11</bpmn:outgoing>
+    </bpmn:parallelGateway>
+    <bpmn:endEvent id="EndEvent_PlanUdgivet_TOBE" name="Vagtplan udgivet og synkroniseret">
+      <bpmn:incoming>Flow_F1_11</bpmn:incoming>
+    </bpmn:endEvent>
+    <bpmn:dataObject id="DataObject_Vagtplankladde" />
+    <bpmn:dataObjectReference id="DataObjectRef_Vagtplankladde" name="Vagtplankladde (kladdetilstand)" dataObjectRef="DataObject_Vagtplankladde" />
+    <bpmn:dataStoreReference id="DataStoreRef_Regler_F1" name="SSOT DB: 11t/48t/fridøgn, ønsker &#38; kompetencer" dataStoreRef="DataStore_SSOT_F1" />
+    <bpmn:dataStoreReference id="DataStoreRef_SSOT_F1" name="Vagtplansystem DB (SSOT – udgivet vagtplan)" dataStoreRef="DataStore_SSOT_F1" />
+    <bpmn:sequenceFlow id="Flow_F1_01" sourceRef="StartEvent_Fase1_TOBE" targetRef="Activity_AabnPeriode" />
+    <bpmn:sequenceFlow id="Flow_F1_02" sourceRef="Activity_AabnPeriode" targetRef="Activity_SendOenskeNotifikation" />
+    <bpmn:sequenceFlow id="Flow_F1_03" sourceRef="Activity_SendOenskeNotifikation" targetRef="Activity_IndmeldUtilgaengelighed" />
+    <bpmn:sequenceFlow id="Flow_F1_04" sourceRef="Activity_IndmeldUtilgaengelighed" targetRef="Event_DeadlineUdloebet" />
+    <bpmn:sequenceFlow id="Flow_F1_05" sourceRef="Event_DeadlineUdloebet" targetRef="Gateway_MergeKladde" />
+    <bpmn:sequenceFlow id="Flow_F1_06" sourceRef="Gateway_MergeKladde" targetRef="Activity_UdarbejdKladde" />
+    <bpmn:sequenceFlow id="Flow_F1_07" sourceRef="Activity_UdarbejdKladde" targetRef="Activity_AutoRegelkontrol" />
+    <bpmn:sequenceFlow id="Flow_F1_08" sourceRef="Activity_AutoRegelkontrol" targetRef="Gateway_Regelbrud_TOBE" />
+    <bpmn:sequenceFlow id="Flow_F1_Ja" name="Ja" sourceRef="Gateway_Regelbrud_TOBE" targetRef="Activity_VisAdvarsel" />
+    <bpmn:sequenceFlow id="Flow_F1_Rework" sourceRef="Activity_VisAdvarsel" targetRef="Gateway_MergeKladde" />
+    <bpmn:sequenceFlow id="Flow_F1_Nej" name="Nej" sourceRef="Gateway_Regelbrud_TOBE" targetRef="Activity_UdgivVagtplan" />
+    <bpmn:sequenceFlow id="Flow_F1_09" sourceRef="Activity_UdgivVagtplan" targetRef="Activity_OpdaterSSOT_F1" />
+    <bpmn:sequenceFlow id="Flow_F1_10" sourceRef="Activity_OpdaterSSOT_F1" targetRef="Gateway_AndSplit_F1" />
+    <bpmn:sequenceFlow id="Flow_F1_Push" sourceRef="Gateway_AndSplit_F1" targetRef="Activity_SendPushPlan" />
+    <bpmn:sequenceFlow id="Flow_F1_Synk" sourceRef="Gateway_AndSplit_F1" targetRef="Activity_SynkKalender_F1" />
+    <bpmn:sequenceFlow id="Flow_F1_PushJoin" sourceRef="Activity_SendPushPlan" targetRef="Gateway_AndJoin_F1" />
+    <bpmn:sequenceFlow id="Flow_F1_SynkJoin" sourceRef="Activity_SynkKalender_F1" targetRef="Gateway_AndJoin_F1" />
+    <bpmn:sequenceFlow id="Flow_F1_11" sourceRef="Gateway_AndJoin_F1" targetRef="EndEvent_PlanUdgivet_TOBE" />
+  </bpmn:process>
+  <bpmndi:BPMNDiagram id="BPMNDiagram_F1_TOBE">
+    <bpmndi:BPMNPlane id="BPMNPlane_F1_TOBE" bpmnElement="Collaboration_Fase1_Vagtplan_TO_BE">
+      <bpmndi:BPMNShape id="Participant_TheBodyShop_F1_TOBE_di" bpmnElement="Participant_TheBodyShop_F1_TOBE" isHorizontal="true">
+        <dc:Bounds x="160" y="60" width="1920" height="720" />
+        <bpmndi:BPMNLabel />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Lane_Butiksmedarbejder_F1_di" bpmnElement="Lane_Butiksmedarbejder_F1" isHorizontal="true">
+        <dc:Bounds x="190" y="60" width="1890" height="190" />
+        <bpmndi:BPMNLabel />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Lane_Butikschef_F1_di" bpmnElement="Lane_Butikschef_F1" isHorizontal="true">
+        <dc:Bounds x="190" y="250" width="1890" height="220" />
+        <bpmndi:BPMNLabel />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Lane_Vagtplansystem_F1_di" bpmnElement="Lane_Vagtplansystem_F1" isHorizontal="true">
+        <dc:Bounds x="190" y="470" width="1890" height="310" />
+        <bpmndi:BPMNLabel />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Participant_PrivatKalender_F1_di" bpmnElement="Participant_PrivatKalender_F1" isHorizontal="true">
+        <dc:Bounds x="160" y="850" width="1920" height="80" />
+        <bpmndi:BPMNLabel />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="StartEvent_Fase1_TOBE_di" bpmnElement="StartEvent_Fase1_TOBE">
+        <dc:Bounds x="242" y="342" width="36" height="36" />
+        <bpmndi:BPMNLabel>
+          <dc:Bounds x="214" y="386" width="92" height="40" />
+        </bpmndi:BPMNLabel>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Activity_AabnPeriode_di" bpmnElement="Activity_AabnPeriode">
+        <dc:Bounds x="330" y="320" width="150" height="80" />
+        <bpmndi:BPMNLabel />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Activity_SendOenskeNotifikation_di" bpmnElement="Activity_SendOenskeNotifikation">
+        <dc:Bounds x="330" y="515" width="150" height="80" />
+        <bpmndi:BPMNLabel />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Activity_IndmeldUtilgaengelighed_di" bpmnElement="Activity_IndmeldUtilgaengelighed">
+        <dc:Bounds x="530" y="115" width="160" height="80" />
+        <bpmndi:BPMNLabel />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Event_DeadlineUdloebet_di" bpmnElement="Event_DeadlineUdloebet">
+        <dc:Bounds x="742" y="342" width="36" height="36" />
+        <bpmndi:BPMNLabel>
+          <dc:Bounds x="716" y="386" width="88" height="27" />
+        </bpmndi:BPMNLabel>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Gateway_MergeKladde_di" bpmnElement="Gateway_MergeKladde" isMarkerVisible="true">
+        <dc:Bounds x="835" y="335" width="50" height="50" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="DataStoreRef_Regler_F1_di" bpmnElement="DataStoreRef_Regler_F1">
+        <dc:Bounds x="920" y="530" width="50" height="50" />
+        <bpmndi:BPMNLabel>
+          <dc:Bounds x="875" y="586" width="140" height="40" />
+        </bpmndi:BPMNLabel>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Activity_UdarbejdKladde_di" bpmnElement="Activity_UdarbejdKladde">
+        <dc:Bounds x="1045" y="320" width="160" height="80" />
+        <bpmndi:BPMNLabel />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="DataObjectRef_Vagtplankladde_di" bpmnElement="DataObjectRef_Vagtplankladde">
+        <dc:Bounds x="1260" y="275" width="36" height="50" />
+        <bpmndi:BPMNLabel>
+          <dc:Bounds x="1236" y="332" width="84" height="27" />
+        </bpmndi:BPMNLabel>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Activity_AutoRegelkontrol_di" bpmnElement="Activity_AutoRegelkontrol">
+        <dc:Bounds x="1045" y="515" width="160" height="80" />
+        <bpmndi:BPMNLabel />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Gateway_Regelbrud_TOBE_di" bpmnElement="Gateway_Regelbrud_TOBE" isMarkerVisible="true">
+        <dc:Bounds x="1265" y="530" width="50" height="50" />
+        <bpmndi:BPMNLabel>
+          <dc:Bounds x="1242" y="488" width="96" height="27" />
+        </bpmndi:BPMNLabel>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Activity_VisAdvarsel_di" bpmnElement="Activity_VisAdvarsel">
+        <dc:Bounds x="1045" y="655" width="160" height="75" />
+        <bpmndi:BPMNLabel />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Activity_UdgivVagtplan_di" bpmnElement="Activity_UdgivVagtplan">
+        <dc:Bounds x="1400" y="320" width="150" height="80" />
+        <bpmndi:BPMNLabel />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Activity_OpdaterSSOT_F1_di" bpmnElement="Activity_OpdaterSSOT_F1">
+        <dc:Bounds x="1400" y="515" width="150" height="80" />
+        <bpmndi:BPMNLabel />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="DataStoreRef_SSOT_F1_di" bpmnElement="DataStoreRef_SSOT_F1">
+        <dc:Bounds x="1450" y="655" width="50" height="50" />
+        <bpmndi:BPMNLabel>
+          <dc:Bounds x="1390" y="712" width="170" height="40" />
+        </bpmndi:BPMNLabel>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Gateway_AndSplit_F1_di" bpmnElement="Gateway_AndSplit_F1">
+        <dc:Bounds x="1595" y="530" width="50" height="50" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Activity_SendPushPlan_di" bpmnElement="Activity_SendPushPlan">
+        <dc:Bounds x="1690" y="515" width="150" height="80" />
+        <bpmndi:BPMNLabel />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Activity_SynkKalender_F1_di" bpmnElement="Activity_SynkKalender_F1">
+        <dc:Bounds x="1690" y="655" width="150" height="80" />
+        <bpmndi:BPMNLabel />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Gateway_AndJoin_F1_di" bpmnElement="Gateway_AndJoin_F1">
+        <dc:Bounds x="1885" y="530" width="50" height="50" />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="EndEvent_PlanUdgivet_TOBE_di" bpmnElement="EndEvent_PlanUdgivet_TOBE">
+        <dc:Bounds x="1987" y="537" width="36" height="36" />
+        <bpmndi:BPMNLabel>
+          <dc:Bounds x="1957" y="581" width="96" height="40" />
+        </bpmndi:BPMNLabel>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNEdge id="Flow_F1_01_di" bpmnElement="Flow_F1_01">
+        <di:waypoint x="278" y="360" />
+        <di:waypoint x="330" y="360" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Flow_F1_02_di" bpmnElement="Flow_F1_02">
+        <di:waypoint x="405" y="400" />
+        <di:waypoint x="405" y="515" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Flow_F1_03_di" bpmnElement="Flow_F1_03">
+        <di:waypoint x="480" y="555" />
+        <di:waypoint x="505" y="555" />
+        <di:waypoint x="505" y="155" />
+        <di:waypoint x="530" y="155" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Flow_F1_04_di" bpmnElement="Flow_F1_04">
+        <di:waypoint x="690" y="155" />
+        <di:waypoint x="760" y="155" />
+        <di:waypoint x="760" y="342" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Flow_F1_05_di" bpmnElement="Flow_F1_05">
+        <di:waypoint x="778" y="360" />
+        <di:waypoint x="835" y="360" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Flow_F1_06_di" bpmnElement="Flow_F1_06">
+        <di:waypoint x="885" y="360" />
+        <di:waypoint x="1045" y="360" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Flow_F1_07_di" bpmnElement="Flow_F1_07">
+        <di:waypoint x="1125" y="400" />
+        <di:waypoint x="1125" y="515" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Flow_F1_08_di" bpmnElement="Flow_F1_08">
+        <di:waypoint x="1205" y="555" />
+        <di:waypoint x="1265" y="555" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Flow_F1_Ja_di" bpmnElement="Flow_F1_Ja">
+        <di:waypoint x="1290" y="580" />
+        <di:waypoint x="1290" y="692" />
+        <di:waypoint x="1205" y="692" />
+        <bpmndi:BPMNLabel>
+          <dc:Bounds x="1298" y="628" width="15" height="14" />
+        </bpmndi:BPMNLabel>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Flow_F1_Rework_di" bpmnElement="Flow_F1_Rework">
+        <di:waypoint x="1045" y="692" />
+        <di:waypoint x="860" y="692" />
+        <di:waypoint x="860" y="385" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Flow_F1_Nej_di" bpmnElement="Flow_F1_Nej">
+        <di:waypoint x="1315" y="555" />
+        <di:waypoint x="1365" y="555" />
+        <di:waypoint x="1365" y="360" />
+        <di:waypoint x="1400" y="360" />
+        <bpmndi:BPMNLabel>
+          <dc:Bounds x="1330" y="537" width="20" height="14" />
+        </bpmndi:BPMNLabel>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Flow_F1_09_di" bpmnElement="Flow_F1_09">
+        <di:waypoint x="1475" y="400" />
+        <di:waypoint x="1475" y="515" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Flow_F1_10_di" bpmnElement="Flow_F1_10">
+        <di:waypoint x="1550" y="555" />
+        <di:waypoint x="1595" y="555" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Flow_F1_Push_di" bpmnElement="Flow_F1_Push">
+        <di:waypoint x="1645" y="555" />
+        <di:waypoint x="1690" y="555" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Flow_F1_Synk_di" bpmnElement="Flow_F1_Synk">
+        <di:waypoint x="1620" y="580" />
+        <di:waypoint x="1620" y="695" />
+        <di:waypoint x="1690" y="695" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Flow_F1_PushJoin_di" bpmnElement="Flow_F1_PushJoin">
+        <di:waypoint x="1840" y="555" />
+        <di:waypoint x="1885" y="555" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Flow_F1_SynkJoin_di" bpmnElement="Flow_F1_SynkJoin">
+        <di:waypoint x="1840" y="695" />
+        <di:waypoint x="1910" y="695" />
+        <di:waypoint x="1910" y="580" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Flow_F1_11_di" bpmnElement="Flow_F1_11">
+        <di:waypoint x="1935" y="555" />
+        <di:waypoint x="1987" y="555" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="DataOutputAssoc_Kladde_di" bpmnElement="DataOutputAssoc_Kladde">
+        <di:waypoint x="1205" y="340" />
+        <di:waypoint x="1235" y="340" />
+        <di:waypoint x="1235" y="300" />
+        <di:waypoint x="1260" y="300" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="DataInputAssoc_F1_Regelkontrol_di" bpmnElement="DataInputAssoc_F1_Regelkontrol">
+        <di:waypoint x="970" y="555" />
+        <di:waypoint x="1045" y="555" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="DataOutputAssoc_F1_SSOT_di" bpmnElement="DataOutputAssoc_F1_SSOT">
+        <di:waypoint x="1475" y="595" />
+        <di:waypoint x="1475" y="655" />
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="MsgFlow_KalenderSynk_F1_di" bpmnElement="MsgFlow_KalenderSynk_F1">
+        <di:waypoint x="1765" y="735" />
+        <di:waypoint x="1765" y="850" />
+        <bpmndi:BPMNLabel>
+          <dc:Bounds x="1774" y="796" width="130" height="27" />
+        </bpmndi:BPMNLabel>
+      </bpmndi:BPMNEdge>
+    </bpmndi:BPMNPlane>
+  </bpmndi:BPMNDiagram>
+</bpmn:definitions>
