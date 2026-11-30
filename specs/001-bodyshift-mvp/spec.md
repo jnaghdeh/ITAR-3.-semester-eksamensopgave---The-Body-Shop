@@ -457,6 +457,7 @@ Per Principle I and Principle II of the BodyShift Constitution, all 19 user stor
 ### Confirmed Domain & Operational Rules
 
 - **Workforce age & store scope (`TM1`, `TM3`, `TD`):** All employees in the store are aged **18 or older** (full-time at 37 hours/week or part-time with individual weekly contract norms), and BodyShift operates for **one independent The Body Shop store** (~5–25 staff members). Youth-worker rules for under-18 staff and multi-store management are out of scope.
+- **Canonical store timezone:** All store operating hours, shift boundaries, unavailability submission deadlines, swap-request expiry timers (24h / 2h before shift start), labour-law date and rest evaluations, pay-period boundaries, and supplement time cutoffs (18:00 / 15:00 / midnight) are evaluated in Danish local store time (`Europe/Copenhagen`, including CET/CEST daylight-saving transitions).
 - **Labour-law calculation rules (`OQ-1` — confirmed 2026-11-30):**
   - The **48-hour rule** is evaluated as a rolling 17-week / 4-month average of net scheduled + worked hours (including overtime, excluding unpaid breaks).
   - Shifts strictly longer than **6 hours** require at least a **30-minute unpaid break** deducted from net working hours.
