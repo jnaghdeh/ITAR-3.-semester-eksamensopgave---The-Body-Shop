@@ -1,0 +1,571 @@
+---
+
+description: "Actionable, dependency-ordered task list for BodyShift MVP implementation across MoSCoW Waves 1–3"
+---
+
+# Tasks: BodyShift — Unified Shift Scheduling, Swap, Chat & Time-Tracking Platform
+
+**Input**: Design documents from `/specs/001-bodyshift-mvp/`  
+**Prerequisites**: `plan.md`, `spec.md`, `research.md`, `data-model.md`, `contracts/openapi.yaml`, `contracts/realtime-and-external-interfaces.md`, `quickstart.md`, and `/.specify/memory/constitution.md` (v1.0.0)
+
+**Tests**: Automated tests are **mandatory** per Constitution Principle IX (`pytest` unit tests for Danish labour-law/competency rules, `.ics` & `salary.dk` CSV exporters, AST 3-layer boundary test, OpenAPI 3.0.3 contract parity test, WebSocket integration tests, and `401`/`403`/GDPR revocation security tests). Test-first (TDD) is optional, but no task is complete while its tests fail.
+
+**Organization**: Tasks are grouped by user story (`US-01`–`US-19`) and ordered into the three MoSCoW delivery waves from `constitution.md` Principle I and `plan.md` Section 7:
+- **Wave 1A (Must Have)**: Foundation + `US-01`–`US-07` (Access, GDPR Profiles, Unavailability, Draft Planner, Labour-Law Engine, SSOT Publish, Mobile Schedule & `.ics` Sync)
+- **Wave 1B (Must Have)**: `US-10`–`US-16` (Pre-Validated Swaps, 1-Click Manager Approval, Acute Sickness, Urgent Release, Contextual Shift Chat, Announcement Board, 1-to-1/Group Chat & Quiet-Mode Web Push)
+- **Wave 1C (Must Have)**: `US-18`–`US-19` (Active Clock-In/Out, Deviations, Manager Time Control & `salary.dk` CSV Export)
+- **Wave 2 (Should Have)**: `US-08`, `US-09` (Multi-Week Shift Templates, Live Norm/Budget Tracker & Consolidated Absence Approval Calendar)
+- **Wave 3 (Could Have)**: `US-17` (Shift-Type Checklists & Handover Notes) + Polish & Final Exam Deliverables (`D2`, `D3`, `D8`, `D9`)
+
+## Format: `[ID] [P?] [Story] Description`
+
+- **[P]**: Can run in parallel (different files, no dependencies on incomplete tasks)
+- **[Story]**: Canonical user story identifier from `spec.md` (`[US-01]` through `[US-19]`); omitted in Setup, Foundational, and Polish phases
+- All file paths are relative to the repository root (`backend/`, `frontend/`, `docs/`, `specs/001-bodyshift-mvp/`)
+- All engineering artefacts and code identifiers are in **English**; all user-facing UI text, Danish validation messages, status labels, notifications, and CSV/ICS text are in **Danish** (Principle II)
+
+---
+
+## Phase 1: Setup (Shared Infrastructure)
+
+**Purpose**: Initialize repository layout, environment templates, 4-service Docker Compose topology, and Python/React project configurations so the container stack builds cleanly.
+
+- [ ] T001 Create repository directory skeleton (`backend/src/bodyshift/{presentation,business,data}`, `backend/tests/{architecture,unit/rules,unit/exporters,contract,integration,security}`, `frontend/{public,src/{api,context,components,pages}}`) per `plan.md` Section 3
+- [ ] T002 [P] Create `.gitignore` (ignoring `.env`, `.venv/`, `__pycache__/`, `.pytest_cache/`, `frontend/node_modules/`, `frontend/dist/`, `*.dump`) and `.env.example` documenting `POSTGRES_USER`, `POSTGRES_PASSWORD`, `POSTGRES_DB`, `DATABASE_URL`, `SESSION_COOKIE_SECURE`, `VAPID_PUBLIC_KEY` (blank), `VAPID_PRIVATE_KEY` (blank), `VAPID_SUBJECT`, and `SEED_DEV_PASSWORD`
+- [ ] T003 [P] Create `backend/pyproject.toml` configured for Python `3.13`, `FastAPI`, `Uvicorn[standard]`, `Pydantic>=2`, `psycopg[binary]>=3.2`, `psycopg_pool`, `pwdlib[argon2]`, `pywebpush`, `cryptography`, `pytest`, `pytest-asyncio`, `httpx`, `pyyaml`, and `ruff`
+- [ ] T004 [P] Create `backend/Dockerfile` based on `python:3.13-slim` installing project dependencies and running `uvicorn bodyshift.main:app --host 0.0.0.0 --port 8000`
+- [ ] T005 [P] Initialize frontend React + TypeScript + Vite + Tailwind CSS project in `frontend/package.json`, `frontend/tsconfig.json`, `frontend/vite.config.ts`, `frontend/tailwind.config.ts`, `frontend/postcss.config.js`, and `frontend/index.html` (with `lang="da"` and PWA manifest link)
+- [ ] T006 [P] Create Danish installable PWA metadata in `frontend/public/manifest.webmanifest` (`name: "BodyShift"`, `lang: "da"`, `display: "standalone"`) and W3C Web Push Service Worker in `frontend/public/sw.js` handling `push` JSON payloads (`title`, `body`, `tag`, `url`) and `notificationclick` navigation
+- [ ] T007 [P] Create `frontend/nginx.conf` (SPA fallback, `/api/` HTTP proxy to `http://backend:8000`, `/ws` WebSocket upgrade proxy to `http://backend:8000/ws`) and multi-stage `frontend/Dockerfile` (`node:22-alpine` build → `nginx:1.27-alpine` runtime)
+- [ ] T008 Create root `docker-compose.yml` defining `db` (`postgres:17-alpine`, named volume `bodyshift_pgdata`, `pg_isready -U bodyshift -d bodyshift` healthcheck, unexposed port `5432`), `backend` (`depends_on: db: condition: service_healthy`, internal port `8000`, local-only dev fallbacks), `frontend` (`8080:80`, depends on `backend`), and `swagger-ui` (`swaggerapi/swagger-ui`, `8081:8080`, mounting `specs/001-bodyshift-mvp/contracts/openapi.yaml`) on `bodyshift_internal` bridge network
+
+---
+
+## Phase 2: Foundational (Blocking Prerequisites)
+
+**Purpose**: Core three-layer infrastructure, full PostgreSQL 17 schema and seed data, `HttpOnly` cookie session auth/RBAC middleware, WebSocket gateway, in-app notification infrastructure, and frontend shell that MUST exist before user story implementation begins.
+
+**⚠️ CRITICAL**: No user story work can begin until this phase is complete.
+
+- [ ] T009 Implement environment configuration loader in `backend/src/bodyshift/config.py` (reading `DATABASE_URL`, `SESSION_COOKIE_NAME="bodyshift_session"`, `SESSION_COOKIE_SECURE`, `SESSION_TTL_DAYS=7`, `VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY`, `VAPID_SUBJECT`, `SEED_DEV_PASSWORD`, `STORE_TIMEZONE="Europe/Copenhagen"`)
+- [ ] T010 Create idempotent PostgreSQL 17 schema DDL in `backend/src/bodyshift/data/sql/001_schema.sql` defining all 22 tables and indexes verbatim from `data-model.md`: `store_settings` (`id SMALLINT PRIMARY KEY CHECK (id = 1)`, `supplement_* >= 0`, `weekly_wage_budget_dkk >= 0`), `store_opening_hours` (`weekday BETWEEN 0 AND 6`, `closes_at > opens_at`), `employees` (NO phone column; `char_length(trim(full_name)) >= 2`, `email UNIQUE`, `role IN ('BUTIKSCHEF', 'BUTIKSMEDARBEJDER')`, `contract_weekly_hours > 0 AND contract_weekly_hours <= 48`, `hourly_wage_dkk >= 0`, `is_active DEFAULT TRUE`, `must_change_password DEFAULT TRUE`, `calendar_token UNIQUE NULL`), `employee_competencies` (`competency IN ('AABNE_LUKKEANSVARLIG', 'ERFAREN', 'NYANSAT')`), `sessions` (`idx_sessions_employee_id`), `shift_types`, `planning_periods` (`end_date >= start_date`, `status IN ('OPEN_FOR_WISHES', 'LOCKED', 'PUBLISHED')`), `unavailability_records` (`record_type IN ('UTILGAENGELIGHED', 'FERIEOENSKE')`, `ends_at > starts_at`, `status IN ('REGISTRERET', 'AFVENTER', 'GODKENDT', 'AFVIST')`), `schedules` (`end_date >= start_date`, `status IN ('KLADDE', 'UDGIVET')`), `shifts` (`ends_at > starts_at`, `break_minutes >= 0 AND break_minutes < 240`, `open_status IN ('NONE', 'LEDIG_VAGT', 'LEDIG_GRUNDET_SYGDOM')`, `version >= 1`, `ON DELETE RESTRICT` on `employee_id`, indexes `idx_shifts_employee_starts_at`, `idx_shifts_schedule_date`, `idx_shifts_open_status`), `shift_assignment_tombstones`, `compliance_overrides` (`context_type IN ('SHIFT_SAVE', 'SCHEDULE_PUBLISH', 'SWAP_APPROVAL')`, `char_length(trim(justification)) >= 5`), `shift_templates` (`weeks_count IN (1, 2, 4)`), `shift_template_items` (`week_offset BETWEEN 0 AND 3`, `weekday BETWEEN 0 AND 6`), `swap_requests` (`request_type IN ('DIRECT_SWAP_1_TO_1', 'DIRECT_HANDOVER', 'OPEN_SHIFT_CLAIM', 'SICK_SHIFT_CLAIM')`, `status IN ('AFVENTER_KOLLEGA', 'AFVENTER_CHEF', 'GODKENDT', 'AFVIST_KOLLEGA', 'AFVIST_CHEF', 'UDLOEBET', 'ANNULLERET')`), `sick_reports`, `chat_threads` (`thread_type IN ('SHIFT', 'STORE_GROUP', 'DIRECT_1_TO_1')`), `chat_thread_members`, `chat_messages` (`char_length(trim(body)) BETWEEN 1 AND 2000`, `message_kind IN ('TEXT', 'SHIFT_TAKEOVER_REQUEST', 'SYSTEM_EVENT')`, `idx_chat_messages_thread_created`), `announcements` (`target_audience IN ('ALL', 'AABNE_LUKKEANSVARLIG', 'ERFAREN', 'NYANSAT')`), `announcement_read_receipts`, `notifications` (`category IN ('CRITICAL_SHIFT', 'SWAP_AND_SICK', 'ANNOUNCEMENT', 'GROUP_CHAT', 'DIRECT_CHAT', 'TIME_AND_PAYROLL')`), `notification_preferences`, `push_subscriptions`, `checklist_templates`, `checklist_completions`, `handover_notes` (`char_length(trim(note_body)) BETWEEN 1 AND 1000`), `time_entries` (`pay_period ~ '^[0-9]{4}-(0[1-9]|1[0-2])$'`, `clock_out_at IS NULL OR clock_out_at > clock_in_at`, `break_minutes >= 0`, `status IN ('REGISTRERET', 'AFVENTER_GODKENDELSE', 'GODKENDT', 'AFVIST_RETUR')`, `approval_source IN ('AUTO_WITHIN_5M', 'MANAGER_APPROVED')`, partial unique index `uq_time_entries_single_open_clockin` on `(employee_id) WHERE clock_out_at IS NULL`, `ON DELETE RESTRICT` on `employee_id`/`shift_id`), `time_entry_audit_logs`, and `payroll_exports`
+- [ ] T011 Implement PostgreSQL connection pool, schema runner, health probe, and DB-error translation in `backend/src/bodyshift/data/db.py`, plain-Python persistence dataclasses (zero upward imports) in `backend/src/bodyshift/data/records.py`, and transactional `UnitOfWork` context manager in `backend/src/bodyshift/data/uow.py`
+- [ ] T012 [P] Define pure domain exceptions (zero FastAPI/HTTP/psycopg imports: `UnauthorizedError`, `PasswordChangeRequiredError`, `ForbiddenError`, `NotFoundError`, `ConflictError`, `ComplianceViolationError`, `ValidationError`, `DatabaseUnavailableError`) in `backend/src/bodyshift/business/exceptions.py`
+- [ ] T013 [P] Implement `SessionRepository` (`create_session`, `get_session_with_employee_by_hash`, `delete_session`, `delete_sessions_for_employee`) in `backend/src/bodyshift/data/repositories/session_repo.py` and `StoreSettingsRepository` (`get_settings`, `update_settings`, `save_vapid_keys`, `get_opening_hours`, `update_opening_hours`, `list_shift_types`) in `backend/src/bodyshift/data/repositories/store_settings_repo.py`
+- [ ] T014 [P] Implement `NotificationRepository` (`create_notifications`, `list_for_employee`, `count_unread`, `mark_read`, `get_or_create_preferences`, `update_preferences`, `save_push_subscription`, `list_push_subscriptions`, `delete_push_subscription_by_endpoint`, `delete_push_subscriptions_for_employee`) in `backend/src/bodyshift/data/repositories/notification_repo.py`
+- [ ] T015 Implement core `StoreSettingsService` (read/update opening hours, shift types, supplement rates, wage budget, and ephemeral ECDSA P-256 VAPID keypair auto-generation into `store_settings` when env vars are unset) in `backend/src/bodyshift/business/services/store_settings_service.py` and core `NotificationService` (in-app persistence + real-time event emission hook) in `backend/src/bodyshift/business/services/notification_service.py`
+- [ ] T016 Implement Danish exception-to-HTTP-JSON mapper (`401`, `403`, `404`, `409 ComplianceConflictError`, `422`, `503 ServiceUnavailable503` with exact Danish messages from `contracts/openapi.yaml`) in `backend/src/bodyshift/presentation/errors.py`, shared base DTOs (`ErrorResponse`, `RoleEnum`, `CompetencyEnum`, `ComplianceWarning`, `ComplianceConflictError`, `OverrideInput`) in `backend/src/bodyshift/presentation/schemas/common.py`, and two-stage RBAC dependencies (`get_current_user` → `401`, `require_active_password` → `403 PASSWORD_CHANGE_REQUIRED`, `require_manager` → `403 FORBIDDEN_ROLE`) in `backend/src/bodyshift/presentation/deps.py`
+- [ ] T017 Implement in-memory `ConnectionManager` (socket tracking by `employee_id`, JSON envelope broadcast, `revoke_employee` sending `session.revoked` + closing with code `4401`) in `backend/src/bodyshift/presentation/ws/manager.py` and cookie-authenticated `/ws` router (rejecting query-string tokens, closing `4401`/`4403`) in `backend/src/bodyshift/presentation/ws/router.py`
+- [ ] T018 Implement `/api/v1/health` route in `backend/src/bodyshift/presentation/api/routes/health.py`, `/api/v1/store-settings` (`GET`, `PUT`) route in `backend/src/bodyshift/presentation/api/routes/store_settings.py`, and FastAPI app bootstrap (`openapi_version="3.0.3"`, lifespan pool/schema/seed/VAPID init, router registration) in `backend/src/bodyshift/main.py`
+- [ ] T019 Implement idempotent Frederiksberg Centret store seed runner in `backend/src/bodyshift/data/seed.py` populating `store_settings`, `store_opening_hours` (Mon–Fri `10:00–19:00`, Sat–Sun `10:00–16:30`), 4 `shift_types` (`Åbnevagt`, `Mellemvagt`, `Lukkevagt`, `Vareopfyldning`), checklist templates, store group chat thread, 5 demo accounts (`anna@bodyshift.dk`, `jasmina@bodyshift.dk`, `freja@bodyshift.dk`, `maja@bodyshift.dk`, `sofie@bodyshift.dk` with `Argon2id` hashes and `must_change_password=FALSE`), published current-month schedule, draft next-month schedule + open planning period + Freja CBS exam unavailability, sample pending swap + shift chat thread, sample announcement + partial read receipts, and approved + pending-deviation time entries
+- [ ] T020 [P] Create AST 3-layer boundary verifier (`presentation → business → data` downward-only, banning `business` imports of `fastapi`/`psycopg` and `data` imports of `business`/`presentation`) in `backend/tests/architecture/test_layer_boundaries.py` and shared `pytest` fixtures (test DB schema/seed reset, `httpx.AsyncClient` ASGI client, cookie login helpers) in `backend/tests/conftest.py`
+- [ ] T021 [P] Implement frontend typed `/api/v1` client (`credentials: 'include'`, Danish `503`/network outage handling without clearing unsaved form state) in `frontend/src/api/client.ts`, same-origin `/ws` hook (handling `session.revoked` immediate logout) in `frontend/src/api/useWebSocket.ts`, `AuthContext` in `frontend/src/context/AuthContext.tsx`, `NotificationContext` in `frontend/src/context/NotificationContext.tsx`, Danish `ConnectionBanner` in `frontend/src/components/ConnectionBanner.tsx`, and responsive mobile bottom-nav / desktop manager sidebar shell in `frontend/src/components/AppShell.tsx` and `frontend/src/App.tsx`
+
+**Checkpoint**: Foundation ready — `docker compose up` starts all 4 containers, `/api/v1/health` returns `200`, `test_layer_boundaries.py` passes, and user story implementation can now begin.
+
+---
+
+## Phase 3 [Wave 1A]: User Story US-01 — Administrere medarbejderprofiler, normtimer og kompetencer (Priority: P1) 🎯 MVP
+
+**Goal**: Enable *Butikschef* to create, view, edit, reset passwords for, and immediately deactivate employee profiles (with contract norms, base hourly wage, and competencies *Åbne-/lukkeansvarlig*, *Erfaren*, *Nyansat*) without collecting private phone numbers, revoking active sessions/WebSockets/`.ics` tokens instantly while preserving historical shift and time data.
+
+**Independent Test**: Sign in as *Butikschef* (`anna@bodyshift.dk`), create and edit an employee with all three competencies and verify a one-time temporary password is shown once; verify a *Butiksmedarbejder* receives `403 Forbidden` on staff mutations; deactivate the employee while signed in and confirm HTTP/WS/`.ics` access is revoked immediately while historical records stay intact.
+
+### Implementation for User Story US-01
+
+- [ ] T022 [P] [US-01] Implement `EmployeeRepository` (`list_all_with_competencies`, `get_by_id`, `get_by_email`, `create_employee`, `update_employee`, `replace_competencies`, `set_password_hash`, `deactivate_employee`, `update_calendar_token`) in `backend/src/bodyshift/data/repositories/employee_repo.py` enforcing `employees` constraints (no phone column, lowercase `email`, `role IN ('BUTIKSCHEF', 'BUTIKSMEDARBEJDER')`, `contract_weekly_hours > 0 AND <= 48`, `hourly_wage_dkk >= 0`)
+- [ ] T023 [P] [US-01] Create Pydantic DTOs (`EmployeeColleagueSummary` strictly omitting wages/phone/email, `EmployeeManagerDetail`, `EmployeeCreateRequest`, `EmployeeUpdateRequest`, `EmployeeCreateResponse`, `PasswordResetResponse`) in `backend/src/bodyshift/presentation/schemas/employees.py`
+- [ ] T024 [US-01] Implement `EmployeeService` in `backend/src/bodyshift/business/services/employee_service.py` handling employee CRUD, one-time temporary password generation (`Argon2id` hash + `must_change_password=TRUE`), manager password reset, duplicate-email `409 Conflict`, and atomic deactivation (`is_active=FALSE`, `deactivated_at=NOW()`, `calendar_token=NULL`, deleting `sessions` and `push_subscriptions`, cancelling pending `swap_requests`, unassigning future shifts, preserving historical rows, and triggering WebSocket revocation callback)
+- [ ] T025 [US-01] Implement `/api/v1/employees` (`GET` role-tailored directory, `POST` `201`), `/api/v1/employees/{employee_id}` (`PATCH`), `/api/v1/employees/{employee_id}/deactivate` (`POST`), and `/api/v1/employees/{employee_id}/reset-password` (`POST`) in `backend/src/bodyshift/presentation/api/routes/employees.py` and register router in `backend/src/bodyshift/main.py`
+- [ ] T026 [US-01] Build Danish staff administration page (list, create/edit modal with competency checkboxes *Åbne-/lukkeansvarlig* / *Erfaren* / *Nyansat*, one-time temporary password banner, reset-password action, and confirmable *Deaktivér profil* button) in `frontend/src/pages/MedarbejderePage.tsx` and wire route `/medarbejdere` (visible only to `BUTIKSCHEF`) in `frontend/src/App.tsx`
+
+### Tests for User Story US-01
+
+- [ ] T027 [US-01] Add integration tests for employee CRUD, duplicate email `409`, temporary password generation/reset, `BUTIKSMEDARBEJDER` `403` denial, and immediate deactivation revocation (HTTP `401`, WS close `4401`, `.ics` `404`, historical shift preservation) in `backend/tests/integration/test_auth_employees.py`
+
+**Checkpoint**: User Story `US-01` is independently functional and tested.
+
+---
+
+## Phase 4 [Wave 1A]: User Story US-02 — Sikker adgang til egen arbejdsprofil uden deling af privat telefonnummer (Priority: P1) 🎯 MVP
+
+**Goal**: Provide active employees and managers secure login via `HttpOnly; SameSite=Lax` PostgreSQL sessions, mandatory first-login password change after temporary password issuance, Danish error feedback on invalid/deactivated logins, and a GDPR-safe colleague directory with zero phone numbers or colleague wages.
+
+**Independent Test**: Sign in on a mobile viewport (`390×844`) with an active employee account and verify access to personal profile and colleague list with zero phone numbers or colleague wages exposed; sign in with a newly created temporary password and confirm mandatory password change before accessing store pages; attempt invalid and deactivated logins and confirm clear Danish `401` messages.
+
+### Implementation for User Story US-02
+
+- [ ] T028 [P] [US-02] Create auth Pydantic schemas (`LoginRequest`, `ChangePasswordRequest` with `new_password` `minLength: 8`, `CurrentUserResponse`) in `backend/src/bodyshift/presentation/schemas/auth.py`
+- [ ] T029 [US-02] Implement `AuthService` (`authenticate` verifying `Argon2id` hash via `pwdlib[argon2]` and `is_active=TRUE`, creating opaque 256-bit session token + SHA-256 `token_hash` in `sessions`, `validate_session`, `change_password` clearing `must_change_password=FALSE`, `logout` deleting session) in `backend/src/bodyshift/business/services/auth_service.py` and connect `deps.py` to `AuthService`
+- [ ] T030 [US-02] Implement `/api/v1/auth/login` (`POST` setting `HttpOnly; SameSite=Lax` cookie), `/api/v1/auth/logout` (`POST` `204` clearing cookie), `/api/v1/auth/me` (`GET`), and `/api/v1/auth/change-password` (`POST`) in `backend/src/bodyshift/presentation/api/routes/auth.py` and register router in `backend/src/bodyshift/main.py`
+- [ ] T031 [US-02] Build mobile-first Danish login screen (`frontend/src/pages/LoginPage.tsx`) and forced first-login password-change screen (`frontend/src/pages/ChangePasswordPage.tsx`), enforcing route guards in `frontend/src/App.tsx` so `must_change_password=true` redirects exclusively to `/skift-adgangskode`
+
+### Tests for User Story US-02
+
+- [ ] T032 [US-02] Expand `backend/tests/integration/test_auth_employees.py` with tests covering login/logout cookie flags (`HttpOnly`, `SameSite=Lax`), invalid credentials & deactivated login Danish `401` errors, `must_change_password` `403 PASSWORD_CHANGE_REQUIRED` gating until password updated, and zero phone/wage fields in colleague `/employees` response
+
+**Checkpoint**: User Stories `US-01` and `US-02` (Epic `E1`) are complete and independently verified.
+
+---
+
+## Phase 5 [Wave 1A]: User Story US-03 — Indmelde utilgængelighed og ferieønsker inden deadline (Priority: P1)
+
+**Goal**: Allow *Butikschef* to open planning periods with a wish deadline (notifying all active employees), allow *Butiksmedarbejder* to submit/edit/withdraw unavailability and vacation wishes before the deadline, lock employee self-service edits once the deadline passes with clear Danish guidance, and allow *Butikschef* to record agreed late changes on an employee's behalf.
+
+**Independent Test**: Open a planning period with a future deadline as Anna, verify active employees receive a deadline notification, submit and edit CBS exam unavailability as Freja before deadline, confirm Anna sees it in the planning overview, then test against a past-deadline period and verify Freja receives `403` Danish lock guidance while Anna can still record a late change for Freja.
+
+### Implementation for User Story US-03
+
+- [ ] T033 [P] [US-03] Implement `PlanningRepository` (`list_periods`, `get_period`, `create_period`, `update_period_status`, `list_unavailability`, `get_unavailability`, `create_unavailability`, `update_unavailability`, `delete_unavailability`) in `backend/src/bodyshift/data/repositories/planning_repo.py` enforcing `end_date >= start_date`, `status IN ('OPEN_FOR_WISHES', 'LOCKED', 'PUBLISHED')`, `record_type IN ('UTILGAENGELIGHED', 'FERIEOENSKE')`, `ends_at > starts_at`, and `status IN ('REGISTRERET', 'AFVENTER', 'GODKENDT', 'AFVIST')`
+- [ ] T034 [P] [US-03] Create Pydantic DTOs (`PlanningPeriodCreate`, `PlanningPeriodRead`, `UnavailabilityCreate`, `UnavailabilityUpdate`, `UnavailabilityRead`) in `backend/src/bodyshift/presentation/schemas/planning.py`
+- [ ] T035 [US-03] Implement `PlanningService` in `backend/src/bodyshift/business/services/planning_service.py` handling period creation + active-staff deadline notifications (`CRITICAL_SHIFT`), employee unavailability/vacation submission & edits/withdrawal before `wish_deadline_at`, server-side post-deadline `403` rejection for `BUTIKSMEDARBEJDER` with Danish message instructing contact with *Butikschef*, and manager on-behalf entry (`recorded_by = manager_id`)
+- [ ] T036 [US-03] Implement `/api/v1/planning-periods` (`GET`, `POST`) in `backend/src/bodyshift/presentation/api/routes/planning_periods.py` and `/api/v1/unavailability` (`GET`, `POST`, plus `PATCH`/`DELETE /api/v1/unavailability/{record_id}` for pre-deadline self-service edits) in `backend/src/bodyshift/presentation/api/routes/unavailability.py`, registering both in `backend/src/bodyshift/main.py`
+- [ ] T037 [US-03] Build Danish mobile/desktop unavailability & planning-period view (open-period form for *Butikschef*, deadline banner, date/time interval wish submission & withdrawal before deadline, locked state Danish message after deadline, and manager on-behalf entry) in `frontend/src/pages/UtilgaengelighedPage.tsx`
+
+### Tests for User Story US-03
+
+- [ ] T038 [US-03] Add integration tests in `backend/tests/integration/test_planning_schedules.py` verifying planning-period creation notifications, pre-deadline submission/edit/withdrawal, post-deadline race/rejection (`403` Danish message) for employees, and manager post-deadline entry on an employee's behalf
+
+**Checkpoint**: User Story `US-03` is independently functional and tested.
+
+---
+
+## Phase 6 [Wave 1A]: User Story US-04 — Udarbejde og redigere vagtplan i kladdetilstand (inkl. fjernstyring) (Priority: P1)
+
+**Goal**: Enable *Butikschef* to create and edit draft schedules (`KLADDE`) across day, week, and month views from any location without sending employee notifications or exposing drafts to *Butiksmedarbejder*, while automatically flagging uncovered staffing intervals within configured store opening hours.
+
+**Independent Test**: Create a `KLADDE` schedule as Anna, add/edit/delete colour-coded shifts (*Åbnevagt*, *Mellemvagt*, *Lukkevagt*, *Vareopfyldning*), confirm zero notifications are created and `freja@bodyshift.dk` receives `403` / sees zero draft schedules, and verify any gap within configured opening hours (e.g., Mon–Fri `10:00–19:00`) is highlighted in the schedule summary and UI.
+
+### Implementation for User Story US-04
+
+- [ ] T039 [P] [US-04] Implement `ScheduleRepository` (`list_schedules`, `get_schedule`, `create_schedule`, `update_schedule_status`, `list_shifts_for_schedule`, `list_shifts_in_window`, `get_shift`, `create_shift`, `update_shift`, `delete_shift`, `create_tombstone`, `list_tombstones_for_employee`, `insert_compliance_override`, `list_overrides_for_schedule`) in `backend/src/bodyshift/data/repositories/schedule_repo.py` enforcing `schedules.status IN ('KLADDE', 'UDGIVET')`, `shifts.ends_at > shifts.starts_at`, `break_minutes >= 0 AND break_minutes < 240`, `open_status IN ('NONE', 'LEDIG_VAGT', 'LEDIG_GRUNDET_SYGDOM')`, `version >= 1`, and immutable `compliance_overrides` (insert-only, no update/delete)
+- [ ] T040 [P] [US-04] Implement pure-Python Danish public-holiday calculator (Meeus/Jones/Butcher Gregorian Easter formula covering all 10 statutory Danish holidays, excluding Store Bededag) in `backend/src/bodyshift/business/rules/danish_holidays.py` and store opening-hour coverage-gap evaluator (respecting `store_opening_hours` and `closed_on_public_holidays` in `Europe/Copenhagen`) in `backend/src/bodyshift/business/rules/engine.py`
+- [ ] T041 [P] [US-04] Create Pydantic DTOs (`ScheduleCreate`, `ScheduleSummary`, `ScheduleDetail`, `CoverageGapRead`, `ShiftRead`, `ShiftUpsertRequest`) in `backend/src/bodyshift/presentation/schemas/schedules.py` matching `contracts/openapi.yaml`
+- [ ] T042 [US-04] Implement draft schedule & shift CRUD methods in `backend/src/bodyshift/business/services/schedule_service.py` ensuring `KLADDE` schedules are hidden (`403`) from `BUTIKSMEDARBEJDER`, draft edits emit zero employee notifications, `local_date` is derived in `Europe/Copenhagen`, and coverage gaps + employee unavailability overlays are returned in `get_schedule_detail`
+- [ ] T043 [US-04] Implement `/api/v1/schedules` (`GET`, `POST`), `/api/v1/schedules/{schedule_id}` (`GET`), `/api/v1/schedules/{schedule_id}/shifts` (`POST`), and `/api/v1/shifts/{shift_id}` (`PATCH`, `DELETE`) in `backend/src/bodyshift/presentation/api/routes/schedules.py` and `backend/src/bodyshift/presentation/api/routes/shifts.py`, registering both in `backend/src/bodyshift/main.py`
+- [ ] T044 [US-04] Build manager draft planner page with day/week/month switcher, colour-coded shift cards (`ShiftCard.tsx`), employee unavailability indicators, red staffing-gap highlights within store opening hours, shift create/edit/delete drawer, and configurable opening-hours editor (`IndstillingerPage.tsx`) in `frontend/src/pages/PlanlaeggerPage.tsx`, `frontend/src/components/ShiftCard.tsx`, and `frontend/src/pages/IndstillingerPage.tsx`
+
+### Tests for User Story US-04
+
+- [ ] T045 [P] [US-04] Add unit tests for Danish public-holiday calculation (multiple years, Easter-anchored holidays, Store Bededag excluded) and opening-hour coverage-gap detection in `backend/tests/unit/rules/test_danish_holidays.py`
+- [ ] T046 [US-04] Expand `backend/tests/integration/test_planning_schedules.py` verifying draft CRUD, zero notifications during `KLADDE` edits, `403`/invisibility of `KLADDE` schedules for employees, and accurate opening-hour gap reporting
+
+**Checkpoint**: User Story `US-04` is independently functional and tested.
+
+---
+
+## Phase 7 [Wave 1A]: User Story US-05 — Automatisk realtidskontrol af arbejdstidsregler og kompetencer (med logget nød-override) (Priority: P1)
+
+**Goal**: Implement the single authoritative Danish labour-law and store competency engine in `business/rules/`, blocking non-compliant shift saves and schedule publications with specific Danish warnings (`409 Conflict`), while permitting *Butikschef* emergency overrides only with a mandatory written justification (`>= 5` chars) recorded in the immutable `compliance_overrides` audit log.
+
+**Independent Test**: Attempt to save shifts violating each of the 7 rules (`REST_11H`, `WEEKLY_DAY_OFF`, `MAX_48H_AVG`, `MANDATORY_BREAK_6H`, `SHIFT_CONFLICT`, `KEYHOLDER_COVERAGE`, `NYANSAT_SUPERVISION`), confirm immediate specific Danish `409 Conflict` warnings (`< 2s`), then submit a manager override with written justification and confirm the shift saves and an immutable row is written to `compliance_overrides`.
+
+### Implementation for User Story US-05
+
+- [ ] T047 [P] [US-05] Implement the 5 statutory Danish labour-law rules in `backend/src/bodyshift/business/rules/labour_law.py` anchored to `ZoneInfo("Europe/Copenhagen")`: `REST_11H` (`>= 660` min between consecutive shifts across midnight), `WEEKLY_DAY_OFF` (max 6 consecutive local working dates in any 7-day window), `MAX_48H_AVG` (rolling 17-week / 119-day net-hours average `<= 48.0`, deducting unpaid breaks and combining worked + scheduled hours), `MANDATORY_BREAK_6H` (shifts strictly `> 360` min require `break_minutes >= 30`), and `SHIFT_CONFLICT` (no overlapping shifts, approved vacation, sick leave, or unavailability)
+- [ ] T048 [P] [US-05] Implement the 2 store competency rules in `backend/src/bodyshift/business/rules/competencies.py`: `KEYHOLDER_COVERAGE` (`>= 1` non-sick `AABNE_LUKKEANSVARLIG` continuously covering `[open_time, open_time + 30m]` and `[close_time - 30m, close_time]` on open days) and `NYANSAT_SUPERVISION` (every minute of a `NYANSAT`-only employee's shift must overlap `>= 1` non-sick shift of a colleague with `ERFAREN` or `AABNE_LUKKEANSVARLIG`)
+- [ ] T049 [US-05] Wire all 7 rules into unified `evaluate_shift_assignment` and `evaluate_schedule_compliance` entry points in `backend/src/bodyshift/business/rules/engine.py` producing structured Danish `ComplianceWarning` items (`rule_code`, `severity="BLOCKING"`, `employee_id`, `local_date`, `message_da`, `can_override`)
+- [ ] T050 [US-05] Integrate `engine.py` into `ScheduleService` (`create_shift`, `update_shift`, `validate_schedule`) in `backend/src/bodyshift/business/services/schedule_service.py`: block by default with `ComplianceViolationError` (`409 Conflict`), validate `OverrideInput` (`override_confirmed=True` and `char_length(trim(justification)) >= 5`) for `BUTIKSCHEF` only, and persist immutable `compliance_overrides` rows (`context_type='SHIFT_SAVE'`) inside the same `UnitOfWork` transaction
+- [ ] T051 [US-05] Add `POST /api/v1/schedules/{schedule_id}/validate` route in `backend/src/bodyshift/presentation/api/routes/schedules.py` and ensure `POST /schedules/{schedule_id}/shifts` and `PATCH /shifts/{shift_id}` return `409 ComplianceConflictError` on violations
+- [ ] T052 [US-05] Build reusable Danish `ComplianceWarningModal` component (displaying exact violated rules in Danish + optional *Butikschef* emergency override checkbox and mandatory written justification field) in `frontend/src/components/ComplianceWarningModal.tsx` and integrate real-time validation banners + override flow into `frontend/src/pages/PlanlaeggerPage.tsx`
+
+### Tests for User Story US-05
+
+- [ ] T053 [P] [US-05] Create comprehensive boundary unit tests in `backend/tests/unit/rules/test_labour_law.py` (10h59m fail vs. 11h00m pass across midnight, 6 consecutive days pass vs. 7 fail, 48.00h vs. 48.01h rolling 17-week average with unpaid breaks excluded, 6h00m/0m break pass vs. 6h01m/29m fail vs. 6h01m/30m pass, double-booking & absence conflicts)
+- [ ] T054 [P] [US-05] Create competency & engine unit tests in `backend/tests/unit/rules/test_competencies.py` and `backend/tests/unit/rules/test_engine.py` (missing keyholder in first/last 30m, covered keyholder pass, solo *Nyansat* partial uncovered tail fail vs. fully overlapped by *Erfaren*/*Åbne-/lukkeansvarlig* pass, multi-rule aggregation)
+- [ ] T055 [US-05] Add API integration tests in `backend/tests/integration/test_planning_schedules.py` verifying default `409 ComplianceConflictError` blocking, rejection of short/blank override justifications, and immutable `compliance_overrides` logging when *Butikschef* overrides
+
+**Checkpoint**: User Story `US-05` is complete; the authoritative Danish labour-law & competency engine is verified at every boundary.
+
+---
+
+## Phase 8 [Wave 1A]: User Story US-06 — Udgive vagtplan som én fælles sandhedskilde (SSOT) (Priority: P1)
+
+**Goal**: Allow *Butikschef* to publish a validated (or explicitly overridden) draft schedule with one click, atomically switching it to `UDGIVET` (SSOT), notifying all affected employees in real time, and automatically notifying affected employees on any subsequent edit or deletion of a published shift.
+
+**Independent Test**: Attempt to publish a draft containing an unresolved compliance violation and confirm `409 Conflict` blocks publication; resolve (or override with justification), click *Udgiv vagtplan*, confirm status becomes `UDGIVET`, employees immediately see the schedule and receive a Danish notification (`schedule.published` WS event), then edit a published shift and confirm the assigned employee receives an explicit change notification.
+
+### Implementation for User Story US-06
+
+- [ ] T056 [US-06] Implement `publish_schedule` (running full `evaluate_schedule_compliance`, blocking with `409` unless clean or valid `OverrideInput` logged with `context_type='SCHEDULE_PUBLISH'`, setting `status='UDGIVET'`, `published_at=NOW()`, `published_by=manager_id`, updating linked `planning_period.status='PUBLISHED'`, dispatching Danish notifications + `schedule.published` WS event) and post-publish shift edit/delete change notifications + `shift_assignment_tombstones` insertion + `version` increment in `backend/src/bodyshift/business/services/schedule_service.py`
+- [ ] T057 [US-06] Implement `POST /api/v1/schedules/{schedule_id}/publish` in `backend/src/bodyshift/presentation/api/routes/schedules.py` accepting optional `OverrideInput` and returning `200 OK` or `409 ComplianceConflictError`
+- [ ] T058 [US-06] Add one-click *Udgiv vagtplan* button, pre-publish compliance check summary (opening `ComplianceWarningModal` on conflict), and live *Udgivet* badge in `frontend/src/pages/PlanlaeggerPage.tsx`
+
+### Tests for User Story US-06
+
+- [ ] T059 [US-06] Add integration tests in `backend/tests/integration/test_planning_schedules.py` verifying publish blocking on unresolved rules, override-assisted publish audit logging, `UDGIVET` visibility to employees, and automatic Danish notifications on initial publish and subsequent published-shift edits
+
+**Checkpoint**: User Story `US-06` is independently functional and tested.
+
+---
+
+## Phase 9 [Wave 1A]: User Story US-07 — Se "Min vagtplan", samlet teamoversigt og synkronisere med privat kalender (Priority: P1)
+
+**Goal**: Deliver mobile-first *"Min vagtplan"* (with date, time, break, shift type, and overlapping co-workers) and real-time *"Teamoversigt"* (zero colleague phone numbers or wages), plus private, revocable RFC 5545 `.ics` subscription feeds (`UID`, `SEQUENCE`, `VTIMEZONE`, 30-day `STATUS:CANCELLED` tombstones) and `.ics` download for Apple/Google Calendar.
+
+**Independent Test**: Sign in as Freja on mobile (`390×844`), open *"Min vagtplan"* and *"Teamoversigt"* verifying co-workers are listed while colleague wages/phone numbers are absent; fetch `/api/v1/calendar/token`, download `/api/v1/calendar/{token}.ics` confirming valid RFC 5545 `VEVENT`s, edit/reassign a published shift and confirm `SEQUENCE` increments and a `STATUS:CANCELLED` tombstone appears, then rotate the token and confirm the old URL returns `404`.
+
+### Implementation for User Story US-07
+
+- [ ] T060 [P] [US-07] Implement RFC 5545 iCalendar builder in `backend/src/bodyshift/business/exporters/ics_builder.py` emitting `PRODID:-//BodyShift//The Body Shop//DA`, `X-WR-CALNAME:BodyShift Vagter`, `VTIMEZONE` (`Europe/Copenhagen` CET/CEST), stable `UID:shift-{shift.id}@bodyshift.local`, `SEQUENCE:{shift.version}`, `SUMMARY:{shift_type.name_da} – The Body Shop`, `DESCRIPTION` with break & co-worker first names (zero phones/wages), and 30-day `STATUS:CANCELLED` tombstone `VEVENT`s per `contracts/realtime-and-external-interfaces.md` Section 3
+- [ ] T061 [US-07] Add `get_my_shifts` (returning published shifts for caller with overlapping `co_workers` projected as `EmployeeColleagueSummary`), `get_or_init_calendar_token`, `rotate_calendar_token` (256-bit `secrets.token_urlsafe(32)`), and `render_ics_feed_by_token` (returning `404` for unknown/null/deactivated tokens) to `backend/src/bodyshift/business/services/schedule_service.py`
+- [ ] T062 [US-07] Implement `GET /api/v1/shifts/mine` in `backend/src/bodyshift/presentation/api/routes/shifts.py` and `GET /api/v1/calendar/token`, `POST /api/v1/calendar/token`, and unauthenticated `GET /api/v1/calendar/{calendar_token}.ics` (`Content-Type: text/calendar; charset=utf-8`, `Cache-Control: no-store, must-revalidate`) in `backend/src/bodyshift/presentation/api/routes/calendar.py`, registering router in `backend/src/bodyshift/main.py`
+- [ ] T063 [P] [US-07] Build mobile-first *"Min vagtplan"* page (upcoming shifts, break, colour-coded shift type badge, overlapping co-workers, quick calendar-sync modal with copyable Apple/Google `.ics` link, download `.ics` button, and rotate-link button) in `frontend/src/pages/MinVagtplanPage.tsx`
+- [ ] T064 [P] [US-07] Build real-time *"Teamoversigt"* page (day/week/month store schedule showing all active published shifts and competencies without wages or phone numbers, auto-refreshing on `schedule.published`/`shift.updated` WebSocket events) in `frontend/src/pages/TeamoversigtPage.tsx` and wire routes in `frontend/src/App.tsx`
+
+### Tests for User Story US-07
+
+- [ ] T065 [P] [US-07] Add unit tests for RFC 5545 `.ics` output (`VTIMEZONE`, stable `UID`, incrementing `SEQUENCE`, `STATUS:CANCELLED` 30-day tombstone retention, zero private phone/wage fields) in `backend/tests/unit/exporters/test_ics_builder.py`
+- [ ] T066 [US-07] Add integration tests in `backend/tests/integration/test_planning_schedules.py` verifying `/shifts/mine` co-workers, GDPR-safe `/schedules/{id}` team overview, `.ics` feed generation, token rotation (`404` on old token), and tombstone cancellation after shift removal
+
+**Checkpoint**: **Wave 1A Milestone Complete** — Digital SSOT schedule fully replaces the backroom paper calendar!
+
+---
+
+## Phase 10 [Wave 1B]: User Story US-10 — Bytte vagter, opslå og overtage ledige vagter med smarte kollegaforslag og statussporing (Priority: P1)
+
+**Goal**: Enable employees on mobile to initiate pre-validated 1-to-1 swaps, direct handovers, and *Ledige vagter* postings, suggest only free, competency-qualified, labour-law-compliant colleagues, allow eligible colleagues to claim open shifts, auto-expire unanswered requests (`LEAST(created_at + 24h, shift.starts_at - 2h)`), and track live status without altering the published schedule until manager approval.
+
+**Independent Test**: As Freja on mobile, query eligible colleagues for a published shift and confirm unqualified (*Nyansat* on a keyholder shift) or rule-violating colleagues are excluded; create a 1-to-1 swap and a *Ledige vagter* posting, accept/claim as Jasmina, verify live status transitions (`AFVENTER_KOLLEGA` → `AFVENTER_CHEF`) while the published schedule stays unchanged, and verify automatic `UDLOEBET` expiry after timeout.
+
+### Implementation for User Story US-10
+
+- [ ] T067 [P] [US-10] Implement `SwapRepository` (`create_swap_request`, `get_swap_request`, `list_for_employee`, `list_all_store`, `update_status`, `expire_overdue_requests`, `cancel_competing_requests_for_shift`, `cancel_pending_for_employee`) in `backend/src/bodyshift/data/repositories/swap_repo.py` enforcing `request_type IN ('DIRECT_SWAP_1_TO_1', 'DIRECT_HANDOVER', 'OPEN_SHIFT_CLAIM', 'SICK_SHIFT_CLAIM')` and `status IN ('AFVENTER_KOLLEGA', 'AFVENTER_CHEF', 'GODKENDT', 'AFVIST_KOLLEGA', 'AFVIST_CHEF', 'UDLOEBET', 'ANNULLERET')`
+- [ ] T068 [P] [US-10] Create Pydantic DTOs (`EligibleColleagueRead`, `OpenShiftRead`, `SwapRequestCreate`, `ColleagueResponseRequest`, `SwapDecisionRequest`, `SwapRequestRead`) in `backend/src/bodyshift/presentation/schemas/swaps.py` matching `contracts/openapi.yaml`
+- [ ] T069 [US-10] Implement pre-validated swap & open-shift workflow in `backend/src/bodyshift/business/services/swap_service.py`: `get_eligible_colleagues` (evaluating all 7 rules from `engine.py` for every active colleague), `post_shift_open` (owner-only, marking `open_status='LEDIG_VAGT'`), `list_open_shifts_with_eligibility` (returning `is_eligible` + Danish reason per shift for caller), `create_swap_request` (blocking ineligible candidates with `409 Conflict`, computing `expires_at = LEAST(created_at + 24h, shift.starts_at - 2h)`, setting `AFVENTER_KOLLEGA` for direct swaps/handovers and `AFVENTER_CHEF` for open/sick claims), lazy `expire_overdue_requests`, and `respond_as_colleague` (`AFVENTER_CHEF` / `AFVIST_KOLLEGA`, pushing `swap.updated` WS event + notifications)
+- [ ] T070 [US-10] Implement `GET /api/v1/shifts/open`, `GET /api/v1/shifts/{shift_id}/eligible-colleagues`, and `POST /api/v1/shifts/{shift_id}/post-open` in `backend/src/bodyshift/presentation/api/routes/shifts.py`, plus `GET /api/v1/swap-requests`, `POST /api/v1/swap-requests`, and `POST /api/v1/swap-requests/{swap_id}/colleague-response` in `backend/src/bodyshift/presentation/api/routes/swaps.py`, registering router in `backend/src/bodyshift/main.py`
+- [ ] T071 [US-10] Build mobile-first Danish *Ledige vagter & Vagtbytte* page (tabs for *Ledige vagter* with disabled/explained ineligible cards, *Nyt bytte / Overdrag* with pre-filtered smart colleague suggestions, and live *Mine anmodninger* status tracker with accept/decline buttons for incoming colleague proposals) in `frontend/src/pages/LedigeVagterOgByttePage.tsx` and wire route `/vagtbytte` in `frontend/src/App.tsx`
+
+### Tests for User Story US-10
+
+- [ ] T072 [US-10] Add integration tests in `backend/tests/integration/test_swaps_sick.py` verifying smart colleague filtering (11h rest, keyholder, solo *Nyansat*), ineligible open-shift claim `409` rejection, colleague accept/decline state transitions, auto-expiry (`UDLOEBET` at `min(24h, start-2h)`), and published schedule immutability prior to manager approval
+
+**Checkpoint**: User Story `US-10` is independently functional and tested.
+
+---
+
+## Phase 11 [Wave 1B]: User Story US-11 — Godkende eller afvise forhåndsvaliderede vagtbytter med ét klik (Priority: P1)
+
+**Goal**: Present colleague-agreed swap requests and open-shift claims to *Butikschef* with immediate real-time labour-law and competency verification, allowing 1-click *Godkend* (atomically reassigning shifts under `SELECT ... FOR UPDATE`, updating `.ics` tombstones/`SEQUENCE`, cancelling competing bids, and notifying staff, with optional logged emergency override) or *Afvis* (leaving schedule unchanged and notifying both employees).
+
+**Independent Test**: Open an `AFVENTER_CHEF` swap request as Anna, verify live compliance badge is displayed, click *Godkend* and confirm the shift owner updates atomically, competing pending bids on the same shift transition to `ANNULLERET`, the former assignee's `.ics` feed emits `STATUS:CANCELLED`, and both employees receive notifications; repeat with *Afvis* and verify schedule stays unchanged.
+
+### Implementation for User Story US-11
+
+- [ ] T073 [US-11] Implement `decide_swap` in `backend/src/bodyshift/business/services/swap_service.py`: lock affected `shifts` row(s) (`SELECT ... FOR UPDATE`), re-evaluate all 7 compliance rules via `engine.py`, block with `409 ComplianceConflictError` unless clean or valid *Butikschef* `OverrideInput` (logging `compliance_overrides` with `context_type='SWAP_APPROVAL'`), atomically swap/reassign `employee_id`, reset `open_status='NONE'` and `is_sick_reported=FALSE`, increment `version`, insert `shift_assignment_tombstones` for former assignee(s), cancel all competing pending requests for the same shift(s) (`ANNULLERET`), persist Danish notifications, and emit `swap.updated` + `shift.updated` WS events; on `AFVIS`, set `AFVIST_CHEF` without altering shifts and notify affected employees
+- [ ] T074 [US-11] Implement `POST /api/v1/swap-requests/{swap_id}/manager-decision` (`BUTIKSCHEF` only) in `backend/src/bodyshift/presentation/api/routes/swaps.py` and include live compliance-summary badges on manager `GET /api/v1/swap-requests` responses
+- [ ] T075 [US-11] Add manager *Godkendelse af vagtbytter* queue with live Danish compliance check badges, one-click *Godkend* / *Afvis* buttons, and `ComplianceWarningModal` emergency override fallback in `frontend/src/pages/LedigeVagterOgByttePage.tsx`
+
+### Tests for User Story US-11
+
+- [ ] T076 [US-11] Expand `backend/tests/integration/test_swaps_sick.py` verifying 1-click approval atomicity (1-to-1 swap + open-shift claim), competing-request auto-cancellation (`ANNULLERET`), `.ics` tombstone & `SEQUENCE` updates, `AFVIS` leaving shifts intact, manager override audit logging, and `403` for non-manager decision attempts
+
+**Checkpoint**: User Stories `US-10` and `US-11` are complete and independently verified.
+
+---
+
+## Phase 12 [Wave 1B]: User Story US-12 — Melde akut sygdom direkte i appen (Priority: P1)
+
+**Goal**: Allow *Butiksmedarbejder* to report acute sickness on an upcoming scheduled shift with an optional short note directly in the app, immediately flagging the shift as sick-reported, recording it in the employee's absence overview (keeping health notes private to employee and *Butikschef* per GDPR), and sending an urgent notification to *Butikschef*.
+
+**Independent Test**: Select an upcoming published shift as Freja, submit an acute sick report with a short note, verify the shift is marked `is_sick_reported=true`, appears in Freja's absence overview, is NOT exposed with health notes to colleagues, and triggers an immediate urgent `SWAP_AND_SICK` notification to Anna.
+
+### Implementation for User Story US-12
+
+- [ ] T077 [P] [US-12] Implement `SickReportRepository` (`create_sick_report`, `get_by_id`, `list_for_employee`, `list_all_store`, `mark_released`) in `backend/src/bodyshift/data/repositories/sick_report_repo.py`
+- [ ] T078 [P] [US-12] Create Pydantic DTOs (`SickReportCreate`, `SickReportRead`) in `backend/src/bodyshift/presentation/schemas/sick_reports.py` (ensuring `note` is never projected to unrelated colleagues)
+- [ ] T079 [US-12] Implement `report_acute_sickness` in `backend/src/bodyshift/business/services/sick_leave_service.py`: verify caller owns the published shift, mark `shifts.is_sick_reported=TRUE`, insert `sick_reports` row, evaluate resulting floor competency gap (e.g., lost keyholder or solo *Nyansat*) to include in manager alert, send urgent notification (`SWAP_AND_SICK`) to all active `BUTIKSCHEF` accounts, and emit `shift.updated` WS event
+- [ ] T080 [US-12] Implement `POST /api/v1/sick-reports` (and `GET /api/v1/sick-reports` scoped to own reports for employees / all for *Butikschef*) in `backend/src/bodyshift/presentation/api/routes/sick_reports.py`, registering router in `backend/src/bodyshift/main.py`
+- [ ] T081 [US-12] Add mobile *Meld akut sygdom* button + optional note modal on personal shifts in `frontend/src/pages/MinVagtplanPage.tsx` and display registered sickness in the employee's absence overview in `frontend/src/pages/UtilgaengelighedPage.tsx`
+
+### Tests for User Story US-12
+
+- [ ] T082 [US-12] Add integration tests in `backend/tests/integration/test_swaps_sick.py` verifying sick-report creation, ownership check (`403` when reporting another employee's shift), shift `is_sick_reported=true` flag, urgent manager alert delivery, and privacy of `sick_reports.note` from other employees
+
+**Checkpoint**: User Story `US-12` is independently functional and tested.
+
+---
+
+## Phase 13 [Wave 1B]: User Story US-13 — Frigive akut sygemeldt vagt som "Ledig grundet Sygdom" med ét klik (Priority: P1)
+
+**Goal**: Enable *Butikschef* to release a sick-reported shift into *Ledige vagter* labelled *"Ledig grundet Sygdom"* with a single click, sending an urgent notification exclusively to free, competency-qualified, labour-law-compliant colleagues so acute coverage gaps close quickly.
+
+**Independent Test**: Open a sick-reported shift as Anna, click *Frigiv akut vagt*, confirm it immediately appears in *Ledige vagter* with `open_status="LEDIG_GRUNDET_SYGDOM"`, verify urgent notifications are sent ONLY to eligible colleagues (e.g., Jasmina) and NOT to ineligible colleagues (e.g., *Nyansat* Sofie on a keyholder shift), then claim as Jasmina and approve as Anna to verify team-wide schedule update.
+
+### Implementation for User Story US-13
+
+- [ ] T083 [US-13] Implement `release_sick_shift` in `backend/src/bodyshift/business/services/sick_leave_service.py`: mark `shifts.open_status='LEDIG_GRUNDET_SYGDOM'`, record `released_as_open_at=NOW()` and `released_by=manager_id` on `sick_reports`, call `swap_service.get_eligible_colleagues` (7-rule compliance + competency filter), dispatch urgent `SWAP_AND_SICK` notifications exclusively to eligible colleagues, and broadcast `shift.updated` over WebSocket
+- [ ] T084 [US-13] Implement `POST /api/v1/sick-reports/{sick_report_id}/release-shift` (`BUTIKSCHEF` only) in `backend/src/bodyshift/presentation/api/routes/sick_reports.py`
+- [ ] T085 [US-13] Add urgent manager *Akut sygdom* banner with 1-click *Frigiv akut vagt* button and red *"Ledig grundet Sygdom"* badge in *Ledige vagter* in `frontend/src/pages/LedigeVagterOgByttePage.tsx` and `frontend/src/pages/PlanlaeggerPage.tsx`
+
+### Tests for User Story US-13
+
+- [ ] T086 [US-13] Expand `backend/tests/integration/test_swaps_sick.py` verifying 1-click `LEDIG_GRUNDET_SYGDOM` release, exclusive notification targeting to compliant/qualified colleagues only, ineligible claim rejection, and full claim → manager-approval → schedule-updated cycle
+
+**Checkpoint**: Epic `E3` (`US-10`–`US-13`) is complete and independently verified.
+
+---
+
+## Phase 14 [Wave 1B]: User Story US-14 — Kontekstbaseret vagtchat direkte på den enkelte vagt (Priority: P1)
+
+**Goal**: Provide a contextual chat thread bound to any specific shift displaying automatic shift date, time window, and shift type header, with real-time WebSocket message delivery and a direct *"Overtag"* button on open-shift threads that submits a pre-validated claim to *Butikschef* approval without changing the schedule prematurely.
+
+**Independent Test**: Open a specific shift's chat thread from *"Min vagtplan"* or *Ledige vagter*, send a message and confirm live WebSocket delivery with shift date/time/type context header; on an open shift thread, click *"Overtag"* as an eligible colleague (Jasmina) and confirm a `SHIFT_TAKEOVER_REQUEST` event and `AFVENTER_CHEF` swap request are created while an ineligible colleague (Sofie) receives `409 Conflict`.
+
+### Implementation for User Story US-14
+
+- [ ] T087 [P] [US-14] Implement `ChatRepository` (`get_or_create_shift_thread`, `get_store_group_thread`, `get_or_create_direct_thread` using canonical `direct_pair_key="<min_uuid>:<max_uuid>"`, `list_threads_for_employee`, `get_thread`, `is_thread_member`, `list_messages`, `create_message`, `mark_thread_read`) in `backend/src/bodyshift/data/repositories/chat_repo.py` enforcing `thread_type IN ('SHIFT', 'STORE_GROUP', 'DIRECT_1_TO_1')`, `char_length(trim(body)) BETWEEN 1 AND 2000`, and `message_kind IN ('TEXT', 'SHIFT_TAKEOVER_REQUEST', 'SYSTEM_EVENT')`
+- [ ] T088 [P] [US-14] Create Pydantic DTOs (`ChatThreadCreate`, `ChatThreadRead` with embedded shift date/time/type/open_status context header, `ChatMessageCreate`, `ChatMessageRead`) in `backend/src/bodyshift/presentation/schemas/chat.py`
+- [ ] T089 [US-14] Implement shift-thread operations and direct takeover in `backend/src/bodyshift/business/services/chat_service.py`: open/get contextual `SHIFT` thread, send message + broadcast `chat.message` over `ConnectionManager`, and `takeover_from_shift_thread` (validating shift is open, delegating to `swap_service.create_swap_request` for full 7-rule compliance, posting a `SHIFT_TAKEOVER_REQUEST` message linked via `initiated_from_chat_message_id`, and broadcasting both `chat.message` and `swap.updated`)
+- [ ] T090 [US-14] Implement `/api/v1/chat/threads` (`GET`, `POST`), `/api/v1/chat/threads/{thread_id}/messages` (`GET`, `POST`), and `/api/v1/chat/threads/{thread_id}/takeover` (`POST`) in `backend/src/bodyshift/presentation/api/routes/chat.py`, registering router in `backend/src/bodyshift/main.py`
+- [ ] T091 [US-14] Build contextual shift chat drawer/view (pinned shift date, time, shift-type badge, open status, live WebSocket message feed, and eligibility-gated *"Overtag"* CTA button) in `frontend/src/pages/VagtOgTeamChatPage.tsx` and link *Vagtchat* buttons from `frontend/src/components/ShiftCard.tsx` and `frontend/src/pages/LedigeVagterOgByttePage.tsx`
+
+### Tests for User Story US-14
+
+- [ ] T092 [US-14] Add REST + WebSocket integration tests in `backend/tests/integration/test_chat_announcements_notifications.py` verifying shift thread context header, real-time `chat.message` WebSocket push, eligible *"Overtag"* creating `AFVENTER_CHEF` request without mutating shift owner yet, and ineligible *"Overtag"* returning `409 Conflict`
+
+**Checkpoint**: User Story `US-14` is independently functional and tested.
+
+---
+
+## Phase 15 [Wave 1B]: User Story US-15 — Dedikeret opslagstavle til officielle driftsbeskeder med læsekvittering (Priority: P1)
+
+**Goal**: Provide a dedicated *Opslagstavle* separate from daily chat where *Butikschef* publishes official operational announcements to all staff or a specific competency group (*Åbne-/lukkeansvarlig*, *Erfaren*, *Nyansat*), notifying targeted recipients and recording per-employee read receipts so *Butikschef* sees exactly who has read and who has not.
+
+**Independent Test**: Publish one announcement to `ALL` and one targeted to `AABNE_LUKKEANSVARLIG` as Anna; verify only targeted staff see the restricted post and receive notifications, acknowledge/read as Jasmina, and verify Anna's read-receipt roster accurately lists Jasmina under *Læst* and unread targeted colleagues under *Mangler at læse*.
+
+### Implementation for User Story US-15
+
+- [ ] T093 [P] [US-15] Implement `AnnouncementRepository` (`create_announcement`, `list_visible_for_employee`, `list_all_with_receipts`, `get_announcement`, `record_read_receipt` using idempotent `ON CONFLICT DO NOTHING`) in `backend/src/bodyshift/data/repositories/announcement_repo.py` enforcing `target_audience IN ('ALL', 'AABNE_LUKKEANSVARLIG', 'ERFAREN', 'NYANSAT')`
+- [ ] T094 [P] [US-15] Create Pydantic DTOs (`AnnouncementCreate`, `AnnouncementRead`, `AnnouncementReceiptRoster` with `read_by` and `unread_by` `EmployeeColleagueSummary` lists) in `backend/src/bodyshift/presentation/schemas/announcements.py`
+- [ ] T095 [US-15] Implement `AnnouncementService` in `backend/src/bodyshift/business/services/announcement_service.py` (manager-only publishing, resolving targeted active recipients by `target_audience`, dispatching `ANNOUNCEMENT` notifications + `announcement.published` WS event, idempotent read-receipt recording, and manager read/unread roster calculation)
+- [ ] T096 [US-15] Implement `/api/v1/announcements` (`GET`, `POST` `BUTIKSCHEF` only) and `/api/v1/announcements/{announcement_id}/read` (`POST`) in `backend/src/bodyshift/presentation/api/routes/announcements.py`, registering router in `backend/src/bodyshift/main.py`
+- [ ] T097 [US-15] Build Danish *Opslagstavle* page (separate top-level navigation item, audience selector for *Butikschef*, clean noise-free announcement cards with automatic/explicit *Bekræft læst* read receipt, and expandable *Læst / Mangler at læse* manager roster) in `frontend/src/pages/OpslagstavlePage.tsx` and wire route `/opslagstavle` in `frontend/src/App.tsx`
+
+### Tests for User Story US-15
+
+- [ ] T098 [US-15] Expand `backend/tests/integration/test_chat_announcements_notifications.py` verifying audience targeting (`ALL` vs. `AABNE_LUKKEANSVARLIG`), non-manager `403` publish denial, idempotent read receipts, and accurate manager read vs. unread rosters
+
+**Checkpoint**: User Story `US-15` is independently functional and tested.
+
+---
+
+## Phase 16 [Wave 1B]: User Story US-16 — Direkte beskeder, gruppechat og brugerstyrede notifikationer for fritidsro (Priority: P1)
+
+**Goal**: Deliver real-time 1-to-1 colleague/manager messaging and store group chat without exposing private phone numbers, paired with server-enforced user notification preferences (`mute_group_chat`, `quiet_on_days_off`, `receive_critical_shift_alerts`, `web_push_enabled`) and W3C Web Push (VAPID) OS notification pop-ups via the PWA Service Worker.
+
+**Independent Test**: Send 1-to-1 and store group chat messages between Freja and Jasmina confirming live WebSocket delivery and zero private phone numbers; enable `mute_group_chat` and `quiet_on_days_off` on a day Freja has no scheduled shift and confirm group/direct Web Push alerts are suppressed while opted-in `CRITICAL_SHIFT` alerts still dispatch; register a Web Push subscription and verify VAPID delivery and `404`/`410` stale subscription cleanup.
+
+### Implementation for User Story US-16
+
+- [ ] T099 [US-16] Extend `ChatService` in `backend/src/bodyshift/business/services/chat_service.py` with `STORE_GROUP` and `DIRECT_1_TO_1` thread access control (enforcing membership `403` so non-participants cannot read or post to others' 1-to-1 threads), WebSocket routing to thread members, and chat notification triggers (`GROUP_CHAT` / `DIRECT_CHAT`)
+- [ ] T100 [US-16] Extend `NotificationService` in `backend/src/bodyshift/business/services/notification_service.py` with W3C Web Push (`pywebpush` using VAPID keys from env or `store_settings`), server-side quiet-mode evaluator (`web_push_enabled`, `mute_group_chat`, `quiet_on_days_off` checked against whether recipient has an active non-sick shift on today's `Europe/Copenhagen` date, `receive_critical_shift_alerts` bypass), and automatic removal of `404`/`410` expired push endpoints
+- [ ] T101 [P] [US-16] Create Pydantic DTOs (`NotificationRead`, `NotificationPreferencesRead`, `NotificationPreferencesUpdate`, `VapidPublicKeyResponse`, `PushSubscriptionCreate`) in `backend/src/bodyshift/presentation/schemas/notifications.py`
+- [ ] T102 [US-16] Implement `/api/v1/notifications` (`GET`), `/api/v1/notifications/{notification_id}/read` (`POST`), `/api/v1/notifications/preferences` (`GET`, `PUT`), `/api/v1/notifications/vapid-public-key` (`GET`), and `/api/v1/notifications/push-subscriptions` (`POST` `201`) in `backend/src/bodyshift/presentation/api/routes/notifications.py`, registering router in `backend/src/bodyshift/main.py`
+- [ ] T103 [US-16] Complete `frontend/src/pages/VagtOgTeamChatPage.tsx` with store group chat, 1-to-1 colleague picker (names & roles only, zero phone numbers), and live WebSocket threads, plus add Danish notification bell (`frontend/src/components/NotificationBell.tsx`) and user notification-preference toggles (*Slå gruppechat fra*, *Ro på fridage*, *Modtag kritiske vagtopdateringer*, *Aktivér enhedsnotifikationer* calling `PushManager.subscribe()`) in `frontend/src/pages/IndstillingerPage.tsx`
+
+### Tests for User Story US-16
+
+- [ ] T104 [US-16] Expand `backend/tests/integration/test_chat_announcements_notifications.py` with tests for 1-to-1 thread privacy (`403` for third party), real-time group & 1-to-1 WebSocket delivery, server-side `mute_group_chat` & `quiet_on_days_off` Web Push suppression (with mocked `pywebpush`), `CRITICAL_SHIFT` delivery on days off, and `404`/`410` expired subscription cleanup
+
+**Checkpoint**: **Wave 1B Milestone Complete** — Private WhatsApp group is 100 % retired!
+
+---
+
+## Phase 17 [Wave 1C]: User Story US-18 — Aktivt stemple ind/ud, indsende afvigelser og se personlig timeoversigt (Priority: P1)
+
+**Goal**: Enable *Butiksmedarbejder* to actively clock in and clock out on mobile (preventing simultaneous double clock-in at the PostgreSQL index level), auto-approve normal clock-outs within ±5 minutes of planned shift start/end, route deviations (`> ±5` min, unscheduled shifts, or manual corrections) to *Afventer godkendelse* with employee comment, and view all personal hours and statuses per calendar-month pay period.
+
+**Independent Test**: Clock in as Freja on mobile, verify a second simultaneous clock-in returns `409 Conflict`; clock out within ±5 minutes of planned shift and confirm auto-transition to `GODKENDT` (`AUTO_WITHIN_5M`); submit a `+30 min` overtime deviation with comment and confirm status becomes `AFVENTER_GODKENDELSE` and appears with full detail in Freja's mobile pay-period overview (while another employee cannot view Freja's entries).
+
+### Implementation for User Story US-18
+
+- [ ] T105 [P] [US-18] Implement `TimeEntryRepository` (`get_open_entry_for_employee`, `get_by_id`, `list_by_period`, `create_clock_in`, `update_clock_out`, `submit_deviation`, `apply_manager_decision`, `insert_audit_log`, `list_audit_logs`, `list_blocking_entries_for_period`, `insert_payroll_export`) in `backend/src/bodyshift/data/repositories/time_entry_repo.py` enforcing `pay_period ~ '^[0-9]{4}-(0[1-9]|1[0-2])$'`, `clock_out_at IS NULL OR clock_out_at > clock_in_at`, `break_minutes >= 0`, `status IN ('REGISTRERET', 'AFVENTER_GODKENDELSE', 'GODKENDT', 'AFVIST_RETUR')`, `approval_source IN ('AUTO_WITHIN_5M', 'MANAGER_APPROVED')`, `uq_time_entries_single_open_clockin`, and immutable `time_entry_audit_logs`
+- [ ] T106 [P] [US-18] Create Pydantic DTOs (`ClockInRequest`, `ClockOutRequest`, `DeviationSubmitRequest`, `TimeEntryApproveRequest`, `TimeEntryRead`, `TimeEntryDetailWithSupplements`, `TimeControlPeriodResponse`) in `backend/src/bodyshift/presentation/schemas/time_entries.py`
+- [ ] T107 [US-18] Implement employee time-tracking methods (`clock_in` translating `uq_time_entries_single_open_clockin` violation to `409 Conflict` with Danish prompt to close/correct open entry, `clock_out` checking ±5 min planned-shift tolerance for `GODKENDT`/`AUTO_WITHIN_5M` vs. `AFVENTER_GODKENDELSE`, `submit_deviation` for missed clock-out/overtime/early-leave including resubmission from `AFVIST_RETUR`, `list_my_entries`, and immutable `time_entry_audit_logs` snapshots) in `backend/src/bodyshift/business/services/time_tracking_service.py`
+- [ ] T108 [US-18] Implement `GET /api/v1/time-entries?period=YYYY-MM` (role-scoped), `POST /api/v1/time-entries/clock-in`, `POST /api/v1/time-entries/{entry_id}/clock-out`, and `POST /api/v1/time-entries/{entry_id}/deviation` in `backend/src/bodyshift/presentation/api/routes/time_entries.py`, registering router in `backend/src/bodyshift/main.py`
+- [ ] T109 [US-18] Build mobile-first Danish *Stempel & Mine timer* page (prominent *Stempel ind* / *Stempel ud* action card with live elapsed timer, missed-clock-out / overtime deviation submission form with comment, and monthly pay-period selector listing all entries with Danish status badges *Registreret* / *Afventer godkendelse* / *Godkendt* / *Returneret*) in `frontend/src/pages/StempelOgTimerPage.tsx` and wire route `/timer` in `frontend/src/App.tsx`
+
+### Tests for User Story US-18
+
+- [ ] T110 [US-18] Add integration tests in `backend/tests/integration/test_time_payroll.py` verifying active clock-in, simultaneous double clock-in `409` rejection, ±5 min auto-approval (`AUTO_WITHIN_5M`), `>5` min deviation routing to `AFVENTER_GODKENDELSE`, employee correction submission with audit log creation, and `403` ownership isolation across employees
+
+**Checkpoint**: User Story `US-18` is independently functional and tested.
+
+---
+
+## Phase 18 [Wave 1C]: User Story US-19 — Godkende faktiske timer/afvigelser og eksportere løngrundlag til salary.dk (Priority: P1)
+
+**Goal**: Provide *Butikschef* a side-by-side pay-period time-control view (planned vs. clocked hours, employee deviation comments, and configurable `+29`/`+52`/`+58 kr./t` supplements), immutable approval/adjustment/return locking, and a hard-blocked `salary.dk` UTF-8 BOM semicolon CSV export completing in `< 3 seconds`.
+
+**Independent Test**: Open a pay period in Anna's time-control view containing both auto-approved entries and a pending deviation; confirm `GET /api/v1/payroll/export?period=YYYY-MM` returns `409 Conflict` listing all open/unapproved entries; approve/adjust the pending entry and confirm immutable `time_entry_audit_logs` entry; re-run export and verify a UTF-8 BOM `;`-delimited CSV with Danish decimal commas, exact Danish headers, accurate supplement math, and `payroll_exports` audit row downloads in `< 3 seconds`.
+
+### Implementation for User Story US-19
+
+- [ ] T111 [P] [US-19] Implement supplement slicer & `salary.dk` CSV exporter in `backend/src/bodyshift/business/exporters/salary_csv.py`: deterministic midpoint unpaid-break placement, `Europe/Copenhagen` minute-level partitioning into `Normaltimer`, `Aftentimer` (Mon–Fri 18:00–24:00, `+29 kr./t`), `Lørdagstimer` (Sat 15:00–24:00, `+52 kr./t`), and `Søn- og helligdagstimer` (Sun & Danish public holidays via `danish_holidays.py`, `+58 kr./t` taking precedence), `Decimal` `ROUND_HALF_UP` to 2 decimals, UTF-8 BOM (`0xEF 0xBB 0xBF`), `;` delimiter, `,` decimal comma, `CRLF`, and exact header row `MedarbejderID;Navn;E-mail;Lønperiode;Normaltimer;Aftentimer;Lørdagstimer;Søn- og helligdagstimer;Timeløn (DKK);Tillæg (DKK);Bruttoløn (DKK)`
+- [ ] T112 [US-19] Implement manager time-control period overview (joining planned shifts, clocked/requested times, comments, and `salary_csv.py` supplement breakdowns) and `approve_or_return_entry` (`GODKENDT` / `MANAGER_APPROVED` lock or `AFVIST_RETUR` return with employee notification and immutable `time_entry_audit_logs`) in `backend/src/bodyshift/business/services/time_tracking_service.py`
+- [ ] T113 [US-19] Implement `PayrollService` in `backend/src/bodyshift/business/services/payroll_service.py` checking `list_blocking_entries_for_period` (raising `409 Conflict` listing every open clock-in or `REGISTRERET`/`AFVENTER_GODKENDELSE`/`AFVIST_RETUR` entry), generating CSV bytes via `salary_csv.py`, and persisting an immutable `payroll_exports` record (`employee_count`, `total_gross_dkk`, `csv_sha256`, `exported_by`)
+- [ ] T114 [US-19] Implement `POST /api/v1/time-entries/{entry_id}/approve` (`BUTIKSCHEF` only) in `backend/src/bodyshift/presentation/api/routes/time_entries.py` and `GET /api/v1/payroll/export?period=YYYY-MM` (`BUTIKSCHEF` only, `Content-Type: text/csv; charset=utf-8`, `Content-Disposition: attachment; filename="bodyshift-loengrundlag-{period}.csv"`) in `backend/src/bodyshift/presentation/api/routes/payroll.py`, registering router in `backend/src/bodyshift/main.py`
+- [ ] T115 [US-19] Build manager Danish *Lønkontrol & salary.dk Eksport* page (pay-period selector, side-by-side table of planned vs. clocked hours, employee comments, supplement breakdown, 1-click *Godkend* / *Justér & godkend* / *Returnér* controls, unresolved-entries blocker panel, and *Eksportér til salary.dk (CSV)* download button) in `frontend/src/pages/LoenkontrolOgEksportPage.tsx` and wire route `/loenkontrol` (visible only to `BUTIKSCHEF`) in `frontend/src/App.tsx`
+
+### Tests for User Story US-19
+
+- [ ] T116 [P] [US-19] Create unit tests for supplement slicing and CSV formatting in `backend/tests/unit/exporters/test_salary_csv.py` (weekday evening crossing 18:00, Saturday crossing 15:00, Sunday & Danish public holiday precedence over evening/Saturday, midpoint break deduction, `Decimal` rounding, UTF-8 BOM prefix, `;` delimiter, `,` decimal comma, exact Danish header string, `æ/ø/å` preservation)
+- [ ] T117 [US-19] Expand `backend/tests/integration/test_time_payroll.py` verifying hard-block `409` on open clock-ins and unapproved deviations, manager approve/adjust/return locking + immutable `time_entry_audit_logs`, `BUTIKSMEDARBEJDER` `403` denial on approve/export, `< 3s` CSV download, and `payroll_exports` audit persistence
+
+**Checkpoint**: **Wave 1C Milestone Complete — Full MVP (`16 Must Have` stories `US-01`–`US-07`, `US-10`–`US-16`, `US-18`–`US-19`) is production-ready!**
+
+---
+
+## Phase 19 [Wave 2]: User Story US-08 — Genbruge vagtskabeloner og følge normtimer og lønbudget (Priority: P2)
+
+**Goal**: Enable *Butikschef* to save and apply 1-, 2-, or 4-week reusable shift templates into draft schedules with immediate compliance and availability validation, and view live updates of each employee's planned vs. contracted weekly hours plus estimated store wage costs (including supplements) while editing a schedule.
+
+**Independent Test**: Save an existing schedule week as a 2-week template, apply it to a new draft schedule period as Anna and verify shifts are created in `KLADDE` with immediate rule/availability validation results; add or edit a shift and confirm each employee's planned-vs-norm hours and total estimated gross wage cost (base + evening/weekend/holiday supplements) update immediately.
+
+### Implementation for User Story US-08
+
+- [ ] T118 [P] [US-08] Implement `TemplateRepository` (`list_templates`, `get_template_with_items`, `create_template_with_items`, `delete_template`) in `backend/src/bodyshift/data/repositories/template_repo.py` enforcing `weeks_count IN (1, 2, 4)`, `week_offset BETWEEN 0 AND 3`, `weekday BETWEEN 0 AND 6`, and `end_time > start_time`
+- [ ] T119 [P] [US-08] Create Pydantic DTOs (`ShiftTemplateCreateFromSchedule`, `ShiftTemplateApplyRequest`, `ShiftTemplateRead`, `EmployeeNormSummary`, `ScheduleBudgetSummary`) in `backend/src/bodyshift/presentation/schemas/templates.py`
+- [ ] T120 [US-08] Implement `TemplateService` (`list_templates`, `save_template_from_schedule`, `apply_template_to_draft` projecting template items onto target dates in `Europe/Copenhagen`, creating draft shifts, and returning immediate `evaluate_schedule_compliance` warnings + unavailability conflicts) in `backend/src/bodyshift/business/services/template_service.py`, and add real-time per-employee norm-hours & estimated store wage-cost calculator (reusing `salary_csv.py` supplement logic + `store_settings.weekly_wage_budget_dkk`) to `ScheduleService.get_schedule_detail` in `backend/src/bodyshift/business/services/schedule_service.py`
+- [ ] T121 [US-08] Implement `GET /api/v1/templates` and `POST /api/v1/templates` (supporting save and apply modes, `BUTIKSCHEF` only) in `backend/src/bodyshift/presentation/api/routes/templates.py`, registering router in `backend/src/bodyshift/main.py`
+- [ ] T122 [US-08] Add *Gem som skabelon* / *Anvend skabelon* (1/2/4-ugers rul) controls and live *Normtimer & Lønbudget* side panel (planned vs. contract hours per employee, estimated base + supplements vs. store budget) in `frontend/src/pages/PlanlaeggerPage.tsx`
+
+### Tests for User Story US-08
+
+- [ ] T123 [US-08] Add integration tests in `backend/tests/integration/test_templates_absence.py` verifying 1/2/4-week template creation, application into a draft schedule with immediate compliance & availability checks, `403` denial for employees, and accurate real-time norm-hours + estimated wage-cost (with supplements) updates
+
+**Checkpoint**: User Story `US-08` is independently functional and tested.
+
+---
+
+## Phase 20 [Wave 2]: User Story US-09 — Håndtere og godkende ferie- og fraværsønsker samlet (Priority: P2)
+
+**Goal**: Provide *Butikschef* a consolidated team absence calendar showing overlapping vacation wishes, approved vacations, and sick leave across the entire team (highlighting keyholder overlaps), allowing approval or rejection with automatic employee notification and scheduling lock on approved vacation dates.
+
+**Independent Test**: Submit overlapping vacation requests from two employees (including a keyholder), open Anna's consolidated absence calendar confirming overlap visibility across wishes, approved leave, and sickness; approve one and reject the other, confirm both employees receive Danish notifications, and verify attempting to schedule a shift on the approved vacation triggers a `SHIFT_CONFLICT` compliance block.
+
+### Implementation for User Story US-09
+
+- [ ] T124 [US-09] Extend `PlanningService` in `backend/src/bodyshift/business/services/planning_service.py` with `get_team_absence_calendar` (combining `unavailability_records` and `sick_reports` with employee competency tags to highlight overlapping keyholder absences) and `review_vacation_wish` (`GODKENDT` / `AFVIST`, setting `reviewed_by` and `reviewed_at`, sending Danish notification to the employee, and enforcing booking lock via `SHIFT_CONFLICT` in `labour_law.py`)
+- [ ] T125 [US-09] Implement `POST /api/v1/unavailability/{record_id}/review` (`BUTIKSCHEF` only) in `backend/src/bodyshift/presentation/api/routes/unavailability.py`
+- [ ] T126 [US-09] Build consolidated Danish *Fraværskalender* view for *Butikschef* (timeline showing overlapping *Ferieønsker*, *Godkendt ferie*, *Utilgængelighed*, and *Sygdom*, keyholder overlap warning badge, and *Godkend* / *Afvis* actions) in `frontend/src/pages/FravaerskalenderPage.tsx` and wire route `/fravaer` in `frontend/src/App.tsx`
+
+### Tests for User Story US-09
+
+- [ ] T127 [US-09] Expand `backend/tests/integration/test_templates_absence.py` verifying consolidated team absence calendar visibility, vacation approval & rejection notifications, `403` for non-manager review, and automatic `SHIFT_CONFLICT` lock when scheduling on approved vacation dates
+
+**Checkpoint**: **Wave 2 Complete (`US-08`, `US-09`)!**
+
+---
+
+## Phase 21 [Wave 3]: User Story US-17 — Digitale vagttjeklister og overleveringsnoter mellem vagter (Priority: P3)
+
+**Goal**: Allow employees to view and check off shift-type opening/closing checklists (with live completion status visible to *Butikschef*) and write/read timestamped handover notes for the next shift crew.
+
+**Independent Test**: Open an *Åbnevagt* or *Lukkevagt* as Freja, check off checklist items and confirm Anna sees updated completion progress; post a handover note (e.g., *"Mangler byttepenge i kasse 1"*) and confirm the next shift crew sees the note with author name and timestamp.
+
+### Implementation for User Story US-17
+
+- [ ] T128 [P] [US-17] Implement `ChecklistRepository` (`list_templates_for_shift_type`, `list_completions_for_shift`, `toggle_completion`, `list_handover_notes_for_date_or_shift`, `create_handover_note`) in `backend/src/bodyshift/data/repositories/checklist_repo.py` enforcing `handover_notes.note_body` `CHECK (char_length(trim(note_body)) BETWEEN 1 AND 1000)`
+- [ ] T129 [P] [US-17] Create Pydantic DTOs (`ChecklistItemStatusRead`, `ChecklistToggleRequest`, `HandoverNoteCreate`, `HandoverNoteRead`) in `backend/src/bodyshift/presentation/schemas/checklists.py`
+- [ ] T130 [US-17] Implement `ChecklistService` in `backend/src/bodyshift/business/services/checklist_service.py` (fetching shift-type checklist items + completion status for assigned staff & *Butikschef*, toggling item completions with `completed_by`/`completed_at`, and listing/adding timestamped handover notes visible across shifts on the same business day and next opening shift)
+- [ ] T131 [US-17] Implement `GET /api/v1/shifts/{shift_id}/checklist`, `POST /api/v1/shifts/{shift_id}/checklist`, `GET /api/v1/shifts/{shift_id}/handover-notes`, and `POST /api/v1/shifts/{shift_id}/handover-notes` in `backend/src/bodyshift/presentation/api/routes/shifts.py`
+- [ ] T132 [US-17] Add shift-detail Danish *Vagttjekliste* (interactive checkboxes + completion progress visible to *Butikschef*) and *Overleveringsnoter* panel (author + timestamp) in `frontend/src/components/ShiftCard.tsx`, `frontend/src/pages/MinVagtplanPage.tsx`, and `frontend/src/pages/PlanlaeggerPage.tsx`
+
+### Tests for User Story US-17
+
+- [ ] T133 [US-17] Add integration tests in `backend/tests/integration/test_checklists_handover.py` verifying shift-type checklist retrieval, completion toggle visibility to *Butikschef*, and handover note creation/reading across consecutive shifts with author and timestamp
+
+**Checkpoint**: **Wave 3 Complete — All 19 Danish user stories (`US-01`–`US-19`) implemented and independently tested!**
+
+---
+
+## Phase 22: Polish, Cross-Cutting Verification & Exam Deliverables
+
+**Purpose**: Final OpenAPI contract parity enforcement, complete `401`/`403`/GDPR security audit suite, DB outage resilience check, Danish UI & performance review, and exam deliverables (`D2`, `D3`, `D8`, `D9`).
+
+- [ ] T134 [P] Implement OpenAPI 3.0.3 contract parity test verifying every path, HTTP method, response status code, and schema in live `app.openapi()` matches `specs/001-bodyshift-mvp/contracts/openapi.yaml` (and update `openapi.yaml` for any additive Wave 1–3 schema details so Swagger UI on `:8081` is 100 % synced) in `backend/tests/contract/test_openapi_sync.py`
+- [ ] T135 [P] Implement comprehensive Security & GDPR verification suite in `backend/tests/security/test_rbac_gdpr_revocation.py` testing the complete `401 Unauthorized` vs. `403 Forbidden` matrix across all *Butikschef* and *Butiksmedarbejder* endpoints, WebSocket `4401`/`4403` auth & query-token rejection, instant deactivation revocation across HTTP/WS/`.ics`, zero leakage of password hashes/private phone numbers/colleague wages/private time entries, and `503 Service Unavailable` clean Danish handling when DB is unreachable
+- [ ] T136 [P] Write complete production-ready `README.md` (`D2`) containing the system architecture Mermaid diagram, end-to-end request trace, one-command `docker compose up --build` setup & seeded demo credentials, smartphone HTTPS `cloudflared` Web Push demo instructions, PostgreSQL persistence + `pg_dump`/`pg_restore` backup/restore procedure, and secret-leak incident & rotation runbook
+- [ ] T137 [P] Write `CONTRIBUTE.md` (`D3`, exact filename) documenting the Spec Kit workflow, one-task-at-a-time diff review rule, exact `pytest` & `docker compose` test commands, commit message conventions with task IDs, and Gemini 4 model-selection guide (`Carbon`, `Neon`, `Hydrogen`)
+- [ ] T138 Audit Danish UI copy, mobile (`390×844`) & desktop responsive layout, `< 2s` schedule/rule/chat latency (`SC-001`), `< 3s` CSV export latency (`SC-002`), and unsaved form-state preservation on `503` DB outage across `frontend/src/`
+- [ ] T139 Run end-to-end validation per `specs/001-bodyshift-mvp/quickstart.md` (fresh-clone `docker compose up --build`, full `docker compose exec backend pytest -v`, Swagger UI at `http://localhost:8081`, Scenarios A–D, `docker compose down && up` persistence check, `pg_dump`/`pg_restore`, and `docker compose stop db` outage check)
+- [ ] T140 Update `docs/prompt-log.md` (`D9`) with curated key prompts, model usage, and AI decision review outcomes, and generate the final `/speckit-converge` verification audit report in `docs/converge-report.md` (`D8`)
+
+---
+
+## Dependencies & Execution Order
+
+### Phase & Wave Dependencies
+
+- **Phase 1 (Setup)**: No dependencies — can start immediately.
+- **Phase 2 (Foundational)**: Depends on Phase 1 completion — **BLOCKS** all user stories.
+- **Wave 1A (`US-01`–`US-07`, Phases 3–9)**: Depends on Phase 2 completion.
+  - `US-01` (Phase 3) and `US-02` (Phase 4) can proceed in parallel once Phase 2 is complete.
+  - `US-03` (Phase 5) and `US-04` (Phase 6) can proceed in parallel after Phase 2 (`US-04` reads `unavailability_records` from `US-03` for planner overlay).
+  - `US-05` (Phase 7) builds on `US-04` (`ScheduleService` & `PlanlaeggerPage.tsx`).
+  - `US-06` (Phase 8) builds on `US-04` + `US-05` (publishing validated schedules).
+  - `US-07` (Phase 9) builds on `US-06` (viewing & syncing published SSOT schedules).
+- **Wave 1B (`US-10`–`US-16`, Phases 10–16)**: Depends on Wave 1A (`US-05` rule engine, `US-06` published shifts, `US-07` `.ics` tombstones).
+  - `US-10` → `US-11` (swap creation/colleague response → manager approval).
+  - `US-12` → `US-13` (acute sickness reporting → 1-click release into `US-10` marketplace).
+  - `US-14` builds on `US-10` (for `"Overtag"` action) and runs in parallel with `US-15` (announcements) and `US-16` (1-to-1/group chat & Web Push).
+- **Wave 1C (`US-18`–`US-19`, Phases 17–18)**: Depends on Wave 1A (`US-06` published shifts, `US-04` `danish_holidays.py`) — can start in parallel with Wave 1B if staffed!
+  - `US-18` → `US-19` (clock-in/out & deviations → manager approval & `salary.dk` CSV export).
+- **Wave 2 (`US-08`, `US-09`, Phases 19–20)**: Depends on Wave 1A (`US-03`, `US-04`, `US-05`) and `salary_csv.py` (T111) for budget supplement calculations. `US-08` and `US-09` are independent of each other.
+- **Wave 3 (`US-17`, Phase 21)**: Depends on Wave 1A (`US-04`, `US-07`). Independent of Wave 1B/1C/2.
+- **Phase 22 (Polish & Deliverables)**: Depends on all desired waves being complete (contract & security tests T134–T135 may also be run at the Wave 1C MVP checkpoint).
+
+### Within Each User Story
+
+1. Data repositories & Pydantic DTO schemas (`[P]` where separate files)
+2. Business rules / exporters / use-case services
+3. Presentation API routes & registration in `main.py`
+4. Mobile-first / desktop Danish React UI pages & components
+5. Automated unit / integration / security tests (`pytest` MUST pass before committing)
+
+### Parallel Opportunities
+
+- **Phase 1**: `T002`, `T003`, `T004`, `T005`, `T006`, `T007` all touch distinct config/container files and can run in parallel.
+- **Phase 2**: `T012`, `T013`, `T014` (exceptions & independent repos) and `T020`, `T021` (test harness & frontend shell) can run in parallel.
+- **Across Waves**: Once Wave 1A completes, one developer can implement **Wave 1B swaps/sickness (`US-10`–`US-13`)**, a second developer can implement **Wave 1B chat/announcements/push (`US-14`–`US-16`)**, and a third developer can implement **Wave 1C time tracking & payroll (`US-18`–`US-19`)** concurrently with minimal merge overlap.
+
+---
+
+## Parallel Example: User Story US-05 (Labour-Law & Competency Engine)
+
+```bash
+# Launch independent pure-Python rule modules in parallel:
+Task T047: "Implement 5 statutory Danish labour-law rules in backend/src/bodyshift/business/rules/labour_law.py"
+Task T048: "Implement 2 store competency rules in backend/src/bodyshift/business/rules/competencies.py"
+
+# After T049 wires engine.py, launch independent unit test suites in parallel:
+Task T053: "Boundary unit tests for 11h, 6d, 48h/17w, >6h break & conflicts in backend/tests/unit/rules/test_labour_law.py"
+Task T054: "Unit tests for keyholder 30m & solo Nyansat rules in backend/tests/unit/rules/test_competencies.py"
+```
+
+---
+
+## Implementation Strategy
+
+### MVP First — Wave 1 (16 Must Have Stories: `US-01`–`US-07`, `US-10`–`US-16`, `US-18`–`US-19`)
+
+1. Complete **Phase 1 (Setup)** + **Phase 2 (Foundational)** → verify `docker compose up` & `test_layer_boundaries.py`.
+2. Complete **Wave 1A (`US-01`–`US-07`)** → **STOP & VALIDATE**: Digital SSOT schedule + 7-rule engine + mobile view + `.ics` feed replace the paper calendar.
+3. Complete **Wave 1B (`US-10`–`US-16`)** → **STOP & VALIDATE**: Pre-validated swaps, acute sickness, contextual shift chat, announcement board, and quiet-mode Web Push fully retire WhatsApp.
+4. Complete **Wave 1C (`US-18`–`US-19`)** + run `T134`–`T135` (OpenAPI parity & full `401`/`403`/GDPR security suite) → **STOP & VALIDATE**: Complete, legally compliant, production-ready MVP.
+
+### Incremental Delivery — Wave 2 & Wave 3
+
+5. Add **Wave 2 (`US-08`, `US-09`)** → multi-week templates, live norm/budget tracker, and consolidated absence calendar.
+6. Add **Wave 3 (`US-17`)** → shift-type checklists and handover notes.
+7. Complete **Phase 22 (Polish & Deliverables)** → `README.md` (`D2`), `CONTRIBUTE.md` (`D3`), `docs/prompt-log.md` (`D9`), `quickstart.md` E2E & backup/restore run, and `/speckit-converge` report (`D8`) ahead of the `2026-12-16 12:00` exam deadline.
+
+---
+
+## Notes
+
+- Execute **one task at a time** (Principle X); review the full diff and run relevant `pytest` suites before committing to `main`.
+- Reference task IDs in commit messages (e.g., `feat(T047): enforce 11-hour rest and 48h/17w rules in labour_law.py`).
+- Before starting `/speckit-implement`, run `/speckit-checklist` and `/speckit-analyze` per Constitution Phase Gates to verify cross-artefact consistency.
