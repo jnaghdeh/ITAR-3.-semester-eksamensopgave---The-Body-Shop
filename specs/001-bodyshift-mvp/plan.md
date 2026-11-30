@@ -183,7 +183,7 @@ backend/
 │       │   ├── exceptions.py                    # Pure domain exceptions (no HTTP/FastAPI imports)
 │       │   ├── rules/
 │       │   │   ├── danish_holidays.py           # Deterministic Danish public-holiday calculator
-│       │   │   ├── labour_law.py                # 11h rest, weekly day off, 48h/17w rolling avg, >6h break, conflicts
+│       │   │   ├── labour_law.py                # 11h rest, weekly day off, 48h/17w rolling avg, >=6h break, conflicts
 │       │   │   ├── competencies.py              # Opening/closing keyholder (30m) & Nyansat supervision checks
 │       │   │   └── engine.py                    # Unified compliance & store opening-hour gap evaluator
 │       │   ├── exporters/
@@ -204,7 +204,7 @@ backend/
     ├── architecture/
     │   └── test_layer_boundaries.py             # AST verification of presentation -> business -> data
     ├── unit/
-    │   ├── rules/                               # Boundary tests: 10h59m vs 11h00m, 6 vs 7 days, 48h/17w, >6h, competencies
+    │   ├── rules/                               # Boundary tests: 10h59m vs 11h00m, 6 vs 7 days, 48h/17w, >=6h, competencies
     │   └── exporters/                           # Supplement math, UTF-8 BOM CSV & RFC 5545 .ics unit tests
     ├── contract/
     │   └── test_openapi_sync.py                 # Verifies live FastAPI schema matches contracts/openapi.yaml

@@ -1395,7 +1395,7 @@ components:
           minimum: 0
           maximum: 239
           nullable: true
-          description: Optional override; defaults to linked shift.break_minutes (or 30 if unscheduled shift >6h, else 0).
+          description: Optional override; defaults to linked shift.break_minutes (or 30 if unscheduled shift >=6h, else 0).
 
     DeviationSubmitRequest:
       type: object

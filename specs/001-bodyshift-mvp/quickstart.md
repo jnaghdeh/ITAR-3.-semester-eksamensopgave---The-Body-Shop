@@ -55,7 +55,7 @@ docker compose exec backend pytest -v
 
 # Run targeted verification suites:
 docker compose exec backend pytest tests/architecture/ -v   # Strict 3-layer downward dependency AST check
-docker compose exec backend pytest tests/unit/rules/ -v     # Danish labour-law (11h, 6d, 48h/17w, >6h break) & competencies
+docker compose exec backend pytest tests/unit/rules/ -v     # Danish labour-law (11h, 6d, 48h/17w, >=6h break) & competencies
 docker compose exec backend pytest tests/contract/ -v       # OpenAPI 3.0.3 schema parity & status codes
 docker compose exec backend pytest tests/security/ -v       # 401 vs 403 RBAC matrix, GDPR field redaction & instant revocation
 ```

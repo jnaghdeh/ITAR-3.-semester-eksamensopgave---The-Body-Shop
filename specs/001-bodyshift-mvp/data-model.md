@@ -176,7 +176,7 @@ erDiagram
 | `local_date` | `DATE` | `NOT NULL` | `Europe/Copenhagen` business date of shift start |
 | `starts_at` | `TIMESTAMPTZ` | `NOT NULL` | Shift start |
 | `ends_at` | `TIMESTAMPTZ` | `NOT NULL CHECK (ends_at > starts_at)` | Shift end |
-| `break_minutes` | `SMALLINT` | `NOT NULL DEFAULT 0 CHECK (break_minutes >= 0 AND break_minutes < 240)` | Unpaid break in minutes (`>=30` required when `>6h`) |
+| `break_minutes` | `SMALLINT` | `NOT NULL DEFAULT 0 CHECK (break_minutes >= 0 AND break_minutes < 240)` | Unpaid contiguous break in minutes (`>=30` required when gross duration `>=6h`) |
 | `open_status` | `TEXT` | `NOT NULL DEFAULT 'NONE' CHECK (open_status IN ('NONE', 'LEDIG_VAGT', 'LEDIG_GRUNDET_SYGDOM'))` | Marketplace visibility (`US-10`, `US-13`) |
 | `is_sick_reported` | `BOOLEAN` | `NOT NULL DEFAULT FALSE` | True when current assignee reported sick (`US-12`) |
 | `version` | `INTEGER` | `NOT NULL DEFAULT 1 CHECK (version >= 1)` | Increments on every update; drives `.ics` `SEQUENCE` |
@@ -321,7 +321,7 @@ Records when a published shift is swapped/unassigned away from an employee or de
 | `pay_period` | `TEXT` | `NOT NULL CHECK (pay_period ~ '^[0-9]{4}-(0[1-9]|1[0-2])$')` | `YYYY-MM` in `Europe/Copenhagen` |
 | `clock_in_at` | `TIMESTAMPTZ` | `NOT NULL` | Actual or corrected start |
 | `clock_out_at` | `TIMESTAMPTZ` | `NULL CHECK (clock_out_at IS NULL OR clock_out_at > clock_in_at)` | `NULL` while actively clocked in |
-| `break_minutes` | `SMALLINT` | `NOT NULL DEFAULT 0 CHECK (break_minutes >= 0)` | Unpaid break minutes (copied from linked `shift.break_minutes` on clock-in; `30` default for unscheduled shifts >6h) |
+| `break_minutes` | `SMALLINT` | `NOT NULL DEFAULT 0 CHECK (break_minutes >= 0)` | Unpaid contiguous break minutes (copied from linked `shift.break_minutes` on clock-in; `30` default for unscheduled shifts `>=6h`) |
 | `requested_clock_in_at` | `TIMESTAMPTZ` | `NULL` | Employee-submitted deviation start (`FR-030`) |
 | `requested_clock_out_at` | `TIMESTAMPTZ` | `NULL` | Employee-submitted deviation end (`FR-030`) |
 | `deviation_comment` | `TEXT` | `NULL` | Employee explanation (e.g., *30 min ekstra pga. travlhed*) |
