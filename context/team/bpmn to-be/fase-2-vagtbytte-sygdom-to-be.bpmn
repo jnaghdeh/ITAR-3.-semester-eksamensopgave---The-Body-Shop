@@ -11,6 +11,7 @@
         <bpmn:flowNodeRef>StartEvent_Fase2_TOBE</bpmn:flowNodeRef>
         <bpmn:flowNodeRef>Gateway_Aendringstype</bpmn:flowNodeRef>
         <bpmn:flowNodeRef>Activity_OpretVagtbytte</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>Activity_RingChef_TOBE</bpmn:flowNodeRef>
         <bpmn:flowNodeRef>Activity_MeldSygdom</bpmn:flowNodeRef>
         <bpmn:flowNodeRef>EndEvent_IngenBytte_TOBE</bpmn:flowNodeRef>
       </bpmn:lane>
@@ -57,8 +58,12 @@
       <bpmn:incoming>Flow_F2_Vagtbytte</bpmn:incoming>
       <bpmn:outgoing>Flow_F2_TilFiltrer</bpmn:outgoing>
     </bpmn:userTask>
-    <bpmn:userTask id="Activity_MeldSygdom" name="Indmeld akut sygdom på vagt i app">
+    <bpmn:manualTask id="Activity_RingChef_TOBE" name="Ring til butikschef og meld sygdom">
       <bpmn:incoming>Flow_F2_AkutSygdom</bpmn:incoming>
+      <bpmn:outgoing>Flow_F2_TilMeldSygApp</bpmn:outgoing>
+    </bpmn:manualTask>
+    <bpmn:userTask id="Activity_MeldSygdom" name="Indmeld akut sygdom på vagt i app">
+      <bpmn:incoming>Flow_F2_TilMeldSygApp</bpmn:incoming>
       <bpmn:outgoing>Flow_F2_TilLogSyg</bpmn:outgoing>
     </bpmn:userTask>
     <bpmn:serviceTask id="Activity_LogSygdom" name="Log sygemelding (SSOT) og notificér chef">
@@ -172,7 +177,8 @@
     <bpmn:dataStoreReference id="DataStoreRef_SSOT_F2" name="Vagtplansystem DB (SSOT: vagter, regler, kompetencer &#38; vagtchat)" />
     <bpmn:sequenceFlow id="Flow_F2_01" sourceRef="StartEvent_Fase2_TOBE" targetRef="Gateway_Aendringstype" />
     <bpmn:sequenceFlow id="Flow_F2_Vagtbytte" name="Vagtbytte" sourceRef="Gateway_Aendringstype" targetRef="Activity_OpretVagtbytte" />
-    <bpmn:sequenceFlow id="Flow_F2_AkutSygdom" name="Akut sygdom" sourceRef="Gateway_Aendringstype" targetRef="Activity_MeldSygdom" />
+    <bpmn:sequenceFlow id="Flow_F2_AkutSygdom" name="Akut sygdom" sourceRef="Gateway_Aendringstype" targetRef="Activity_RingChef_TOBE" />
+    <bpmn:sequenceFlow id="Flow_F2_TilMeldSygApp" sourceRef="Activity_RingChef_TOBE" targetRef="Activity_MeldSygdom" />
     <bpmn:sequenceFlow id="Flow_F2_TilLogSyg" sourceRef="Activity_MeldSygdom" targetRef="Activity_LogSygdom" />
     <bpmn:sequenceFlow id="Flow_F2_TilFrigiv" sourceRef="Activity_LogSygdom" targetRef="Activity_FrigivVagt" />
     <bpmn:sequenceFlow id="Flow_F2_TilHaste" sourceRef="Activity_FrigivVagt" targetRef="Activity_HasteNotifikation" />
@@ -241,8 +247,12 @@
         <dc:Bounds x="445" y="78" width="165" height="76" />
         <bpmndi:BPMNLabel />
       </bpmndi:BPMNShape>
-      <bpmndi:BPMNShape id="Activity_MeldSygdom_di" bpmnElement="Activity_MeldSygdom">
+      <bpmndi:BPMNShape id="Activity_RingChef_TOBE_di" bpmnElement="Activity_RingChef_TOBE">
         <dc:Bounds x="445" y="184" width="165" height="76" />
+        <bpmndi:BPMNLabel />
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Activity_MeldSygdom_di" bpmnElement="Activity_MeldSygdom">
+        <dc:Bounds x="660" y="184" width="165" height="76" />
         <bpmndi:BPMNLabel />
       </bpmndi:BPMNShape>
       <bpmndi:BPMNShape id="Activity_LogSygdom_di" bpmnElement="Activity_LogSygdom">
@@ -386,8 +396,16 @@
           <dc:Bounds x="369" y="228" width="66" height="14" />
         </bpmndi:BPMNLabel>
       </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Flow_F2_TilMeldSygApp_di" bpmnElement="Flow_F2_TilMeldSygApp">
+        <di:waypoint x="610" y="222" />
+        <di:waypoint x="660" y="222" />
+      </bpmndi:BPMNEdge>
       <bpmndi:BPMNEdge id="Flow_F2_TilLogSyg_di" bpmnElement="Flow_F2_TilLogSyg">
-        <di:waypoint x="527" y="260" />
+        <di:waypoint x="742" y="260" />
+        <di:waypoint x="742" y="292" />
+        <di:waypoint x="620" y="292" />
+        <di:waypoint x="620" y="860" />
+        <di:waypoint x="527" y="860" />
         <di:waypoint x="527" y="885" />
       </bpmndi:BPMNEdge>
       <bpmndi:BPMNEdge id="Flow_F2_TilFrigiv_di" bpmnElement="Flow_F2_TilFrigiv">
