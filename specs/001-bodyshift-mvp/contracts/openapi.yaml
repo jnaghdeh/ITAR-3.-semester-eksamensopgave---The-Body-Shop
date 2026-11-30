@@ -1,0 +1,1231 @@
+openapi: 3.0.3
+info:
+  title: BodyShift REST API
+  version: 1.0.0
+  description: >
+    Versioned REST/JSON API (`/api/v1`) for **BodyShift** — internal shift scheduling,
+    Danish labour-law & competency validation, shift swaps, contextual shift chat,
+    and statutory time tracking for an independent The Body Shop store.
+    All user-facing error messages, labels, and exported headers are in Danish.
+servers:
+  - url: http://localhost:8080/api/v1
+    description: Local Docker Compose gateway (Nginx reverse proxy)
+tags:
+  - name: health
+    description: Service & PostgreSQL liveness/readiness
+  - name: auth
+    description: Session login, logout, current profile, and first-login password change
+  - name: employees
+    description: Staff profiles, competencies, offboarding revocation, and GDPR-safe directory (US-01, US-02)
+  - name: store-settings
+    description: Store opening hours, shift types, and supplement rates (US-04, US-08, US-19)
+  - name: planning-periods
+    description: Planning windows and unavailability submission deadlines (US-03)
+  - name: unavailability
+    description: Unavailability intervals and consolidated vacation approval calendar (US-03, US-09)
+  - name: schedules
+    description: Draft and published schedules, gap/budget summaries, and publishing (US-04–US-08)
+  - name: shifts
+    description: Shift CRUD, real-time compliance checks, emergency overrides, checklists & handover notes (US-04, US-05, US-17)
+  - name: templates
+    description: Multi-week reusable shift templates (US-08 — Wave 2)
+  - name: swap-requests
+    description: Pre-validated 1-to-1 swaps, handovers, open-shift claims, and 1-click manager approval (US-10, US-11)
+  - name: sick-reports
+    description: Acute sickness reporting and 1-click release as 'Ledig grundet Sygdom' (US-12, US-13)
+  - name: chat
+    description: Contextual shift threads (with 'Overtag'), 1-to-1 messages, and store group chat (US-14, US-16)
+  - name: announcements
+    description: Operations announcement board and read receipts (US-15)
+  - name: notifications
+    description: In-app notifications, quiet-mode preferences, and Web Push VAPID subscriptions (US-16)
+  - name: time-entries
+    description: Active clock-in/out, deviation requests, and manager approval lock (US-18, US-19)
+  - name: payroll
+    description: salary.dk UTF-8 BOM CSV export and readiness validation (US-19)
+  - name: calendar
+    description: Private RFC 5545 iCalendar (.ics) feed & token rotation (US-07)
+
+components:
+  securitySchemes:
+    cookieAuth:
+      type: apiKey
+      in: cookie
+      name: bodyshift_session
+      description: >
+        Opaque 256-bit server-side session token stored hashed in PostgreSQL (`sessions`),
+        set with `HttpOnly; SameSite=Lax` (`Secure` enabled under HTTPS).
+
+  responses:
+    Unauthorized401:
+      description: Missing, invalid, expired, or deactivated session (`401 Unauthorized`).
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+          example:
+            code: UNAUTHORIZED
+            detail: Du skal være logget ind med en aktiv konto for at fortsætte.
+    Forbidden403:
+      description: Authenticated user lacks required role (`BUTIKSCHEF`) or resource ownership (`403 Forbidden`).
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+          example:
+            code: FORBIDDEN_ROLE
+            detail: Du har ikke rettigheder til denne handling (kræver rollen Butikschef).
+    ServiceUnavailable503:
+      description: PostgreSQL or backend dependency temporarily unreachable (`503 Service Unavailable`).
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+          example:
+            code: DATABASE_UNAVAILABLE
+            detail: Tjenesten kan midlertidigt ikke kontakte databasen. Dine ikke-gemte ændringer er bevaret – prøv igen om et øjeblik.
+
+  schemas:
+    ErrorResponse:
+      type: object
+      required: [code, detail]
+      properties:
+        code:
+          type: string
+        detail:
+          type: string
+          description: User-facing explanation in Danish.
+
+    RoleEnum:
+      type: string
+      enum: [BUTIKSCHEF, BUTIKSMEDARBEJDER]
+
+    CompetencyEnum:
+      type: string
+      enum: [AABNE_LUKKEANSVARLIG, ERFAREN, NYANSAT]
+
+    ComplianceWarning:
+      type: object
+      required: [rule_code, severity, message_da, can_override]
+      properties:
+        rule_code:
+          type: string
+          enum:
+            - REST_11H
+            - WEEKLY_DAY_OFF
+            - MAX_48H_AVG
+            - MANDATORY_BREAK_6H
+            - SHIFT_CONFLICT
+            - KEYHOLDER_COVERAGE
+            - NYANSAT_SUPERVISION
+        severity:
+          type: string
+          enum: [BLOCKING]
+        employee_id:
+          type: string
+          format: uuid
+          nullable: true
+        local_date:
+          type: string
+          format: date
+          nullable: true
+        message_da:
+          type: string
+          example: Brud på 11-timers reglen – kun 9,5 timers hvile mellem lukkevagt fredag og åbnevagt lørdag.
+        can_override:
+          type: boolean
+          description: True only for Butikschef with mandatory written justification.
+
+    ComplianceConflictError:
+      type: object
+      required: [code, detail, warnings]
+      properties:
+        code:
+          type: string
+          example: COMPLIANCE_VIOLATION
+        detail:
+          type: string
+          example: Handlingen blev blokeret pga. regel- eller kompetencebrud.
+        warnings:
+          type: array
+          items:
+            $ref: '#/components/schemas/ComplianceWarning'
+
+    OverrideInput:
+      type: object
+      required: [override_confirmed, justification]
+      properties:
+        override_confirmed:
+          type: boolean
+        justification:
+          type: string
+          minLength: 5
+          example: Akut nødbemanding ved pludselig sygdom aftalt med medarbejderen.
+
+    EmployeeColleagueSummary:
+      description: GDPR-safe colleague projection — NEVER includes phone numbers, wages, or private time entries.
+      type: object
+      required: [id, full_name, role, competencies, is_active]
+      properties:
+        id:
+          type: string
+          format: uuid
+        full_name:
+          type: string
+        role:
+          $ref: '#/components/schemas/RoleEnum'
+        competencies:
+          type: array
+          items:
+            $ref: '#/components/schemas/CompetencyEnum'
+        is_active:
+          type: boolean
+
+    EmployeeManagerDetail:
+      allOf:
+        - $ref: '#/components/schemas/EmployeeColleagueSummary'
+        - type: object
+          required: [email, contract_weekly_hours, hourly_wage_dkk, must_change_password, created_at]
+          properties:
+            email:
+              type: string
+              format: email
+            contract_weekly_hours:
+              type: number
+              example: 37.0
+            hourly_wage_dkk:
+              type: number
+              example: 165.00
+            must_change_password:
+              type: boolean
+            created_at:
+              type: string
+              format: date-time
+
+    EmployeeCreateRequest:
+      type: object
+      required: [full_name, email, role, contract_weekly_hours, hourly_wage_dkk, competencies]
+      properties:
+        full_name:
+          type: string
+        email:
+          type: string
+          format: email
+        role:
+          $ref: '#/components/schemas/RoleEnum'
+        contract_weekly_hours:
+          type: number
+        hourly_wage_dkk:
+          type: number
+        competencies:
+          type: array
+          items:
+            $ref: '#/components/schemas/CompetencyEnum'
+
+    EmployeeCreateResponse:
+      type: object
+      required: [employee, temporary_password]
+      properties:
+        employee:
+          $ref: '#/components/schemas/EmployeeManagerDetail'
+        temporary_password:
+          type: string
+          description: Displayed ONCE to Butikschef upon creation or reset (FR-001).
+
+    ShiftRead:
+      type: object
+      required: [id, schedule_id, shift_type_code, shift_type_name_da, color_hex, local_date, starts_at, ends_at, break_minutes, open_status, is_sick_reported, version]
+      properties:
+        id:
+          type: string
+          format: uuid
+        schedule_id:
+          type: string
+          format: uuid
+        shift_type_code:
+          type: string
+        shift_type_name_da:
+          type: string
+        color_hex:
+          type: string
+        employee:
+          $ref: '#/components/schemas/EmployeeColleagueSummary'
+          nullable: true
+        local_date:
+          type: string
+          format: date
+        starts_at:
+          type: string
+          format: date-time
+        ends_at:
+          type: string
+          format: date-time
+        break_minutes:
+          type: integer
+        open_status:
+          type: string
+          enum: [NONE, LEDIG_VAGT, LEDIG_GRUNDET_SYGDOM]
+        is_sick_reported:
+          type: boolean
+        co_workers:
+          type: array
+          items:
+            $ref: '#/components/schemas/EmployeeColleagueSummary'
+        version:
+          type: integer
+
+    ShiftUpsertRequest:
+      type: object
+      required: [shift_type_id, starts_at, ends_at, break_minutes]
+      properties:
+        shift_type_id:
+          type: string
+          format: uuid
+        employee_id:
+          type: string
+          format: uuid
+          nullable: true
+        starts_at:
+          type: string
+          format: date-time
+        ends_at:
+          type: string
+          format: date-time
+        break_minutes:
+          type: integer
+          minimum: 0
+        notes:
+          type: string
+          nullable: true
+        override:
+          $ref: '#/components/schemas/OverrideInput'
+          nullable: true
+
+    SwapRequestCreate:
+      type: object
+      required: [request_type, source_shift_id]
+      properties:
+        request_type:
+          type: string
+          enum: [DIRECT_SWAP_1_TO_1, DIRECT_HANDOVER, OPEN_SHIFT_CLAIM, SICK_SHIFT_CLAIM]
+        source_shift_id:
+          type: string
+          format: uuid
+        counter_shift_id:
+          type: string
+          format: uuid
+          nullable: true
+        target_employee_id:
+          type: string
+          format: uuid
+          nullable: true
+        note:
+          type: string
+          nullable: true
+
+    SwapDecisionRequest:
+      type: object
+      required: [decision]
+      properties:
+        decision:
+          type: string
+          enum: [GODKEND, AFVIS]
+        override:
+          $ref: '#/components/schemas/OverrideInput'
+          nullable: true
+
+    TimeEntryRead:
+      type: object
+      required: [id, employee_id, pay_period, clock_in_at, break_minutes, status]
+      properties:
+        id:
+          type: string
+          format: uuid
+        employee_id:
+          type: string
+          format: uuid
+        shift_id:
+          type: string
+          format: uuid
+          nullable: true
+        pay_period:
+          type: string
+          example: "2026-12"
+        clock_in_at:
+          type: string
+          format: date-time
+        clock_out_at:
+          type: string
+          format: date-time
+          nullable: true
+        break_minutes:
+          type: integer
+        deviation_comment:
+          type: string
+          nullable: true
+        status:
+          type: string
+          enum: [REGISTRERET, AFVENTER_GODKENDELSE, GODKENDT, AFVIST_RETUR]
+        approved_at:
+          type: string
+          format: date-time
+          nullable: true
+
+security:
+  - cookieAuth: []
+
+paths:
+  /health:
+    get:
+      tags: [health]
+      summary: Liveness and PostgreSQL connectivity check
+      security: []
+      responses:
+        '200':
+          description: Healthy
+        '503':
+          $ref: '#/components/responses/ServiceUnavailable503'
+
+  /auth/login:
+    post:
+      tags: [auth]
+      summary: Sign in with work email and password; sets HttpOnly session cookie (US-02)
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [email, password]
+              properties:
+                email:
+                  type: string
+                  format: email
+                password:
+                  type: string
+      responses:
+        '200':
+          description: Authenticated session established
+        '401':
+          $ref: '#/components/responses/Unauthorized401'
+
+  /auth/logout:
+    post:
+      tags: [auth]
+      summary: Delete current server-side session and clear cookie
+      responses:
+        '204':
+          description: Logged out
+        '401':
+          $ref: '#/components/responses/Unauthorized401'
+
+  /auth/me:
+    get:
+      tags: [auth]
+      summary: Return authenticated user's own profile (including own contract & wage)
+      responses:
+        '200':
+          description: Current user profile
+        '401':
+          $ref: '#/components/responses/Unauthorized401'
+
+  /auth/change-password:
+    post:
+      tags: [auth]
+      summary: Set new personal password (mandatory on first login after temporary password, FR-002)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [current_password, new_password]
+              properties:
+                current_password:
+                  type: string
+                new_password:
+                  type: string
+                  minLength: 8
+      responses:
+        '200':
+          description: Password updated and must_change_password cleared
+        '401':
+          $ref: '#/components/responses/Unauthorized401'
+
+  /employees:
+    get:
+      tags: [employees]
+      summary: List store employees (Butikschef gets full details; Butiksmedarbejder gets GDPR-safe colleague directory)
+      responses:
+        '200':
+          description: Employee list tailored to caller role
+        '401':
+          $ref: '#/components/responses/Unauthorized401'
+    post:
+      tags: [employees]
+      summary: Create employee profile and generate one-time temporary password (Butikschef only, US-01)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/EmployeeCreateRequest'
+      responses:
+        '201':
+          description: Employee created with one-time temporary password
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/EmployeeCreateResponse'
+        '401':
+          $ref: '#/components/responses/Unauthorized401'
+        '403':
+          $ref: '#/components/responses/Forbidden403'
+        '409':
+          description: Duplicate email
+
+  /employees/{employee_id}:
+    patch:
+      tags: [employees]
+      summary: Edit employee role, contract norm, wage, or competency tags (Butikschef only, US-01)
+      parameters:
+        - in: path
+          name: employee_id
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        '200':
+          description: Employee updated
+        '401':
+          $ref: '#/components/responses/Unauthorized401'
+        '403':
+          $ref: '#/components/responses/Forbidden403'
+
+  /employees/{employee_id}/deactivate:
+    post:
+      tags: [employees]
+      summary: Immediately deactivate employee, revoke all sessions/WebSockets/.ics token, preserve history (US-01)
+      parameters:
+        - in: path
+          name: employee_id
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        '200':
+          description: Profile deactivated and access revoked immediately
+        '401':
+          $ref: '#/components/responses/Unauthorized401'
+        '403':
+          $ref: '#/components/responses/Forbidden403'
+
+  /employees/{employee_id}/reset-password:
+    post:
+      tags: [employees]
+      summary: Generate new one-time temporary password for employee (Butikschef only, FR-001)
+      parameters:
+        - in: path
+          name: employee_id
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        '200':
+          description: New temporary password returned once
+        '401':
+          $ref: '#/components/responses/Unauthorized401'
+        '403':
+          $ref: '#/components/responses/Forbidden403'
+
+  /store-settings:
+    get:
+      tags: [store-settings]
+      summary: Read store opening hours, shift types, and supplement settings
+      responses:
+        '200':
+          description: Store configuration
+        '401':
+          $ref: '#/components/responses/Unauthorized401'
+    put:
+      tags: [store-settings]
+      summary: Update opening hours, supplement rates, or wage budget (Butikschef only)
+      responses:
+        '200':
+          description: Store configuration updated
+        '401':
+          $ref: '#/components/responses/Unauthorized401'
+        '403':
+          $ref: '#/components/responses/Forbidden403'
+
+  /planning-periods:
+    get:
+      tags: [planning-periods]
+      summary: List planning periods and wish deadlines (US-03)
+      responses:
+        '200':
+          description: Planning periods
+        '401':
+          $ref: '#/components/responses/Unauthorized401'
+    post:
+      tags: [planning-periods]
+      summary: Open a planning period with deadline and notify active staff (Butikschef only, US-03)
+      responses:
+        '201':
+          description: Planning period created and deadline notifications dispatched
+        '401':
+          $ref: '#/components/responses/Unauthorized401'
+        '403':
+          $ref: '#/components/responses/Forbidden403'
+
+  /unavailability:
+    get:
+      tags: [unavailability]
+      summary: List unavailability/vacation records (own records for employee; team absence calendar for Butikschef, US-03, US-09)
+      responses:
+        '200':
+          description: Unavailability and absence records
+        '401':
+          $ref: '#/components/responses/Unauthorized401'
+    post:
+      tags: [unavailability]
+      summary: Submit unavailability or vacation wish (locked for employees past deadline; allowed for Butikschef, US-03)
+      responses:
+        '201':
+          description: Record saved
+        '401':
+          $ref: '#/components/responses/Unauthorized401'
+        '403':
+          description: Deadline passed for employee self-service (Danish message to contact Butikschef)
+
+  /unavailability/{record_id}/review:
+    post:
+      tags: [unavailability]
+      summary: Approve or reject vacation wish and lock approved dates in planner (Butikschef only, US-09 — Wave 2)
+      parameters:
+        - in: path
+          name: record_id
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        '200':
+          description: Vacation wish reviewed and employee notified
+        '401':
+          $ref: '#/components/responses/Unauthorized401'
+        '403':
+          $ref: '#/components/responses/Forbidden403'
+
+  /schedules:
+    get:
+      tags: [schedules]
+      summary: List schedules (Employees only receive UDGIVET schedules; Butikschef receives KLADDE + UDGIVET, US-04, US-07)
+      responses:
+        '200':
+          description: Schedule list
+        '401':
+          $ref: '#/components/responses/Unauthorized401'
+    post:
+      tags: [schedules]
+      summary: Create a new KLADDE schedule (Butikschef only, US-04)
+      responses:
+        '201':
+          description: Draft schedule created
+        '401':
+          $ref: '#/components/responses/Unauthorized401'
+        '403':
+          $ref: '#/components/responses/Forbidden403'
+
+  /schedules/{schedule_id}:
+    get:
+      tags: [schedules]
+      summary: Fetch full schedule with shifts, opening-hour coverage gaps, compliance warnings, and norm/budget summary (US-04, US-07, US-08)
+      parameters:
+        - in: path
+          name: schedule_id
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        '200':
+          description: Schedule detail (KLADDE returns 403 for Butiksmedarbejder)
+        '401':
+          $ref: '#/components/responses/Unauthorized401'
+        '403':
+          $ref: '#/components/responses/Forbidden403'
+
+  /schedules/{schedule_id}/validate:
+    post:
+      tags: [schedules]
+      summary: Evaluate all Danish labour-law, competency, and coverage-gap rules on schedule in real time (US-05)
+      parameters:
+        - in: path
+          name: schedule_id
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        '200':
+          description: Validation report with Danish rule warnings
+        '401':
+          $ref: '#/components/responses/Unauthorized401'
+        '403':
+          $ref: '#/components/responses/Forbidden403'
+
+  /schedules/{schedule_id}/publish:
+    post:
+      tags: [schedules]
+      summary: Publish validated (or overridden) schedule as SSOT and notify staff (Butikschef only, US-06)
+      parameters:
+        - in: path
+          name: schedule_id
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        '200':
+          description: Schedule transitioned to UDGIVET and notifications dispatched
+        '401':
+          $ref: '#/components/responses/Unauthorized401'
+        '403':
+          $ref: '#/components/responses/Forbidden403'
+        '409':
+          description: Unresolved compliance violations block publication
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ComplianceConflictError'
+
+  /schedules/{schedule_id}/shifts:
+    post:
+      tags: [shifts]
+      summary: Create shift with real-time labour-law & competency check (Butikschef only, US-04, US-05)
+      parameters:
+        - in: path
+          name: schedule_id
+          required: true
+          schema: { type: string, format: uuid }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ShiftUpsertRequest'
+      responses:
+        '201':
+          description: Shift saved (and override logged if supplied)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ShiftRead'
+        '401':
+          $ref: '#/components/responses/Unauthorized401'
+        '403':
+          $ref: '#/components/responses/Forbidden403'
+        '409':
+          description: Rule or competency violation blocked save
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ComplianceConflictError'
+
+  /shifts/mine:
+    get:
+      tags: [shifts]
+      summary: Mobile 'Min vagtplan' returning own published shifts with co-workers on duty (US-07)
+      responses:
+        '200':
+          description: Personal published shifts
+        '401':
+          $ref: '#/components/responses/Unauthorized401'
+
+  /shifts/open:
+    get:
+      tags: [shifts]
+      summary: List 'Ledige vagter' (including 'Ledig grundet Sygdom') with caller eligibility flag & reason (US-10, US-13)
+      responses:
+        '200':
+          description: Open shifts marketplace
+        '401':
+          $ref: '#/components/responses/Unauthorized401'
+
+  /shifts/{shift_id}:
+    patch:
+      tags: [shifts]
+      summary: Edit shift in draft or published schedule (notifies affected staff if published, US-04–US-06)
+      parameters:
+        - in: path
+          name: shift_id
+          required: true
+          schema: { type: string, format: uuid }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ShiftUpsertRequest'
+      responses:
+        '200':
+          description: Shift updated
+        '401':
+          $ref: '#/components/responses/Unauthorized401'
+        '403':
+          $ref: '#/components/responses/Forbidden403'
+        '409':
+          description: Rule or competency violation
+    delete:
+      tags: [shifts]
+      summary: Delete shift from schedule (Butikschef only, US-04)
+      parameters:
+        - in: path
+          name: shift_id
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        '204':
+          description: Shift deleted
+        '401':
+          $ref: '#/components/responses/Unauthorized401'
+        '403':
+          $ref: '#/components/responses/Forbidden403'
+
+  /shifts/{shift_id}/eligible-colleagues:
+    get:
+      tags: [shifts]
+      summary: Return active colleagues who are free, competency-qualified, and pass all labour-law rules for this shift (US-10)
+      parameters:
+        - in: path
+          name: shift_id
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        '200':
+          description: Filtered list of eligible colleagues
+        '401':
+          $ref: '#/components/responses/Unauthorized401'
+
+  /shifts/{shift_id}/post-open:
+    post:
+      tags: [shifts]
+      summary: Post own upcoming published shift to 'Ledige vagter' (US-10)
+      parameters:
+        - in: path
+          name: shift_id
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        '200':
+          description: Shift marked LEDIG_VAGT
+        '401':
+          $ref: '#/components/responses/Unauthorized401'
+        '403':
+          $ref: '#/components/responses/Forbidden403'
+
+  /shifts/{shift_id}/checklist:
+    get:
+      tags: [shifts]
+      summary: View shift-type checklist items and completion status (US-17 — Wave 3)
+      parameters:
+        - in: path
+          name: shift_id
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        '200':
+          description: Shift checklist items
+    post:
+      tags: [shifts]
+      summary: Toggle checklist item completion on shift (US-17 — Wave 3)
+      parameters:
+        - in: path
+          name: shift_id
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        '200':
+          description: Updated checklist status
+
+  /shifts/{shift_id}/handover-notes:
+    get:
+      tags: [shifts]
+      summary: Read handover notes for shift / business day (US-17 — Wave 3)
+      parameters:
+        - in: path
+          name: shift_id
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        '200':
+          description: Handover notes with author and timestamp
+    post:
+      tags: [shifts]
+      summary: Add handover note for next shift crew (US-17 — Wave 3)
+      parameters:
+        - in: path
+          name: shift_id
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        '201':
+          description: Handover note created
+
+  /templates:
+    get:
+      tags: [templates]
+      summary: List saved 1/2/4-week shift templates (Butikschef only, US-08 — Wave 2)
+      responses:
+        '200':
+          description: Shift templates
+    post:
+      tags: [templates]
+      summary: Save schedule week(s) as reusable template or apply template to draft schedule (Butikschef only, US-08 — Wave 2)
+      responses:
+        '201':
+          description: Template saved or applied with immediate rule check
+
+  /swap-requests:
+    get:
+      tags: [swap-requests]
+      summary: List swap/claim requests with live status (own incoming/outgoing for employee; all store requests with compliance check for Butikschef, US-10, US-11)
+      responses:
+        '200':
+          description: Swap requests list
+        '401':
+          $ref: '#/components/responses/Unauthorized401'
+    post:
+      tags: [swap-requests]
+      summary: Initiate pre-validated 1-to-1 swap, handover, or open/sick shift claim (US-10, US-13, US-14)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SwapRequestCreate'
+      responses:
+        '201':
+          description: Swap request created
+        '401':
+          $ref: '#/components/responses/Unauthorized401'
+        '409':
+          description: Candidate violates labour law or competency requirements
+
+  /swap-requests/{swap_id}/colleague-response:
+    post:
+      tags: [swap-requests]
+      summary: Target colleague accepts or declines a pending swap/handover (transitions to AFVENTER_CHEF or AFVIST_KOLLEGA, US-10)
+      parameters:
+        - in: path
+          name: swap_id
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        '200':
+          description: Colleague decision saved
+        '401':
+          $ref: '#/components/responses/Unauthorized401'
+        '403':
+          $ref: '#/components/responses/Forbidden403'
+
+  /swap-requests/{swap_id}/manager-decision:
+    post:
+      tags: [swap-requests]
+      summary: One-click Butikschef approval or rejection; atomically updates SSOT schedule, .ics feeds, competing bids & notifications (US-11)
+      parameters:
+        - in: path
+          name: swap_id
+          required: true
+          schema: { type: string, format: uuid }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SwapDecisionRequest'
+      responses:
+        '200':
+          description: Decision applied atomically
+        '401':
+          $ref: '#/components/responses/Unauthorized401'
+        '403':
+          $ref: '#/components/responses/Forbidden403'
+        '409':
+          description: Compliance violation requires override justification or request expired
+
+  /sick-reports:
+    post:
+      tags: [sick-reports]
+      summary: Report acute sickness on scheduled shift and send urgent alert to Butikschef (US-12)
+      responses:
+        '201':
+          description: Shift marked sick-reported and manager alerted immediately
+        '401':
+          $ref: '#/components/responses/Unauthorized401'
+
+  /sick-reports/{sick_report_id}/release-shift:
+    post:
+      tags: [sick-reports]
+      summary: One-click release of sick shift as 'Ledig grundet Sygdom' notifying only free, qualified, rule-compliant staff (Butikschef only, US-13)
+      parameters:
+        - in: path
+          name: sick_report_id
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        '200':
+          description: Shift released and urgent notifications sent to eligible colleagues
+        '401':
+          $ref: '#/components/responses/Unauthorized401'
+        '403':
+          $ref: '#/components/responses/Forbidden403'
+
+  /chat/threads:
+    get:
+      tags: [chat]
+      summary: List store group chat, user's 1-to-1 threads, and active contextual shift threads (US-14, US-16)
+      responses:
+        '200':
+          description: Accessible chat threads
+    post:
+      tags: [chat]
+      summary: Open or get contextual shift thread or 1-to-1 colleague thread (US-14, US-16)
+      responses:
+        '200':
+          description: Thread returned or created
+
+  /chat/threads/{thread_id}/messages:
+    get:
+      tags: [chat]
+      summary: Load message history with automatic shift date/time/role header for SHIFT threads (US-14, US-16)
+      parameters:
+        - in: path
+          name: thread_id
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        '200':
+          description: Ordered messages
+    post:
+      tags: [chat]
+      summary: Send message in shift, group, or 1-to-1 thread and broadcast via WebSocket + Web Push (US-14, US-16)
+      parameters:
+        - in: path
+          name: thread_id
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        '201':
+          description: Message persisted and broadcast
+
+  /chat/threads/{thread_id}/takeover:
+    post:
+      tags: [chat]
+      summary: Trigger 'Overtag' directly inside an open-shift contextual chat thread into manager approval workflow (US-14)
+      parameters:
+        - in: path
+          name: thread_id
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        '201':
+          description: Validated swap/claim request created in AFVENTER_CHEF state
+        '409':
+          description: Caller not eligible due to labour law or competency rules
+
+  /announcements:
+    get:
+      tags: [announcements]
+      summary: List operations announcements visible to caller (Butikschef also sees full read/unread receipt roster, US-15)
+      responses:
+        '200':
+          description: Announcements list
+    post:
+      tags: [announcements]
+      summary: Publish official announcement to all staff or competency group (Butikschef only, US-15)
+      responses:
+        '201':
+          description: Announcement published and notifications sent
+        '403':
+          $ref: '#/components/responses/Forbidden403'
+
+  /announcements/{announcement_id}/read:
+    post:
+      tags: [announcements]
+      summary: Record employee read receipt for announcement (idempotent, US-15)
+      parameters:
+        - in: path
+          name: announcement_id
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        '200':
+          description: Read receipt recorded
+
+  /notifications:
+    get:
+      tags: [notifications]
+      summary: List caller's in-app notifications and unread count
+      responses:
+        '200':
+          description: Notifications list
+
+  /notifications/{notification_id}/read:
+    post:
+      tags: [notifications]
+      summary: Mark notification read
+      parameters:
+        - in: path
+          name: notification_id
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        '200':
+          description: Notification marked read
+
+  /notifications/preferences:
+    get:
+      tags: [notifications]
+      summary: Read caller's quiet-mode and group-chat notification settings (US-16)
+      responses:
+        '200':
+          description: Notification preferences
+    put:
+      tags: [notifications]
+      summary: Update caller's notification preferences (mute group chat, quiet on days off, critical shift alerts, US-16)
+      responses:
+        '200':
+          description: Preferences updated
+
+  /notifications/vapid-public-key:
+    get:
+      tags: [notifications]
+      summary: Return server VAPID public key for browser PushManager.subscribe()
+      responses:
+        '200':
+          description: VAPID public key
+
+  /notifications/push-subscriptions:
+    post:
+      tags: [notifications]
+      summary: Register browser/PWA W3C Web Push subscription for OS pop-up alerts (US-16)
+      responses:
+        '201':
+          description: Subscription saved
+
+  /time-entries:
+    get:
+      tags: [time-entries]
+      summary: List time entries for pay period (Employee gets own overview; Butikschef gets side-by-side store time control with supplements, US-18, US-19)
+      parameters:
+        - in: query
+          name: period
+          required: true
+          schema: { type: string, example: "2026-12" }
+      responses:
+        '200':
+          description: Time entries and supplement breakdown
+
+  /time-entries/clock-in:
+    post:
+      tags: [time-entries]
+      summary: Actively clock in at shift start; blocks simultaneous double clock-in (US-18)
+      responses:
+        '201':
+          description: Clock-in recorded (REGISTRERET)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TimeEntryRead'
+        '409':
+          description: Employee already has an open clock-in
+
+  /time-entries/{entry_id}/clock-out:
+    post:
+      tags: [time-entries]
+      summary: Clock out; auto-approves if within ±5 minutes of planned shift, otherwise enters AFVENTER_GODKENDELSE (US-18, FR-029)
+      parameters:
+        - in: path
+          name: entry_id
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        '200':
+          description: Clock-out persisted and status evaluated
+
+  /time-entries/{entry_id}/deviation:
+    post:
+      tags: [time-entries]
+      summary: Submit employee time-deviation correction with comment (US-18, FR-030)
+      parameters:
+        - in: path
+          name: entry_id
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        '200':
+          description: Entry marked AFVENTER_GODKENDELSE
+
+  /time-entries/{entry_id}/approve:
+    post:
+      tags: [time-entries]
+      summary: Approve, adjust & approve, or return time entry with immutable audit trail (Butikschef only, US-19, FR-031)
+      parameters:
+        - in: path
+          name: entry_id
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        '200':
+          description: Time entry locked as GODKENDT (or returned as AFVIST_RETUR)
+        '403':
+          $ref: '#/components/responses/Forbidden403'
+
+  /payroll/export:
+    get:
+      tags: [payroll]
+      summary: Generate salary.dk UTF-8 BOM CSV for pay period; hard-blocks if open clock-ins or unapproved deviations exist (Butikschef only, US-19, FR-032)
+      parameters:
+        - in: query
+          name: period
+          required: true
+          schema: { type: string, example: "2026-12" }
+      responses:
+        '200':
+          description: UTF-8 BOM semicolon-delimited CSV file generated in < 3 seconds
+          content:
+            text/csv:
+              schema:
+                type: string
+        '401':
+          $ref: '#/components/responses/Unauthorized401'
+        '403':
+          $ref: '#/components/responses/Forbidden403'
+        '409':
+          description: Export blocked because open clock-ins or AFVENTER_GODKENDELSE entries remain in period
+
+  /calendar/token:
+    get:
+      tags: [calendar]
+      summary: Return caller's personal .ics subscription URL and download link (US-07)
+      responses:
+        '200':
+          description: Personal calendar sync URLs
+    post:
+      tags: [calendar]
+      summary: Rotate caller's secret .ics calendar token (invalidates prior URL immediately, US-07)
+      responses:
+        '200':
+          description: New calendar token issued
+
+  /calendar/{calendar_token}.ics:
+    get:
+      tags: [calendar]
+      summary: Unauthenticated token-protected RFC 5545 iCalendar subscription feed for Apple/Google Calendar (US-07)
+      security: []
+      parameters:
+        - in: path
+          name: calendar_token
+          required: true
+          schema: { type: string }
+      responses:
+        '200':
+          description: RFC 5545 VCALENDAR stream including active shifts and 30-day STATUS:CANCELLED tombstones
+          content:
+            text/calendar:
+              schema:
+                type: string
+        '404':
+          description: Unknown, rotated, or deactivated calendar token
