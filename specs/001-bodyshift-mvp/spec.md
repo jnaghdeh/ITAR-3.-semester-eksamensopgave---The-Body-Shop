@@ -8,6 +8,16 @@
 
 **Input**: User description: "Unified MVP specification for BodyShift covering all 19 Danish user stories (US-01 through US-19) across Epics E1–E5 for an independent The Body Shop store: secure role-based access without private phone numbers, shift scheduling with real-time Danish labour-law and competency checks, shift swaps and acute sick-leave coverage, contextual shift chat and operations announcements with device notification pop-ups, private Apple/Google calendar sync, and legal time tracking with salary.dk payroll export."
 
+## Clarifications
+
+### Session 2026-11-30
+
+- Q: Which calculation rules should the labour-law and competency engine enforce for the 48-hour average, mandatory breaks on shifts over 6 hours, and opening/closing keyholder coverage? (OQ-1) → A: Rolling 17-week net-hours average (excluding unpaid breaks); minimum 30-minute unpaid break required on shifts strictly longer than 6 hours (deducted from net working hours); at least one *Åbne-/lukkeansvarlig* required during the first 30 minutes from store opening and final 30 minutes until store closing on every open business day.
+- Q: Which store operating defaults should govern opening hours for gap detection, shift types, post-deadline unavailability edits, and automatic swap-request expiry? (OQ-2) → A: Opening hours configurable by *Butikschef*, seeded as Mon–Fri 10:00–19:00, Sat–Sun 10:00–16:30, Danish public holidays closed by default; colour-coded shift types *Åbnevagt*, *Mellemvagt*, *Lukkevagt*, and *Vareopfyldning*; unavailability deadline locks employee self-service edits while *Butikschef* can still record agreed changes on their behalf; pending swap requests auto-expire 24 hours after creation or 2 hours before shift start (whichever comes first).
+- Q: Which CSV format and supplement calculation rules should be used for the `salary.dk` payroll export and store wage-cost estimates? (OQ-3) → A: UTF-8 with BOM CSV using semicolon (`;`) delimiter, Danish decimal comma, and Danish headers (`MedarbejderID;Navn;E-mail;Lønperiode;Normaltimer;Aftentimer;Lørdagstimer;Søn- og helligdagstimer;Timeløn (DKK);Tillæg (DKK);Bruttoløn (DKK)`); configurable fixed DKK/hour supplement rates seeded to weekday after 18:00 (+29 kr./t), Saturday after 15:00 (+52 kr./t), and all day Sunday & Danish public holidays (+58 kr./t).
+- Q: How should the system handle unapproved time entries and deviations when the store manager exports payroll to `salary.dk`? (FR-032) → A: Auto-approve normal clocked shifts on clock-out when actual start and end times match planned times within ±5 minutes (entries outside ±5 minutes or with employee-submitted corrections enter *Afventer godkendelse*); hard-block payroll export whenever open clock-ins or pending *Afventer godkendelse* entries remain in the pay period, listing all unresolved entries.
+- Q: Since BodyShift runs completely locally via `docker compose up` without an external email server, how should a newly created employee receive initial login access? (FR-001) → A: System generates a one-time temporary password displayed once to the *Butikschef* upon employee creation (and password reset), requiring the employee to set a new personal password immediately upon first login before accessing store features.
+
 ## User Scenarios & Testing *(mandatory)*
 
 BodyShift serves two internal user groups in an independent **The Body Shop** retail store (`T1`, `TM1`, `TM2`):
@@ -353,7 +363,7 @@ Per Principle I and Principle II of the BodyShift Constitution, all 19 user stor
 - **Employee deactivation with active sessions, future shifts, and calendar sync (`US-01`, `US-07`):** When a store manager deactivates an employee who is currently signed in, has future published shifts or pending swap requests, and uses private calendar synchronisation, active access and the private calendar link are revoked immediately, pending swap requests are cancelled, future shifts are flagged as unassigned/uncovered for the manager, and all past shifts and time entries remain preserved for statutory documentation.
 - **Submission race at unavailability deadline (`US-03`):** If an employee opens the unavailability screen before the deadline but submits after the deadline has passed, the system rejects the change and displays a clear Danish message instructing the employee to contact the store manager directly.
 - **Unanswered swap request or unclaimed acute shift (`TM3` Fase 2):** If a targeted colleague does not respond before the swap request expires (or before shift start), the request closes automatically as expired without altering the published schedule; if an acute sick shift remains unclaimed up to shift start, the store manager sees it prominently as uncovered for manual action.
-- **Payroll export attempted with unapproved deviations (`US-19`):** If a store manager attempts to export payroll for a period that still contains open clock-ins or pending *Afventer godkendelse* deviations, the system warns the manager and lists the unresolved entries so incomplete or unverified hours are not exported accidentally.
+- **Payroll export attempted with unapproved deviations (`US-19`):** If a store manager attempts to export payroll for a period that still contains open clock-ins or pending *Afventer godkendelse* deviations, the system blocks the export and lists all unresolved entries so incomplete or unverified hours can never be exported.
 - **Temporary connectivity interruption (`TM2 › FURPS+`):** If connectivity drops while a user attempts to save a schedule change, send a message, approve a swap, or clock in/out, the system displays an understandable Danish error message and prevents silent data loss or duplicate submissions.
 
 ## Requirements *(mandatory)*
@@ -362,8 +372,8 @@ Per Principle I and Principle II of the BodyShift Constitution, all 19 user stor
 
 #### Access, Employee Profiles & Privacy (`E1`)
 
-- **FR-001**: System MUST allow a *Butikschef* to create, view, edit, and deactivate employee profiles containing full name, work email, system role (*Butikschef* or *Butiksmedarbejder*), contracted weekly hours, base hourly wage, and zero or more competency tags (*Åbne-/lukkeansvarlig*, *Erfaren*, *Nyansat*) (`US-01`).
-- **FR-002**: System MUST authenticate active users into their personal work profile and deny login to invalid credentials or deactivated profiles with a clear Danish error message (`US-01`, `US-02`).
+- **FR-001**: System MUST allow a *Butikschef* to create, view, edit, and deactivate employee profiles containing full name, work email, system role (*Butikschef* or *Butiksmedarbejder*), contracted weekly hours, base hourly wage, and zero or more competency tags (*Åbne-/lukkeansvarlig*, *Erfaren*, *Nyansat*), generating a one-time temporary password displayed once to the *Butikschef* on creation (and on manager-initiated password resets) without requiring an external email server (`US-01`).
+- **FR-002**: System MUST authenticate active users into their personal work profile, require users signing in with a temporary password to choose a new personal password before accessing store features, and deny login to invalid credentials or deactivated profiles with a clear Danish error message (`US-01`, `US-02`).
 - **FR-003**: When a *Butikschef* deactivates an employee profile, the system MUST immediately revoke that user's active access across all devices and revoke their private calendar subscription link while preserving all historical shifts, audit logs, and time-tracking records (`US-01`, `US-07`).
 - **FR-004**: System MUST enforce strict role-based access control separating unauthenticated access from insufficient role permissions, ensuring *Butiksmedarbejder* users cannot access staff administration, manager approval actions, schedule publishing, or other employees' wage rates and personal time records (`US-01`, `US-02`, `US-07`).
 - **FR-005**: System MUST operate without requiring or exposing private employee phone numbers to colleagues anywhere in profiles, schedules, swap flows, or chats (`US-01`, `US-02`, `US-16`).
@@ -372,16 +382,16 @@ Per Principle I and Principle II of the BodyShift Constitution, all 19 user stor
 #### Shift Scheduling, Availability & Compliance Engine (`E2`)
 
 - **FR-007**: System MUST allow a *Butikschef* to open a planning period (date range) with a submission deadline and automatically notify active employees of the deadline (`US-03`).
-- **FR-008**: System MUST allow a *Butiksmedarbejder* to submit, edit, and withdraw unavailability intervals and vacation wishes prior to the planning period deadline, display them directly inside the manager's planning view, and lock employee self-service edits once the deadline has passed (`US-03`).
-- **FR-009**: System MUST allow a *Butikschef* to create, edit, and delete shifts (date, start time, end time, break duration, shift type, assigned employee) in a visual *Kladde* (draft) schedule across day, week, and month views that remains invisible to employees and sends zero employee notifications until published (`US-04`).
-- **FR-010**: System MUST highlight staffing gaps whenever any interval within configured store opening hours lacks scheduled floor coverage (`US-04`).
+- **FR-008**: System MUST allow a *Butiksmedarbejder* to submit, edit, and withdraw unavailability intervals and vacation wishes prior to the planning period deadline, display them directly inside the manager's planning view, and lock employee self-service edits once the deadline has passed while still allowing a *Butikschef* to record agreed late changes on an employee's behalf (`US-03`).
+- **FR-009**: System MUST allow a *Butikschef* to create, edit, and delete shifts (date, start time, end time, break duration, colour-coded shift type — seeded with *Åbnevagt*, *Mellemvagt*, *Lukkevagt*, and *Vareopfyldning* — and assigned employee) in a visual *Kladde* (draft) schedule across day, week, and month views that remains invisible to employees and sends zero employee notifications until published (`US-04`).
+- **FR-010**: System MUST highlight staffing gaps whenever any interval within configured store opening hours (configurable per weekday by *Butikschef*, seeded as Mon–Fri 10:00–19:00, Sat–Sun 10:00–16:30, Danish public holidays closed by default) lacks scheduled floor coverage (`US-04`).
 - **FR-011**: System MUST validate shift assignments and schedule changes in real time against all statutory Danish labour-law and store competency rules (`US-05`, `TM1`):
   1. Minimum **11 consecutive hours** of daily rest within every 24-hour period.
   2. Minimum **1 weekly day off** per 7-day period (no more than 6 consecutive working days).
-  3. Maximum **48 working hours per week on average** across a 4-month reference window (including overtime).
-  4. Mandatory **break** included on any shift exceeding 6 hours.
+  3. Maximum **48 working hours per week on average** evaluated across a **rolling 17-week (4-month) window** of net scheduled and worked hours (including overtime, excluding unpaid breaks).
+  4. Mandatory **minimum 30-minute unpaid break** (deducted from net working hours) included on any shift strictly exceeding **6 hours**.
   5. No overlapping shifts (double-booking) and no assignment conflicting with approved vacation, registered sick leave, or locked unavailability.
-  6. Store opening and closing intervals covered by at least one employee holding *Åbne-/lukkeansvarlig*.
+  6. Store opening (first 30 minutes from configured opening time) and closing (final 30 minutes until configured closing time) intervals on every open business day covered by at least one employee holding *Åbne-/lukkeansvarlig*.
   7. Employees holding *Nyansat* never scheduled to work alone without at least one overlapping *Erfaren* or *Åbne-/lukkeansvarlig* colleague.
 - **FR-012**: System MUST block saving/publishing of shifts or schedules with unresolved rule or competency violations by default, while allowing a *Butikschef* to perform an explicit emergency override only by entering a mandatory written justification that is recorded in an immutable audit log (violated rule, timestamp, manager identity, justification) (`US-05`, `US-11`).
 - **FR-013**: System MUST allow a *Butikschef* to publish a validated (or explicitly overridden) draft schedule with one action, transitioning its status to *Udgivet* as the single source of truth for all staff and notifying affected employees on initial publication and any subsequent manager edits (`US-06`).
@@ -394,7 +404,7 @@ Per Principle I and Principle II of the BodyShift Constitution, all 19 user stor
 
 - **FR-018**: System MUST allow a *Butiksmedarbejder* on mobile to initiate a 1-to-1 shift swap, propose a direct shift handover, or post an upcoming published shift to *Ledige vagter*, and allow eligible colleagues to claim posted open shifts (`US-10`).
 - **FR-019**: System MUST automatically filter colleague suggestions and open-shift claim eligibility so only active employees who are free during the shift, hold the required competencies for that shift's coverage role, and satisfy all labour-law rules in `FR-011` can be selected or claim directly (`US-10`, `US-13`).
-- **FR-020**: System MUST display live status tracking for incoming and outgoing swap/claim requests (*Afventer kollega* → *Afventer chefens godkendelse* → *Godkendt* / *Afvist*) and MUST keep the published schedule unchanged until the *Butikschef* approves (`US-10`, `US-14`).
+- **FR-020**: System MUST display live status tracking for incoming and outgoing swap/claim requests (*Afventer kollega* → *Afventer chefens godkendelse* → *Godkendt* / *Afvist* / *Udløbet*), automatically expire unanswered pending requests **24 hours** after creation or **2 hours** before shift start (whichever comes first), and keep the published schedule unchanged until the *Butikschef* approves (`US-10`, `US-14`).
 - **FR-021**: System MUST present colleague-agreed swap requests and open-shift claims to the *Butikschef* with an immediate rule and competency compliance summary, enabling one-action approval (with optional logged emergency override per `FR-012`) or rejection that automatically updates the published schedule, calendar feeds, competing pending requests, and employee notifications (`US-11`).
 - **FR-022**: System MUST allow a *Butiksmedarbejder* to report acute sickness on a scheduled shift with an optional short note directly in the app, immediately marking the shift as sick-reported, recording the absence in the employee's absence overview, and sending an urgent alert to the *Butikschef* (`US-12`).
 - **FR-023**: System MUST allow a *Butikschef* to release a sick-reported shift with one action into *Ledige vagter* labelled *"Ledig grundet Sygdom"*, triggering an urgent notification exclusively to free, competency-qualified, rule-compliant colleagues (`US-13`).
@@ -409,14 +419,14 @@ Per Principle I and Principle II of the BodyShift Constitution, all 19 user stor
 
 #### Digital Time Tracking, Deviations & Payroll Export (`E5`)
 
-- **FR-029**: System MUST allow a *Butiksmedarbejder* to actively clock in at shift start and clock out at shift end, prevent simultaneous double clock-in, and automatically compute and persist actual worked time for statutory documentation (`US-18`).
+- **FR-029**: System MUST allow a *Butiksmedarbejder* to actively clock in at shift start (status *Registreret*) and clock out at shift end, prevent simultaneous double clock-in, automatically compute and persist actual worked time for statutory documentation, and automatically transition the entry to *Godkendt* (with system-recorded approval timestamp) on clock-out when both actual start and end times are within ±5 minutes of the planned shift; entries deviating beyond ±5 minutes or unscheduled clock-ins MUST enter *Afventer godkendelse* (`US-18`).
 - **FR-030**: System MUST allow a *Butiksmedarbejder* to submit a time-deviation correction request (e.g., overtime, early departure, or missed clock-out) with an explanatory comment marked *Afventer godkendelse*, and view all personal time entries, deviations, and statuses (*Registreret* / *Afventer godkendelse* / *Godkendt*) per pay period on mobile (`US-18`).
-- **FR-031**: System MUST provide a *Butikschef* with a pay-period time-control view showing planned hours, actual clocked hours, deviation comments, and applicable supplements (evening, weekend, public holiday) side by side, and lock approved/adjusted entries with an immutable audit record of approver and timestamp (`US-19`).
-- **FR-032**: System MUST allow a *Butikschef* to generate and download a structured CSV/spreadsheet payroll file compatible with `salary.dk` containing all approved hours and supplements per employee for the selected pay period within 3 seconds (`US-19`).
+- **FR-031**: System MUST provide a *Butikschef* with a pay-period time-control view showing planned hours, actual clocked hours, deviation comments, and applicable supplements calculated using manager-configurable fixed DKK/hour rates (seeded as weekday after 18:00: `+29 kr./t`, Saturday after 15:00: `+52 kr./t`, and all day Sunday & Danish public holidays: `+58 kr./t`, with Sunday/holiday taking precedence over evening/Saturday rates) side by side, and lock approved/adjusted entries with an immutable audit record of approver and timestamp (`US-19`).
+- **FR-032**: System MUST allow a *Butikschef* to generate and download within 3 seconds a `salary.dk`-compatible CSV file encoded as UTF-8 with BOM using semicolon (`;`) delimiters, Danish decimal commas, and Danish headers (`MedarbejderID;Navn;E-mail;Lønperiode;Normaltimer;Aftentimer;Lørdagstimer;Søn- og helligdagstimer;Timeløn (DKK);Tillæg (DKK);Bruttoløn (DKK)`) containing all approved hours and calculated supplements per employee for the selected pay period, and MUST hard-block export (listing all unresolved items) whenever open clock-ins or pending *Afventer godkendelse* entries remain in that pay period (`US-19`).
 
 ### Key Entities *(include if feature involves data)*
 
-- **Employee Profile**: Represents a store manager or store employee, including name, work email, role, active/deactivated status, contracted weekly hours, base hourly wage, private calendar feed token, and assigned competency tags (*Åbne-/lukkeansvarlig*, *Erfaren*, *Nyansat*).
+- **Employee Profile**: Represents a store manager or store employee, including name, work email, role, active/deactivated status, initial password-change requirement flag, contracted weekly hours, base hourly wage, private calendar feed token, and assigned competency tags (*Åbne-/lukkeansvarlig*, *Erfaren*, *Nyansat*).
 - **Planning Period**: A target scheduling window (start date, end date) with a deadline for employee unavailability/vacation submissions and lifecycle state.
 - **Unavailability & Absence Record**: Captures employee-submitted unavailability intervals, vacation requests (with pending/approved/rejected status), and registered sick leave linked to shifts.
 - **Schedule & Shift**: A schedule period (*Kladde* or *Udgivet*) containing shifts with date, start/end time, break duration, colour-coded shift type, assigned employee, and coverage/sick status.
@@ -444,20 +454,22 @@ Per Principle I and Principle II of the BodyShift Constitution, all 19 user stor
 
 ## Assumptions
 
-### Domain & Operational Defaults (Subject to Confirmation in `/speckit-clarify`)
+### Confirmed Domain & Operational Rules
 
 - **Workforce age & store scope (`TM1`, `TM3`, `TD`):** All employees in the store are aged **18 or older** (full-time at 37 hours/week or part-time with individual weekly contract norms), and BodyShift operates for **one independent The Body Shop store** (~5–25 staff members). Youth-worker rules for under-18 staff and multi-store management are out of scope.
-- **Labour-law calculation defaults (`OQ-1`):**
+- **Labour-law calculation rules (`OQ-1` — confirmed 2026-11-30):**
   - The **48-hour rule** is evaluated as a rolling 17-week / 4-month average of net scheduled + worked hours (including overtime, excluding unpaid breaks).
-  - Shifts strictly longer than **6 hours** require at least a **30-minute unpaid break** deducted from net working hours unless configured otherwise.
+  - Shifts strictly longer than **6 hours** require at least a **30-minute unpaid break** deducted from net working hours.
   - *Åbne-/lukkeansvarlig* coverage is required during the first 30 minutes from store opening and the final 30 minutes until store closing on every open business day.
-- **Store operating hours, shift types & request expiry defaults (`OQ-2`):**
-  - Default store opening hours are configurable per weekday (seeded as Mon–Fri 10:00–19:00, Sat 10:00–17:00, Sun closed; Danish public holidays recognised automatically) so coverage gaps in `US-04` can be highlighted accurately.
-  - Default shift types are *Åbnevagt*, *Mellemvagt*, *Lukkevagt*, and *Vareopfyldning* (`TM1`).
-  - Pending shift-swap requests automatically expire if unaccepted **24 hours** after creation or **2 hours** before shift start (whichever comes first) (`TM3` Fase 2).
-- **Payroll export & supplement defaults (`OQ-3`):**
+- **Store operating hours, shift types & request expiry rules (`OQ-2` — confirmed 2026-11-30):**
+  - Default store opening hours are configurable per weekday by *Butikschef* (seeded as Mon–Fri 10:00–19:00, Sat–Sun 10:00–16:30; Danish public holidays recognised automatically and closed by default) so coverage gaps in `US-04` can be highlighted accurately.
+  - Default colour-coded shift types are *Åbnevagt*, *Mellemvagt*, *Lukkevagt*, and *Vareopfyldning* (`TM1`).
+  - Passing the planning period deadline locks employee self-service edits while still allowing *Butikschef* to record agreed late changes on an employee's behalf.
+  - Pending shift-swap requests automatically expire (*Udløbet*) if unaccepted **24 hours** after creation or **2 hours** before shift start (whichever comes first) (`TM3` Fase 2).
+- **Payroll export & supplement rules (`OQ-3` — confirmed 2026-11-30):**
   - Default pay periods run per calendar month (1st to last day of month, per `TM3` Fase 3).
-  - Evening (weekdays after 18:00), Saturday afternoon (after 15:00), Sunday, and Danish public-holiday hours are tallied into dedicated supplement columns alongside regular approved hours and base hourly rate in a structured CSV file formatted so Danish characters (`æ`, `ø`, `å`) display cleanly in both Excel and `salary.dk` import.
+  - Configurable fixed DKK/hour supplement rates are seeded to Danish retail norms: weekday after 18:00 (`+29 kr./t`), Saturday after 15:00 (`+52 kr./t`), and all day Sunday & Danish public holidays (`+58 kr./t`, taking precedence over weekday/Saturday rates).
+  - The `salary.dk` export uses UTF-8 with BOM, semicolon (`;`) delimiters, Danish decimal commas, and Danish headers (`MedarbejderID;Navn;E-mail;Lønperiode;Normaltimer;Aftentimer;Lørdagstimer;Søn- og helligdagstimer;Timeløn (DKK);Tillæg (DKK);Bruttoløn (DKK)`) so Danish characters (`æ`, `ø`, `å`) display cleanly in both Excel and `salary.dk`.
 - **Device notifications & calendar sync boundaries:**
   - Employees who install BodyShift to their smartphone home screen and grant notification permission receive native device pop-up notifications even when the app is closed; users who decline device permission still receive all notifications inside the app.
   - Private calendar synchronisation uses a standard subscription calendar link so both Apple Calendar and Google Calendar stay updated automatically; external calendar refresh frequency is governed by the user's calendar provider.
