@@ -40,7 +40,8 @@ No manual `.env` creation, database migration command, or seed script execution 
 | `BUTIKSCHEF` | Anna Jacobsen | `anna@bodyshift.dk` | Remote Store Owner · *Åbne-/lukkeansvarlig*, *Erfaren* |
 | `BUTIKSMEDARBEJDER` | Jasmina El-Khoury | `jasmina@bodyshift.dk` | Store Informant · *Åbne-/lukkeansvarlig*, *Erfaren* |
 | `BUTIKSMEDARBEJDER` | Freja Lindholm | `freja@bodyshift.dk` | Persona 1 (Part-time CBS student) · *Erfaren* |
-| `BUTIKSMEDARBEJDER` | Sofie Nørgaard | `sofie@bodyshift.dk` | Part-time · *Nyansat* (tests supervision & keyholder rules) |
+| `BUTIKSMEDARBEJDER` | Maja Sørensen | `maja@bodyshift.dk` | Full-time (`37.0t`) · *Åbne-/lukkeansvarlig*, *Erfaren* |
+| `BUTIKSMEDARBEJDER` | Sofie Nørgaard | `sofie@bodyshift.dk` | Part-time (`12.0t`) · *Nyansat* (tests supervision & keyholder rules) |
 
 *(Local dev password is defined in `.env.example` / `README.md` and never reused in production.)*
 

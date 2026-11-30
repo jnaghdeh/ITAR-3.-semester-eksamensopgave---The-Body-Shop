@@ -75,6 +75,15 @@ components:
           example:
             code: FORBIDDEN_ROLE
             detail: Du har ikke rettigheder til denne handling (kræver rollen Butikschef).
+    NotFound404:
+      description: Requested resource does not exist (`404 Not Found`).
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+          example:
+            code: NOT_FOUND
+            detail: Den ønskede ressource blev ikke fundet.
     ServiceUnavailable503:
       description: PostgreSQL or backend dependency temporarily unreachable (`503 Service Unavailable`).
       content:
@@ -95,6 +104,17 @@ components:
         detail:
           type: string
           description: User-facing explanation in Danish.
+
+    HealthResponse:
+      type: object
+      required: [status, database]
+      properties:
+        status:
+          type: string
+          example: ok
+        database:
+          type: string
+          example: connected
 
     RoleEnum:
       type: string
@@ -120,7 +140,7 @@ components:
             - NYANSAT_SUPERVISION
         severity:
           type: string
-          enum: [BLOCKING]
+          enum: [BLOCKING, WARNING]
         employee_id:
           type: string
           format: uuid
@@ -162,6 +182,26 @@ components:
           minLength: 5
           example: Akut nødbemanding ved pludselig sygdom aftalt med medarbejderen.
 
+    LoginRequest:
+      type: object
+      required: [email, password]
+      properties:
+        email:
+          type: string
+          format: email
+        password:
+          type: string
+
+    ChangePasswordRequest:
+      type: object
+      required: [current_password, new_password]
+      properties:
+        current_password:
+          type: string
+        new_password:
+          type: string
+          minLength: 8
+
     EmployeeColleagueSummary:
       description: GDPR-safe colleague projection — NEVER includes phone numbers, wages, or private time entries.
       type: object
@@ -198,9 +238,17 @@ components:
               example: 165.00
             must_change_password:
               type: boolean
+            deactivated_at:
+              type: string
+              format: date-time
+              nullable: true
             created_at:
               type: string
               format: date-time
+
+    CurrentUserResponse:
+      allOf:
+        - $ref: '#/components/schemas/EmployeeManagerDetail'
 
     EmployeeCreateRequest:
       type: object
@@ -208,6 +256,7 @@ components:
       properties:
         full_name:
           type: string
+          minLength: 2
         email:
           type: string
           format: email
@@ -215,8 +264,34 @@ components:
           $ref: '#/components/schemas/RoleEnum'
         contract_weekly_hours:
           type: number
+          exclusiveMinimum: 0
+          maximum: 48
         hourly_wage_dkk:
           type: number
+          minimum: 0
+        competencies:
+          type: array
+          items:
+            $ref: '#/components/schemas/CompetencyEnum'
+
+    EmployeeUpdateRequest:
+      type: object
+      properties:
+        full_name:
+          type: string
+          minLength: 2
+        email:
+          type: string
+          format: email
+        role:
+          $ref: '#/components/schemas/RoleEnum'
+        contract_weekly_hours:
+          type: number
+          exclusiveMinimum: 0
+          maximum: 48
+        hourly_wage_dkk:
+          type: number
+          minimum: 0
         competencies:
           type: array
           items:
@@ -232,14 +307,386 @@ components:
           type: string
           description: Displayed ONCE to Butikschef upon creation or reset (FR-001).
 
+    PasswordResetResponse:
+      type: object
+      required: [employee_id, temporary_password]
+      properties:
+        employee_id:
+          type: string
+          format: uuid
+        temporary_password:
+          type: string
+          description: Displayed ONCE to Butikschef upon password reset (FR-001).
+
+    StoreOpeningHour:
+      type: object
+      required: [weekday, is_open, opens_at, closes_at, closed_on_public_holidays]
+      properties:
+        weekday:
+          type: integer
+          minimum: 0
+          maximum: 6
+        is_open:
+          type: boolean
+        opens_at:
+          type: string
+          example: "10:00"
+        closes_at:
+          type: string
+          example: "19:00"
+        closed_on_public_holidays:
+          type: boolean
+
+    ShiftTypeRead:
+      type: object
+      required: [id, code, name_da, color_hex, sort_order]
+      properties:
+        id:
+          type: string
+          format: uuid
+        code:
+          type: string
+          example: AABNEVAGT
+        name_da:
+          type: string
+          example: Åbnevagt
+        color_hex:
+          type: string
+          example: "#1B5E20"
+        sort_order:
+          type: integer
+
+    StoreSettingsRead:
+      type: object
+      required: [store_name, timezone, supplement_evening_dkk, supplement_saturday_dkk, supplement_sunday_holiday_dkk, opening_hours, shift_types]
+      properties:
+        store_name:
+          type: string
+        timezone:
+          type: string
+          example: Europe/Copenhagen
+        supplement_evening_dkk:
+          type: number
+          example: 29.00
+        supplement_saturday_dkk:
+          type: number
+          example: 52.00
+        supplement_sunday_holiday_dkk:
+          type: number
+          example: 58.00
+        weekly_wage_budget_dkk:
+          type: number
+          nullable: true
+        opening_hours:
+          type: array
+          items:
+            $ref: '#/components/schemas/StoreOpeningHour'
+        shift_types:
+          type: array
+          items:
+            $ref: '#/components/schemas/ShiftTypeRead'
+
+    StoreSettingsUpdate:
+      type: object
+      properties:
+        store_name:
+          type: string
+        supplement_evening_dkk:
+          type: number
+          minimum: 0
+        supplement_saturday_dkk:
+          type: number
+          minimum: 0
+        supplement_sunday_holiday_dkk:
+          type: number
+          minimum: 0
+        weekly_wage_budget_dkk:
+          type: number
+          minimum: 0
+          nullable: true
+        opening_hours:
+          type: array
+          items:
+            $ref: '#/components/schemas/StoreOpeningHour'
+
+    PlanningPeriodCreate:
+      type: object
+      required: [name, start_date, end_date, wish_deadline_at]
+      properties:
+        name:
+          type: string
+          example: December 2026
+        start_date:
+          type: string
+          format: date
+        end_date:
+          type: string
+          format: date
+        wish_deadline_at:
+          type: string
+          format: date-time
+
+    PlanningPeriodRead:
+      type: object
+      required: [id, name, start_date, end_date, wish_deadline_at, status, created_by, created_at]
+      properties:
+        id:
+          type: string
+          format: uuid
+        name:
+          type: string
+        start_date:
+          type: string
+          format: date
+        end_date:
+          type: string
+          format: date
+        wish_deadline_at:
+          type: string
+          format: date-time
+        status:
+          type: string
+          enum: [OPEN_FOR_WISHES, LOCKED, PUBLISHED]
+        created_by:
+          type: string
+          format: uuid
+        created_at:
+          type: string
+          format: date-time
+
+    UnavailabilityCreate:
+      type: object
+      required: [record_type, starts_at, ends_at]
+      properties:
+        employee_id:
+          type: string
+          format: uuid
+          nullable: true
+          description: Optional for Butikschef recording agreed late changes on an employee's behalf; ignored/forced to caller for Butiksmedarbejder.
+        planning_period_id:
+          type: string
+          format: uuid
+          nullable: true
+        record_type:
+          type: string
+          enum: [UTILGAENGELIGHED, FERIEOENSKE]
+        starts_at:
+          type: string
+          format: date-time
+        ends_at:
+          type: string
+          format: date-time
+        note:
+          type: string
+          nullable: true
+
+    UnavailabilityUpdate:
+      type: object
+      properties:
+        record_type:
+          type: string
+          enum: [UTILGAENGELIGHED, FERIEOENSKE]
+        starts_at:
+          type: string
+          format: date-time
+        ends_at:
+          type: string
+          format: date-time
+        note:
+          type: string
+          nullable: true
+
+    UnavailabilityReviewRequest:
+      type: object
+      required: [decision]
+      properties:
+        decision:
+          type: string
+          enum: [GODKEND, AFVIS]
+        note:
+          type: string
+          nullable: true
+
+    UnavailabilityRead:
+      type: object
+      required: [id, employee_id, record_type, starts_at, ends_at, status, recorded_by, created_at]
+      properties:
+        id:
+          type: string
+          format: uuid
+        employee_id:
+          type: string
+          format: uuid
+        employee_name:
+          type: string
+          nullable: true
+        planning_period_id:
+          type: string
+          format: uuid
+          nullable: true
+        record_type:
+          type: string
+          enum: [UTILGAENGELIGHED, FERIEOENSKE]
+        starts_at:
+          type: string
+          format: date-time
+        ends_at:
+          type: string
+          format: date-time
+        status:
+          type: string
+          enum: [REGISTRERET, AFVENTER, GODKENDT, AFVIST]
+        note:
+          type: string
+          nullable: true
+        recorded_by:
+          type: string
+          format: uuid
+        reviewed_by:
+          type: string
+          format: uuid
+          nullable: true
+        reviewed_at:
+          type: string
+          format: date-time
+          nullable: true
+        created_at:
+          type: string
+          format: date-time
+
+    TeamAbsenceCalendarResponse:
+      type: object
+      required: [unavailability_records, sick_reports, keyholder_overlap_dates]
+      properties:
+        unavailability_records:
+          type: array
+          items:
+            $ref: '#/components/schemas/UnavailabilityRead'
+        sick_reports:
+          type: array
+          items:
+            $ref: '#/components/schemas/SickReportRead'
+        keyholder_overlap_dates:
+          type: array
+          items:
+            type: string
+            format: date
+
+    ScheduleCreate:
+      type: object
+      required: [name, start_date, end_date]
+      properties:
+        planning_period_id:
+          type: string
+          format: uuid
+          nullable: true
+        name:
+          type: string
+          example: Vagtplan December 2026
+        start_date:
+          type: string
+          format: date
+        end_date:
+          type: string
+          format: date
+
+    ScheduleSummary:
+      type: object
+      required: [id, name, start_date, end_date, status, created_at]
+      properties:
+        id:
+          type: string
+          format: uuid
+        planning_period_id:
+          type: string
+          format: uuid
+          nullable: true
+        name:
+          type: string
+        start_date:
+          type: string
+          format: date
+        end_date:
+          type: string
+          format: date
+        status:
+          type: string
+          enum: [KLADDE, UDGIVET]
+        published_at:
+          type: string
+          format: date-time
+          nullable: true
+        created_at:
+          type: string
+          format: date-time
+
+    CoverageGapRead:
+      type: object
+      required: [local_date, gap_start, gap_end, reason_da]
+      properties:
+        local_date:
+          type: string
+          format: date
+        gap_start:
+          type: string
+          example: "10:00"
+        gap_end:
+          type: string
+          example: "12:00"
+        reason_da:
+          type: string
+
+    EmployeeNormSummary:
+      type: object
+      required: [employee_id, full_name, contract_weekly_hours, planned_net_hours, estimated_base_pay_dkk, estimated_supplements_dkk, estimated_gross_pay_dkk]
+      properties:
+        employee_id:
+          type: string
+          format: uuid
+        full_name:
+          type: string
+        contract_weekly_hours:
+          type: number
+        planned_net_hours:
+          type: number
+        estimated_base_pay_dkk:
+          type: number
+        estimated_supplements_dkk:
+          type: number
+        estimated_gross_pay_dkk:
+          type: number
+
+    ScheduleBudgetSummary:
+      type: object
+      required: [total_planned_hours, total_base_pay_dkk, total_supplements_dkk, total_gross_pay_dkk, employees]
+      properties:
+        total_planned_hours:
+          type: number
+        total_base_pay_dkk:
+          type: number
+        total_supplements_dkk:
+          type: number
+        total_gross_pay_dkk:
+          type: number
+        weekly_wage_budget_dkk:
+          type: number
+          nullable: true
+        employees:
+          type: array
+          items:
+            $ref: '#/components/schemas/EmployeeNormSummary'
+
     ShiftRead:
       type: object
-      required: [id, schedule_id, shift_type_code, shift_type_name_da, color_hex, local_date, starts_at, ends_at, break_minutes, open_status, is_sick_reported, version]
+      required: [id, schedule_id, shift_type_id, shift_type_code, shift_type_name_da, color_hex, local_date, starts_at, ends_at, break_minutes, open_status, is_sick_reported, version]
       properties:
         id:
           type: string
           format: uuid
         schedule_id:
+          type: string
+          format: uuid
+        shift_type_id:
           type: string
           format: uuid
         shift_type_code:
@@ -267,12 +714,73 @@ components:
           enum: [NONE, LEDIG_VAGT, LEDIG_GRUNDET_SYGDOM]
         is_sick_reported:
           type: boolean
+        notes:
+          type: string
+          nullable: true
         co_workers:
           type: array
           items:
             $ref: '#/components/schemas/EmployeeColleagueSummary'
+        warnings:
+          type: array
+          items:
+            $ref: '#/components/schemas/ComplianceWarning'
+          description: Non-blocking draft warnings (e.g., incomplete day keyholder coverage before publish).
         version:
           type: integer
+
+    ScheduleDetail:
+      allOf:
+        - $ref: '#/components/schemas/ScheduleSummary'
+        - type: object
+          required: [shifts, coverage_gaps, warnings]
+          properties:
+            shifts:
+              type: array
+              items:
+                $ref: '#/components/schemas/ShiftRead'
+            coverage_gaps:
+              type: array
+              items:
+                $ref: '#/components/schemas/CoverageGapRead'
+            warnings:
+              type: array
+              items:
+                $ref: '#/components/schemas/ComplianceWarning'
+            unavailability:
+              type: array
+              items:
+                $ref: '#/components/schemas/UnavailabilityRead'
+              description: Populated for Butikschef only.
+            budget_summary:
+              $ref: '#/components/schemas/ScheduleBudgetSummary'
+              nullable: true
+              description: Populated for Butikschef only (US-08).
+
+    ScheduleValidateResponse:
+      type: object
+      required: [schedule_id, is_valid, warnings, coverage_gaps]
+      properties:
+        schedule_id:
+          type: string
+          format: uuid
+        is_valid:
+          type: boolean
+        warnings:
+          type: array
+          items:
+            $ref: '#/components/schemas/ComplianceWarning'
+        coverage_gaps:
+          type: array
+          items:
+            $ref: '#/components/schemas/CoverageGapRead'
+
+    SchedulePublishRequest:
+      type: object
+      properties:
+        override:
+          $ref: '#/components/schemas/OverrideInput'
+          nullable: true
 
     ShiftUpsertRequest:
       type: object
@@ -294,12 +802,134 @@ components:
         break_minutes:
           type: integer
           minimum: 0
+          maximum: 239
         notes:
           type: string
           nullable: true
         override:
           $ref: '#/components/schemas/OverrideInput'
           nullable: true
+
+    ShiftTemplateItemRead:
+      type: object
+      required: [id, week_offset, weekday, shift_type_id, start_time, end_time, break_minutes]
+      properties:
+        id:
+          type: string
+          format: uuid
+        week_offset:
+          type: integer
+          minimum: 0
+          maximum: 3
+        weekday:
+          type: integer
+          minimum: 0
+          maximum: 6
+        shift_type_id:
+          type: string
+          format: uuid
+        employee_id:
+          type: string
+          format: uuid
+          nullable: true
+        start_time:
+          type: string
+          example: "10:00"
+        end_time:
+          type: string
+          example: "16:00"
+        break_minutes:
+          type: integer
+
+    ShiftTemplateCreateFromSchedule:
+      type: object
+      required: [name, source_schedule_id, weeks_count]
+      properties:
+        name:
+          type: string
+        source_schedule_id:
+          type: string
+          format: uuid
+        weeks_count:
+          type: integer
+          enum: [1, 2, 4]
+
+    ShiftTemplateApplyRequest:
+      type: object
+      required: [target_schedule_id, start_date]
+      properties:
+        target_schedule_id:
+          type: string
+          format: uuid
+        start_date:
+          type: string
+          format: date
+
+    ShiftTemplateRead:
+      type: object
+      required: [id, name, weeks_count, created_by, created_at, items]
+      properties:
+        id:
+          type: string
+          format: uuid
+        name:
+          type: string
+        weeks_count:
+          type: integer
+          enum: [1, 2, 4]
+        created_by:
+          type: string
+          format: uuid
+        created_at:
+          type: string
+          format: date-time
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/ShiftTemplateItemRead'
+
+    ShiftTemplateApplyResponse:
+      type: object
+      required: [created_shifts, warnings, coverage_gaps]
+      properties:
+        created_shifts:
+          type: array
+          items:
+            $ref: '#/components/schemas/ShiftRead'
+        warnings:
+          type: array
+          items:
+            $ref: '#/components/schemas/ComplianceWarning'
+        coverage_gaps:
+          type: array
+          items:
+            $ref: '#/components/schemas/CoverageGapRead'
+
+    EligibleColleagueRead:
+      type: object
+      required: [employee, is_eligible]
+      properties:
+        employee:
+          $ref: '#/components/schemas/EmployeeColleagueSummary'
+        is_eligible:
+          type: boolean
+        ineligible_reasons_da:
+          type: array
+          items:
+            type: string
+
+    OpenShiftRead:
+      type: object
+      required: [shift, is_eligible]
+      properties:
+        shift:
+          $ref: '#/components/schemas/ShiftRead'
+        is_eligible:
+          type: boolean
+        ineligible_reasons_da:
+          type: array
+          items:
+            type: string
 
     SwapRequestCreate:
       type: object
@@ -323,6 +953,14 @@ components:
           type: string
           nullable: true
 
+    ColleagueResponseRequest:
+      type: object
+      required: [decision]
+      properties:
+        decision:
+          type: string
+          enum: [ACCEPTER, AFVIS]
+
     SwapDecisionRequest:
       type: object
       required: [decision]
@@ -332,6 +970,474 @@ components:
           enum: [GODKEND, AFVIS]
         override:
           $ref: '#/components/schemas/OverrideInput'
+          nullable: true
+
+    SwapRequestRead:
+      type: object
+      required: [id, request_type, source_shift_id, requester_id, target_employee_id, status, expires_at, created_at]
+      properties:
+        id:
+          type: string
+          format: uuid
+        request_type:
+          type: string
+          enum: [DIRECT_SWAP_1_TO_1, DIRECT_HANDOVER, OPEN_SHIFT_CLAIM, SICK_SHIFT_CLAIM]
+        source_shift_id:
+          type: string
+          format: uuid
+        counter_shift_id:
+          type: string
+          format: uuid
+          nullable: true
+        requester_id:
+          type: string
+          format: uuid
+        target_employee_id:
+          type: string
+          format: uuid
+        status:
+          type: string
+          enum: [AFVENTER_KOLLEGA, AFVENTER_CHEF, GODKENDT, AFVIST_KOLLEGA, AFVIST_CHEF, UDLOEBET, ANNULLERET]
+        note:
+          type: string
+          nullable: true
+        expires_at:
+          type: string
+          format: date-time
+        compliance_warnings:
+          type: array
+          items:
+            $ref: '#/components/schemas/ComplianceWarning'
+        colleague_responded_at:
+          type: string
+          format: date-time
+          nullable: true
+        reviewed_by:
+          type: string
+          format: uuid
+          nullable: true
+        reviewed_at:
+          type: string
+          format: date-time
+          nullable: true
+        created_at:
+          type: string
+          format: date-time
+
+    SickReportCreate:
+      type: object
+      required: [shift_id]
+      properties:
+        shift_id:
+          type: string
+          format: uuid
+        note:
+          type: string
+          nullable: true
+
+    SickReportRead:
+      type: object
+      required: [id, shift_id, employee_id, reported_at]
+      properties:
+        id:
+          type: string
+          format: uuid
+        shift_id:
+          type: string
+          format: uuid
+        employee_id:
+          type: string
+          format: uuid
+        employee_name:
+          type: string
+          nullable: true
+        note:
+          type: string
+          nullable: true
+          description: Visible ONLY to the reporting employee and Butikschef (GDPR health privacy).
+        released_as_open_at:
+          type: string
+          format: date-time
+          nullable: true
+        released_by:
+          type: string
+          format: uuid
+          nullable: true
+        reported_at:
+          type: string
+          format: date-time
+
+    SickShiftReleaseResponse:
+      type: object
+      required: [sick_report, shift, notified_employee_ids]
+      properties:
+        sick_report:
+          $ref: '#/components/schemas/SickReportRead'
+        shift:
+          $ref: '#/components/schemas/ShiftRead'
+        notified_employee_ids:
+          type: array
+          items:
+            type: string
+            format: uuid
+
+    ChatThreadCreate:
+      type: object
+      required: [thread_type]
+      properties:
+        thread_type:
+          type: string
+          enum: [SHIFT, DIRECT_1_TO_1]
+        shift_id:
+          type: string
+          format: uuid
+          nullable: true
+        other_employee_id:
+          type: string
+          format: uuid
+          nullable: true
+
+    ChatShiftContext:
+      type: object
+      required: [shift_id, local_date, starts_at, ends_at, shift_type_name_da, color_hex, open_status]
+      properties:
+        shift_id:
+          type: string
+          format: uuid
+        local_date:
+          type: string
+          format: date
+        starts_at:
+          type: string
+          format: date-time
+        ends_at:
+          type: string
+          format: date-time
+        shift_type_name_da:
+          type: string
+        color_hex:
+          type: string
+        open_status:
+          type: string
+          enum: [NONE, LEDIG_VAGT, LEDIG_GRUNDET_SYGDOM]
+
+    ChatThreadRead:
+      type: object
+      required: [id, thread_type, created_at]
+      properties:
+        id:
+          type: string
+          format: uuid
+        thread_type:
+          type: string
+          enum: [SHIFT, STORE_GROUP, DIRECT_1_TO_1]
+        title:
+          type: string
+          nullable: true
+        shift_context:
+          $ref: '#/components/schemas/ChatShiftContext'
+          nullable: true
+        members:
+          type: array
+          items:
+            $ref: '#/components/schemas/EmployeeColleagueSummary'
+        created_at:
+          type: string
+          format: date-time
+
+    ChatMessageCreate:
+      type: object
+      required: [body]
+      properties:
+        body:
+          type: string
+          minLength: 1
+          maxLength: 2000
+
+    ChatMessageRead:
+      type: object
+      required: [id, thread_id, sender_id, sender_name, body, message_kind, created_at]
+      properties:
+        id:
+          type: string
+          format: uuid
+        thread_id:
+          type: string
+          format: uuid
+        sender_id:
+          type: string
+          format: uuid
+        sender_name:
+          type: string
+        body:
+          type: string
+        message_kind:
+          type: string
+          enum: [TEXT, SHIFT_TAKEOVER_REQUEST, SYSTEM_EVENT]
+        created_at:
+          type: string
+          format: date-time
+
+    AnnouncementCreate:
+      type: object
+      required: [title, body, target_audience]
+      properties:
+        title:
+          type: string
+          minLength: 1
+        body:
+          type: string
+          minLength: 1
+        target_audience:
+          type: string
+          enum: [ALL, AABNE_LUKKEANSVARLIG, ERFAREN, NYANSAT]
+
+    AnnouncementReadReceipt:
+      type: object
+      required: [employee, read_at]
+      properties:
+        employee:
+          $ref: '#/components/schemas/EmployeeColleagueSummary'
+        read_at:
+          type: string
+          format: date-time
+
+    AnnouncementRead:
+      type: object
+      required: [id, title, body, target_audience, author_id, author_name, is_read_by_me, created_at]
+      properties:
+        id:
+          type: string
+          format: uuid
+        title:
+          type: string
+        body:
+          type: string
+        target_audience:
+          type: string
+          enum: [ALL, AABNE_LUKKEANSVARLIG, ERFAREN, NYANSAT]
+        author_id:
+          type: string
+          format: uuid
+        author_name:
+          type: string
+        is_read_by_me:
+          type: boolean
+        read_by:
+          type: array
+          items:
+            $ref: '#/components/schemas/AnnouncementReadReceipt'
+          description: Populated for Butikschef only.
+        unread_by:
+          type: array
+          items:
+            $ref: '#/components/schemas/EmployeeColleagueSummary'
+          description: Populated for Butikschef only.
+        created_at:
+          type: string
+          format: date-time
+
+    NotificationRead:
+      type: object
+      required: [id, category, title_da, body_da, is_read, created_at]
+      properties:
+        id:
+          type: string
+          format: uuid
+        category:
+          type: string
+          enum: [CRITICAL_SHIFT, SWAP_AND_SICK, ANNOUNCEMENT, GROUP_CHAT, DIRECT_CHAT, TIME_AND_PAYROLL]
+        title_da:
+          type: string
+        body_da:
+          type: string
+        link_path:
+          type: string
+          nullable: true
+        is_read:
+          type: boolean
+        created_at:
+          type: string
+          format: date-time
+
+    NotificationListResponse:
+      type: object
+      required: [unread_count, items]
+      properties:
+        unread_count:
+          type: integer
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/NotificationRead'
+
+    NotificationPreferencesRead:
+      type: object
+      required: [mute_group_chat, quiet_on_days_off, receive_critical_shift_alerts, web_push_enabled]
+      properties:
+        mute_group_chat:
+          type: boolean
+        quiet_on_days_off:
+          type: boolean
+        receive_critical_shift_alerts:
+          type: boolean
+        web_push_enabled:
+          type: boolean
+
+    NotificationPreferencesUpdate:
+      type: object
+      properties:
+        mute_group_chat:
+          type: boolean
+        quiet_on_days_off:
+          type: boolean
+        receive_critical_shift_alerts:
+          type: boolean
+        web_push_enabled:
+          type: boolean
+
+    VapidPublicKeyResponse:
+      type: object
+      required: [vapid_public_key]
+      properties:
+        vapid_public_key:
+          type: string
+
+    PushSubscriptionCreate:
+      type: object
+      required: [endpoint, p256dh_key, auth_key]
+      properties:
+        endpoint:
+          type: string
+          format: uri
+        p256dh_key:
+          type: string
+        auth_key:
+          type: string
+
+    ChecklistItemStatusRead:
+      type: object
+      required: [checklist_item_id, item_text_da, sort_order, is_completed]
+      properties:
+        checklist_item_id:
+          type: string
+          format: uuid
+        item_text_da:
+          type: string
+        sort_order:
+          type: integer
+        is_completed:
+          type: boolean
+        completed_by_name:
+          type: string
+          nullable: true
+        completed_at:
+          type: string
+          format: date-time
+          nullable: true
+
+    ChecklistToggleRequest:
+      type: object
+      required: [checklist_item_id, completed]
+      properties:
+        checklist_item_id:
+          type: string
+          format: uuid
+        completed:
+          type: boolean
+
+    HandoverNoteCreate:
+      type: object
+      required: [note_body]
+      properties:
+        note_body:
+          type: string
+          minLength: 1
+          maxLength: 1000
+
+    HandoverNoteRead:
+      type: object
+      required: [id, shift_id, local_date, author_id, author_name, note_body, created_at]
+      properties:
+        id:
+          type: string
+          format: uuid
+        shift_id:
+          type: string
+          format: uuid
+        local_date:
+          type: string
+          format: date
+        author_id:
+          type: string
+          format: uuid
+        author_name:
+          type: string
+        note_body:
+          type: string
+        created_at:
+          type: string
+          format: date-time
+
+    ClockInRequest:
+      type: object
+      properties:
+        shift_id:
+          type: string
+          format: uuid
+          nullable: true
+
+    ClockOutRequest:
+      type: object
+      properties:
+        break_minutes:
+          type: integer
+          minimum: 0
+          maximum: 239
+          nullable: true
+          description: Optional override; defaults to linked shift.break_minutes (or 30 if unscheduled shift >6h, else 0).
+
+    DeviationSubmitRequest:
+      type: object
+      required: [requested_clock_in_at, requested_clock_out_at, deviation_comment]
+      properties:
+        requested_clock_in_at:
+          type: string
+          format: date-time
+        requested_clock_out_at:
+          type: string
+          format: date-time
+        break_minutes:
+          type: integer
+          minimum: 0
+          maximum: 239
+          nullable: true
+        deviation_comment:
+          type: string
+          minLength: 3
+
+    TimeEntryApproveRequest:
+      type: object
+      required: [decision]
+      properties:
+        decision:
+          type: string
+          enum: [GODKEND, RETURNER]
+        adjusted_clock_in_at:
+          type: string
+          format: date-time
+          nullable: true
+        adjusted_clock_out_at:
+          type: string
+          format: date-time
+          nullable: true
+        adjusted_break_minutes:
+          type: integer
+          minimum: 0
+          maximum: 239
+          nullable: true
+        manager_note:
+          type: string
           nullable: true
 
     TimeEntryRead:
@@ -360,16 +1466,135 @@ components:
           nullable: true
         break_minutes:
           type: integer
+        requested_clock_in_at:
+          type: string
+          format: date-time
+          nullable: true
+        requested_clock_out_at:
+          type: string
+          format: date-time
+          nullable: true
         deviation_comment:
+          type: string
+          nullable: true
+        manager_note:
           type: string
           nullable: true
         status:
           type: string
           enum: [REGISTRERET, AFVENTER_GODKENDELSE, GODKENDT, AFVIST_RETUR]
+        approval_source:
+          type: string
+          enum: [AUTO_WITHIN_5M, MANAGER_APPROVED]
+          nullable: true
+        approved_by:
+          type: string
+          format: uuid
+          nullable: true
         approved_at:
           type: string
           format: date-time
           nullable: true
+
+    TimeEntrySupplementBreakdown:
+      type: object
+      required: [normal_hours, evening_hours, saturday_hours, sunday_holiday_hours, total_net_hours, supplements_dkk, gross_pay_dkk]
+      properties:
+        normal_hours:
+          type: number
+        evening_hours:
+          type: number
+        saturday_hours:
+          type: number
+        sunday_holiday_hours:
+          type: number
+        total_net_hours:
+          type: number
+        supplements_dkk:
+          type: number
+        gross_pay_dkk:
+          type: number
+
+    TimeEntryDetailWithSupplements:
+      allOf:
+        - $ref: '#/components/schemas/TimeEntryRead'
+        - type: object
+          properties:
+            employee_name:
+              type: string
+              nullable: true
+            planned_starts_at:
+              type: string
+              format: date-time
+              nullable: true
+            planned_ends_at:
+              type: string
+              format: date-time
+              nullable: true
+            planned_break_minutes:
+              type: integer
+              nullable: true
+            supplements:
+              $ref: '#/components/schemas/TimeEntrySupplementBreakdown'
+              nullable: true
+
+    TimeControlPeriodResponse:
+      type: object
+      required: [pay_period, entries, can_export_payroll, blocking_count]
+      properties:
+        pay_period:
+          type: string
+          example: "2026-12"
+        entries:
+          type: array
+          items:
+            $ref: '#/components/schemas/TimeEntryDetailWithSupplements'
+        can_export_payroll:
+          type: boolean
+        blocking_count:
+          type: integer
+
+    PayrollBlockingEntry:
+      type: object
+      required: [entry_id, employee_id, employee_name, status, reason_da]
+      properties:
+        entry_id:
+          type: string
+          format: uuid
+        employee_id:
+          type: string
+          format: uuid
+        employee_name:
+          type: string
+        status:
+          type: string
+        reason_da:
+          type: string
+
+    PayrollExportBlockedError:
+      type: object
+      required: [code, detail, blocking_entries]
+      properties:
+        code:
+          type: string
+          example: PAYROLL_EXPORT_BLOCKED
+        detail:
+          type: string
+        blocking_entries:
+          type: array
+          items:
+            $ref: '#/components/schemas/PayrollBlockingEntry'
+
+    CalendarTokenResponse:
+      type: object
+      required: [calendar_token, subscription_url, download_url]
+      properties:
+        calendar_token:
+          type: string
+        subscription_url:
+          type: string
+        download_url:
+          type: string
 
 security:
   - cookieAuth: []
@@ -383,6 +1608,10 @@ paths:
       responses:
         '200':
           description: Healthy
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HealthResponse'
         '503':
           $ref: '#/components/responses/ServiceUnavailable503'
 
@@ -396,17 +1625,14 @@ paths:
         content:
           application/json:
             schema:
-              type: object
-              required: [email, password]
-              properties:
-                email:
-                  type: string
-                  format: email
-                password:
-                  type: string
+              $ref: '#/components/schemas/LoginRequest'
       responses:
         '200':
           description: Authenticated session established
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CurrentUserResponse'
         '401':
           $ref: '#/components/responses/Unauthorized401'
 
@@ -427,6 +1653,10 @@ paths:
       responses:
         '200':
           description: Current user profile
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CurrentUserResponse'
         '401':
           $ref: '#/components/responses/Unauthorized401'
 
@@ -439,17 +1669,14 @@ paths:
         content:
           application/json:
             schema:
-              type: object
-              required: [current_password, new_password]
-              properties:
-                current_password:
-                  type: string
-                new_password:
-                  type: string
-                  minLength: 8
+              $ref: '#/components/schemas/ChangePasswordRequest'
       responses:
         '200':
           description: Password updated and must_change_password cleared
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CurrentUserResponse'
         '401':
           $ref: '#/components/responses/Unauthorized401'
 
@@ -460,6 +1687,14 @@ paths:
       responses:
         '200':
           description: Employee list tailored to caller role
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  oneOf:
+                    - $ref: '#/components/schemas/EmployeeManagerDetail'
+                    - $ref: '#/components/schemas/EmployeeColleagueSummary'
         '401':
           $ref: '#/components/responses/Unauthorized401'
     post:
@@ -484,6 +1719,10 @@ paths:
           $ref: '#/components/responses/Forbidden403'
         '409':
           description: Duplicate email
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
 
   /employees/{employee_id}:
     patch:
@@ -494,13 +1733,31 @@ paths:
           name: employee_id
           required: true
           schema: { type: string, format: uuid }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/EmployeeUpdateRequest'
       responses:
         '200':
           description: Employee updated
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/EmployeeManagerDetail'
         '401':
           $ref: '#/components/responses/Unauthorized401'
         '403':
           $ref: '#/components/responses/Forbidden403'
+        '404':
+          $ref: '#/components/responses/NotFound404'
+        '409':
+          description: Duplicate email
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
 
   /employees/{employee_id}/deactivate:
     post:
@@ -514,10 +1771,16 @@ paths:
       responses:
         '200':
           description: Profile deactivated and access revoked immediately
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/EmployeeManagerDetail'
         '401':
           $ref: '#/components/responses/Unauthorized401'
         '403':
           $ref: '#/components/responses/Forbidden403'
+        '404':
+          $ref: '#/components/responses/NotFound404'
 
   /employees/{employee_id}/reset-password:
     post:
@@ -531,10 +1794,16 @@ paths:
       responses:
         '200':
           description: New temporary password returned once
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PasswordResetResponse'
         '401':
           $ref: '#/components/responses/Unauthorized401'
         '403':
           $ref: '#/components/responses/Forbidden403'
+        '404':
+          $ref: '#/components/responses/NotFound404'
 
   /store-settings:
     get:
@@ -543,14 +1812,28 @@ paths:
       responses:
         '200':
           description: Store configuration
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/StoreSettingsRead'
         '401':
           $ref: '#/components/responses/Unauthorized401'
     put:
       tags: [store-settings]
       summary: Update opening hours, supplement rates, or wage budget (Butikschef only)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/StoreSettingsUpdate'
       responses:
         '200':
           description: Store configuration updated
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/StoreSettingsRead'
         '401':
           $ref: '#/components/responses/Unauthorized401'
         '403':
@@ -563,14 +1846,30 @@ paths:
       responses:
         '200':
           description: Planning periods
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/PlanningPeriodRead'
         '401':
           $ref: '#/components/responses/Unauthorized401'
     post:
       tags: [planning-periods]
       summary: Open a planning period with deadline and notify active staff (Butikschef only, US-03)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PlanningPeriodCreate'
       responses:
         '201':
           description: Planning period created and deadline notifications dispatched
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PlanningPeriodRead'
         '401':
           $ref: '#/components/responses/Unauthorized401'
         '403':
@@ -579,22 +1878,118 @@ paths:
   /unavailability:
     get:
       tags: [unavailability]
-      summary: List unavailability/vacation records (own records for employee; team absence calendar for Butikschef, US-03, US-09)
+      summary: List unavailability/vacation records (own records for employee; all records for Butikschef, US-03)
+      parameters:
+        - in: query
+          name: planning_period_id
+          required: false
+          schema: { type: string, format: uuid }
       responses:
         '200':
-          description: Unavailability and absence records
+          description: Unavailability and vacation records
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/UnavailabilityRead'
         '401':
           $ref: '#/components/responses/Unauthorized401'
     post:
       tags: [unavailability]
       summary: Submit unavailability or vacation wish (locked for employees past deadline; allowed for Butikschef, US-03)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UnavailabilityCreate'
       responses:
         '201':
           description: Record saved
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/UnavailabilityRead'
         '401':
           $ref: '#/components/responses/Unauthorized401'
         '403':
           description: Deadline passed for employee self-service (Danish message to contact Butikschef)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+
+  /unavailability/calendar:
+    get:
+      tags: [unavailability]
+      summary: Consolidated team absence calendar combining vacation wishes, approved leave, sick reports, and keyholder overlap flags (Butikschef only, US-09 — Wave 2)
+      parameters:
+        - in: query
+          name: start_date
+          required: false
+          schema: { type: string, format: date }
+        - in: query
+          name: end_date
+          required: false
+          schema: { type: string, format: date }
+      responses:
+        '200':
+          description: Team absence calendar
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TeamAbsenceCalendarResponse'
+        '401':
+          $ref: '#/components/responses/Unauthorized401'
+        '403':
+          $ref: '#/components/responses/Forbidden403'
+
+  /unavailability/{record_id}:
+    patch:
+      tags: [unavailability]
+      summary: Edit unavailability or vacation wish prior to planning period deadline (or anytime as Butikschef, US-03, FR-008)
+      parameters:
+        - in: path
+          name: record_id
+          required: true
+          schema: { type: string, format: uuid }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UnavailabilityUpdate'
+      responses:
+        '200':
+          description: Unavailability record updated
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/UnavailabilityRead'
+        '401':
+          $ref: '#/components/responses/Unauthorized401'
+        '403':
+          $ref: '#/components/responses/Forbidden403'
+        '404':
+          $ref: '#/components/responses/NotFound404'
+    delete:
+      tags: [unavailability]
+      summary: Withdraw unavailability or vacation wish prior to planning period deadline (or anytime as Butikschef, US-03, FR-008)
+      parameters:
+        - in: path
+          name: record_id
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        '204':
+          description: Unavailability record withdrawn
+        '401':
+          $ref: '#/components/responses/Unauthorized401'
+        '403':
+          $ref: '#/components/responses/Forbidden403'
+        '404':
+          $ref: '#/components/responses/NotFound404'
 
   /unavailability/{record_id}/review:
     post:
@@ -605,13 +2000,25 @@ paths:
           name: record_id
           required: true
           schema: { type: string, format: uuid }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UnavailabilityReviewRequest'
       responses:
         '200':
           description: Vacation wish reviewed and employee notified
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/UnavailabilityRead'
         '401':
           $ref: '#/components/responses/Unauthorized401'
         '403':
           $ref: '#/components/responses/Forbidden403'
+        '404':
+          $ref: '#/components/responses/NotFound404'
 
   /schedules:
     get:
@@ -620,14 +2027,30 @@ paths:
       responses:
         '200':
           description: Schedule list
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/ScheduleSummary'
         '401':
           $ref: '#/components/responses/Unauthorized401'
     post:
       tags: [schedules]
       summary: Create a new KLADDE schedule (Butikschef only, US-04)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ScheduleCreate'
       responses:
         '201':
           description: Draft schedule created
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ScheduleSummary'
         '401':
           $ref: '#/components/responses/Unauthorized401'
         '403':
@@ -645,10 +2068,16 @@ paths:
       responses:
         '200':
           description: Schedule detail (KLADDE returns 403 for Butiksmedarbejder)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ScheduleDetail'
         '401':
           $ref: '#/components/responses/Unauthorized401'
         '403':
           $ref: '#/components/responses/Forbidden403'
+        '404':
+          $ref: '#/components/responses/NotFound404'
 
   /schedules/{schedule_id}/validate:
     post:
@@ -662,10 +2091,16 @@ paths:
       responses:
         '200':
           description: Validation report with Danish rule warnings
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ScheduleValidateResponse'
         '401':
           $ref: '#/components/responses/Unauthorized401'
         '403':
           $ref: '#/components/responses/Forbidden403'
+        '404':
+          $ref: '#/components/responses/NotFound404'
 
   /schedules/{schedule_id}/publish:
     post:
@@ -676,13 +2111,25 @@ paths:
           name: schedule_id
           required: true
           schema: { type: string, format: uuid }
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SchedulePublishRequest'
       responses:
         '200':
           description: Schedule transitioned to UDGIVET and notifications dispatched
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ScheduleSummary'
         '401':
           $ref: '#/components/responses/Unauthorized401'
         '403':
           $ref: '#/components/responses/Forbidden403'
+        '404':
+          $ref: '#/components/responses/NotFound404'
         '409':
           description: Unresolved compliance violations block publication
           content:
@@ -707,7 +2154,7 @@ paths:
               $ref: '#/components/schemas/ShiftUpsertRequest'
       responses:
         '201':
-          description: Shift saved (and override logged if supplied)
+          description: Shift saved (and override logged if supplied; draft day-level keyholder warnings returned non-blocking until publish)
           content:
             application/json:
               schema:
@@ -716,6 +2163,8 @@ paths:
           $ref: '#/components/responses/Unauthorized401'
         '403':
           $ref: '#/components/responses/Forbidden403'
+        '404':
+          $ref: '#/components/responses/NotFound404'
         '409':
           description: Rule or competency violation blocked save
           content:
@@ -730,6 +2179,12 @@ paths:
       responses:
         '200':
           description: Personal published shifts
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/ShiftRead'
         '401':
           $ref: '#/components/responses/Unauthorized401'
 
@@ -740,6 +2195,12 @@ paths:
       responses:
         '200':
           description: Open shifts marketplace
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/OpenShiftRead'
         '401':
           $ref: '#/components/responses/Unauthorized401'
 
@@ -761,15 +2222,25 @@ paths:
       responses:
         '200':
           description: Shift updated
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ShiftRead'
         '401':
           $ref: '#/components/responses/Unauthorized401'
         '403':
           $ref: '#/components/responses/Forbidden403'
+        '404':
+          $ref: '#/components/responses/NotFound404'
         '409':
           description: Rule or competency violation
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ComplianceConflictError'
     delete:
       tags: [shifts]
-      summary: Delete shift from schedule (Butikschef only, US-04)
+      summary: Delete shift from schedule (Butikschef only; returns 409 if shift has linked time entries or sick reports, US-04)
       parameters:
         - in: path
           name: shift_id
@@ -782,6 +2253,14 @@ paths:
           $ref: '#/components/responses/Unauthorized401'
         '403':
           $ref: '#/components/responses/Forbidden403'
+        '404':
+          $ref: '#/components/responses/NotFound404'
+        '409':
+          description: Shift cannot be deleted because time entries or sick reports exist, or deletion violates published competency rules
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
 
   /shifts/{shift_id}/eligible-colleagues:
     get:
@@ -792,11 +2271,24 @@ paths:
           name: shift_id
           required: true
           schema: { type: string, format: uuid }
+        - in: query
+          name: counter_shift_id
+          required: false
+          description: Optional colleague shift ID for evaluating a 1-to-1 mutual swap (DIRECT_SWAP_1_TO_1) on both dates and both employees.
+          schema: { type: string, format: uuid }
       responses:
         '200':
           description: Filtered list of eligible colleagues
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/EligibleColleagueRead'
         '401':
           $ref: '#/components/responses/Unauthorized401'
+        '404':
+          $ref: '#/components/responses/NotFound404'
 
   /shifts/{shift_id}/post-open:
     post:
@@ -810,10 +2302,16 @@ paths:
       responses:
         '200':
           description: Shift marked LEDIG_VAGT
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ShiftRead'
         '401':
           $ref: '#/components/responses/Unauthorized401'
         '403':
           $ref: '#/components/responses/Forbidden403'
+        '404':
+          $ref: '#/components/responses/NotFound404'
 
   /shifts/{shift_id}/checklist:
     get:
@@ -827,6 +2325,16 @@ paths:
       responses:
         '200':
           description: Shift checklist items
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/ChecklistItemStatusRead'
+        '401':
+          $ref: '#/components/responses/Unauthorized401'
+        '404':
+          $ref: '#/components/responses/NotFound404'
     post:
       tags: [shifts]
       summary: Toggle checklist item completion on shift (US-17 — Wave 3)
@@ -835,9 +2343,25 @@ paths:
           name: shift_id
           required: true
           schema: { type: string, format: uuid }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ChecklistToggleRequest'
       responses:
         '200':
           description: Updated checklist status
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/ChecklistItemStatusRead'
+        '401':
+          $ref: '#/components/responses/Unauthorized401'
+        '404':
+          $ref: '#/components/responses/NotFound404'
 
   /shifts/{shift_id}/handover-notes:
     get:
@@ -851,6 +2375,16 @@ paths:
       responses:
         '200':
           description: Handover notes with author and timestamp
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/HandoverNoteRead'
+        '401':
+          $ref: '#/components/responses/Unauthorized401'
+        '404':
+          $ref: '#/components/responses/NotFound404'
     post:
       tags: [shifts]
       summary: Add handover note for next shift crew (US-17 — Wave 3)
@@ -859,9 +2393,23 @@ paths:
           name: shift_id
           required: true
           schema: { type: string, format: uuid }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/HandoverNoteCreate'
       responses:
         '201':
           description: Handover note created
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HandoverNoteRead'
+        '401':
+          $ref: '#/components/responses/Unauthorized401'
+        '404':
+          $ref: '#/components/responses/NotFound404'
 
   /templates:
     get:
@@ -870,12 +2418,84 @@ paths:
       responses:
         '200':
           description: Shift templates
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/ShiftTemplateRead'
+        '401':
+          $ref: '#/components/responses/Unauthorized401'
+        '403':
+          $ref: '#/components/responses/Forbidden403'
     post:
       tags: [templates]
-      summary: Save schedule week(s) as reusable template or apply template to draft schedule (Butikschef only, US-08 — Wave 2)
+      summary: Save schedule week(s) as reusable 1/2/4-week template (Butikschef only, US-08 — Wave 2)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ShiftTemplateCreateFromSchedule'
       responses:
         '201':
-          description: Template saved or applied with immediate rule check
+          description: Template saved
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ShiftTemplateRead'
+        '401':
+          $ref: '#/components/responses/Unauthorized401'
+        '403':
+          $ref: '#/components/responses/Forbidden403'
+
+  /templates/{template_id}:
+    delete:
+      tags: [templates]
+      summary: Delete saved shift template (Butikschef only, US-08 — Wave 2)
+      parameters:
+        - in: path
+          name: template_id
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        '204':
+          description: Template deleted
+        '401':
+          $ref: '#/components/responses/Unauthorized401'
+        '403':
+          $ref: '#/components/responses/Forbidden403'
+        '404':
+          $ref: '#/components/responses/NotFound404'
+
+  /templates/{template_id}/apply:
+    post:
+      tags: [templates]
+      summary: Apply saved template into target KLADDE schedule with immediate rule and availability checks (Butikschef only, US-08 — Wave 2)
+      parameters:
+        - in: path
+          name: template_id
+          required: true
+          schema: { type: string, format: uuid }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ShiftTemplateApplyRequest'
+      responses:
+        '201':
+          description: Template applied into draft schedule with validation summary
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ShiftTemplateApplyResponse'
+        '401':
+          $ref: '#/components/responses/Unauthorized401'
+        '403':
+          $ref: '#/components/responses/Forbidden403'
+        '404':
+          $ref: '#/components/responses/NotFound404'
 
   /swap-requests:
     get:
@@ -884,6 +2504,12 @@ paths:
       responses:
         '200':
           description: Swap requests list
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/SwapRequestRead'
         '401':
           $ref: '#/components/responses/Unauthorized401'
     post:
@@ -898,10 +2524,18 @@ paths:
       responses:
         '201':
           description: Swap request created
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SwapRequestRead'
         '401':
           $ref: '#/components/responses/Unauthorized401'
         '409':
           description: Candidate violates labour law or competency requirements
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ComplianceConflictError'
 
   /swap-requests/{swap_id}/colleague-response:
     post:
@@ -912,13 +2546,60 @@ paths:
           name: swap_id
           required: true
           schema: { type: string, format: uuid }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ColleagueResponseRequest'
       responses:
         '200':
           description: Colleague decision saved
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SwapRequestRead'
         '401':
           $ref: '#/components/responses/Unauthorized401'
         '403':
           $ref: '#/components/responses/Forbidden403'
+        '404':
+          $ref: '#/components/responses/NotFound404'
+        '409':
+          description: Swap request already expired or no longer pending colleague response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+
+  /swap-requests/{swap_id}/cancel:
+    post:
+      tags: [swap-requests]
+      summary: Requester cancels own pending swap/claim request before manager approval (transitions to ANNULLERET, US-10)
+      parameters:
+        - in: path
+          name: swap_id
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        '200':
+          description: Swap request cancelled
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SwapRequestRead'
+        '401':
+          $ref: '#/components/responses/Unauthorized401'
+        '403':
+          $ref: '#/components/responses/Forbidden403'
+        '404':
+          $ref: '#/components/responses/NotFound404'
+        '409':
+          description: Swap request is already finalised
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
 
   /swap-requests/{swap_id}/manager-decision:
     post:
@@ -938,22 +2619,64 @@ paths:
       responses:
         '200':
           description: Decision applied atomically
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SwapRequestRead'
+        '401':
+          $ref: '#/components/responses/Unauthorized401'
+        '403':
+          $ref: '#/components/responses/Forbidden403'
+        '404':
+          $ref: '#/components/responses/NotFound404'
+        '409':
+          description: Compliance violation requires override justification or request expired
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ComplianceConflictError'
+
+  /sick-reports:
+    get:
+      tags: [sick-reports]
+      summary: List sick reports (own reports for Butiksmedarbejder; all store reports for Butikschef; health notes never exposed to other colleagues, US-12)
+      responses:
+        '200':
+          description: Sick reports list
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/SickReportRead'
+        '401':
+          $ref: '#/components/responses/Unauthorized401'
+    post:
+      tags: [sick-reports]
+      summary: Report acute sickness on scheduled shift and send urgent alert to Butikschef (US-12)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SickReportCreate'
+      responses:
+        '201':
+          description: Shift marked sick-reported and manager alerted immediately
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SickReportRead'
         '401':
           $ref: '#/components/responses/Unauthorized401'
         '403':
           $ref: '#/components/responses/Forbidden403'
         '409':
-          description: Compliance violation requires override justification or request expired
-
-  /sick-reports:
-    post:
-      tags: [sick-reports]
-      summary: Report acute sickness on scheduled shift and send urgent alert to Butikschef (US-12)
-      responses:
-        '201':
-          description: Shift marked sick-reported and manager alerted immediately
-        '401':
-          $ref: '#/components/responses/Unauthorized401'
+          description: Shift is already reported sick
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
 
   /sick-reports/{sick_report_id}/release-shift:
     post:
@@ -967,10 +2690,16 @@ paths:
       responses:
         '200':
           description: Shift released and urgent notifications sent to eligible colleagues
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SickShiftReleaseResponse'
         '401':
           $ref: '#/components/responses/Unauthorized401'
         '403':
           $ref: '#/components/responses/Forbidden403'
+        '404':
+          $ref: '#/components/responses/NotFound404'
 
   /chat/threads:
     get:
@@ -979,12 +2708,32 @@ paths:
       responses:
         '200':
           description: Accessible chat threads
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/ChatThreadRead'
+        '401':
+          $ref: '#/components/responses/Unauthorized401'
     post:
       tags: [chat]
       summary: Open or get contextual shift thread or 1-to-1 colleague thread (US-14, US-16)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ChatThreadCreate'
       responses:
         '200':
           description: Thread returned or created
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ChatThreadRead'
+        '401':
+          $ref: '#/components/responses/Unauthorized401'
 
   /chat/threads/{thread_id}/messages:
     get:
@@ -998,6 +2747,18 @@ paths:
       responses:
         '200':
           description: Ordered messages
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/ChatMessageRead'
+        '401':
+          $ref: '#/components/responses/Unauthorized401'
+        '403':
+          $ref: '#/components/responses/Forbidden403'
+        '404':
+          $ref: '#/components/responses/NotFound404'
     post:
       tags: [chat]
       summary: Send message in shift, group, or 1-to-1 thread and broadcast via WebSocket + Web Push (US-14, US-16)
@@ -1006,9 +2767,25 @@ paths:
           name: thread_id
           required: true
           schema: { type: string, format: uuid }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ChatMessageCreate'
       responses:
         '201':
           description: Message persisted and broadcast
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ChatMessageRead'
+        '401':
+          $ref: '#/components/responses/Unauthorized401'
+        '403':
+          $ref: '#/components/responses/Forbidden403'
+        '404':
+          $ref: '#/components/responses/NotFound404'
 
   /chat/threads/{thread_id}/takeover:
     post:
@@ -1022,8 +2799,20 @@ paths:
       responses:
         '201':
           description: Validated swap/claim request created in AFVENTER_CHEF state
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SwapRequestRead'
+        '401':
+          $ref: '#/components/responses/Unauthorized401'
+        '404':
+          $ref: '#/components/responses/NotFound404'
         '409':
-          description: Caller not eligible due to labour law or competency rules
+          description: Caller not eligible due to labour law or competency rules, or shift is not open
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ComplianceConflictError'
 
   /announcements:
     get:
@@ -1032,12 +2821,32 @@ paths:
       responses:
         '200':
           description: Announcements list
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/AnnouncementRead'
+        '401':
+          $ref: '#/components/responses/Unauthorized401'
     post:
       tags: [announcements]
       summary: Publish official announcement to all staff or competency group (Butikschef only, US-15)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AnnouncementCreate'
       responses:
         '201':
           description: Announcement published and notifications sent
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AnnouncementRead'
+        '401':
+          $ref: '#/components/responses/Unauthorized401'
         '403':
           $ref: '#/components/responses/Forbidden403'
 
@@ -1053,6 +2862,14 @@ paths:
       responses:
         '200':
           description: Read receipt recorded
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AnnouncementRead'
+        '401':
+          $ref: '#/components/responses/Unauthorized401'
+        '404':
+          $ref: '#/components/responses/NotFound404'
 
   /notifications:
     get:
@@ -1061,6 +2878,12 @@ paths:
       responses:
         '200':
           description: Notifications list
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/NotificationListResponse'
+        '401':
+          $ref: '#/components/responses/Unauthorized401'
 
   /notifications/{notification_id}/read:
     post:
@@ -1074,6 +2897,16 @@ paths:
       responses:
         '200':
           description: Notification marked read
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/NotificationRead'
+        '401':
+          $ref: '#/components/responses/Unauthorized401'
+        '403':
+          $ref: '#/components/responses/Forbidden403'
+        '404':
+          $ref: '#/components/responses/NotFound404'
 
   /notifications/preferences:
     get:
@@ -1082,12 +2915,30 @@ paths:
       responses:
         '200':
           description: Notification preferences
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/NotificationPreferencesRead'
+        '401':
+          $ref: '#/components/responses/Unauthorized401'
     put:
       tags: [notifications]
       summary: Update caller's notification preferences (mute group chat, quiet on days off, critical shift alerts, US-16)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/NotificationPreferencesUpdate'
       responses:
         '200':
           description: Preferences updated
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/NotificationPreferencesRead'
+        '401':
+          $ref: '#/components/responses/Unauthorized401'
 
   /notifications/vapid-public-key:
     get:
@@ -1096,14 +2947,32 @@ paths:
       responses:
         '200':
           description: VAPID public key
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/VapidPublicKeyResponse'
+        '401':
+          $ref: '#/components/responses/Unauthorized401'
 
   /notifications/push-subscriptions:
     post:
       tags: [notifications]
       summary: Register browser/PWA W3C Web Push subscription for OS pop-up alerts (US-16)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PushSubscriptionCreate'
       responses:
         '201':
           description: Subscription saved
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PushSubscriptionCreate'
+        '401':
+          $ref: '#/components/responses/Unauthorized401'
 
   /time-entries:
     get:
@@ -1117,11 +2986,23 @@ paths:
       responses:
         '200':
           description: Time entries and supplement breakdown
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TimeControlPeriodResponse'
+        '401':
+          $ref: '#/components/responses/Unauthorized401'
 
   /time-entries/clock-in:
     post:
       tags: [time-entries]
-      summary: Actively clock in at shift start; blocks simultaneous double clock-in (US-18)
+      summary: Actively clock in at shift start; blocks simultaneous double clock-in and copies linked shift break_minutes (US-18)
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ClockInRequest'
       responses:
         '201':
           description: Clock-in recorded (REGISTRERET)
@@ -1129,8 +3010,14 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/TimeEntryRead'
+        '401':
+          $ref: '#/components/responses/Unauthorized401'
         '409':
           description: Employee already has an open clock-in
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
 
   /time-entries/{entry_id}/clock-out:
     post:
@@ -1141,22 +3028,60 @@ paths:
           name: entry_id
           required: true
           schema: { type: string, format: uuid }
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ClockOutRequest'
       responses:
         '200':
           description: Clock-out persisted and status evaluated
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TimeEntryRead'
+        '401':
+          $ref: '#/components/responses/Unauthorized401'
+        '403':
+          $ref: '#/components/responses/Forbidden403'
+        '404':
+          $ref: '#/components/responses/NotFound404'
 
   /time-entries/{entry_id}/deviation:
     post:
       tags: [time-entries]
-      summary: Submit employee time-deviation correction with comment (US-18, FR-030)
+      summary: Submit employee time-deviation correction with comment (allowed on open, pending, returned, or auto-approved entries before payroll export lock, US-18, FR-030)
       parameters:
         - in: path
           name: entry_id
           required: true
           schema: { type: string, format: uuid }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/DeviationSubmitRequest'
       responses:
         '200':
           description: Entry marked AFVENTER_GODKENDELSE
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TimeEntryRead'
+        '401':
+          $ref: '#/components/responses/Unauthorized401'
+        '403':
+          $ref: '#/components/responses/Forbidden403'
+        '404':
+          $ref: '#/components/responses/NotFound404'
+        '409':
+          description: Time entry is locked by manager approval or exported payroll
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
 
   /time-entries/{entry_id}/approve:
     post:
@@ -1167,11 +3092,25 @@ paths:
           name: entry_id
           required: true
           schema: { type: string, format: uuid }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/TimeEntryApproveRequest'
       responses:
         '200':
           description: Time entry locked as GODKENDT (or returned as AFVIST_RETUR)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TimeEntryRead'
+        '401':
+          $ref: '#/components/responses/Unauthorized401'
         '403':
           $ref: '#/components/responses/Forbidden403'
+        '404':
+          $ref: '#/components/responses/NotFound404'
 
   /payroll/export:
     get:
@@ -1194,7 +3133,11 @@ paths:
         '403':
           $ref: '#/components/responses/Forbidden403'
         '409':
-          description: Export blocked because open clock-ins or AFVENTER_GODKENDELSE entries remain in period
+          description: Export blocked because open clock-ins or AFVENTER_GODKENDELSE/AFVIST_RETUR entries remain in period
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PayrollExportBlockedError'
 
   /calendar/token:
     get:
@@ -1203,12 +3146,24 @@ paths:
       responses:
         '200':
           description: Personal calendar sync URLs
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CalendarTokenResponse'
+        '401':
+          $ref: '#/components/responses/Unauthorized401'
     post:
       tags: [calendar]
       summary: Rotate caller's secret .ics calendar token (invalidates prior URL immediately, US-07)
       responses:
         '200':
           description: New calendar token issued
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CalendarTokenResponse'
+        '401':
+          $ref: '#/components/responses/Unauthorized401'
 
   /calendar/{calendar_token}.ics:
     get:
@@ -1228,4 +3183,4 @@ paths:
               schema:
                 type: string
         '404':
-          description: Unknown, rotated, or deactivated calendar token
+          $ref: '#/components/responses/NotFound404'

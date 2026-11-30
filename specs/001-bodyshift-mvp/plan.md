@@ -33,16 +33,16 @@ Technically, BodyShift is built as a **strict three-layer Python 3.13 / FastAPI 
 
 | Gate | Principle & Requirement | Pre-Research | Post-Design Verification |
 |---|---|---|---|
-| **I** | `spec.md` clarified (`OQ-1`–`OQ-3`), `plan.md` & `tasks.md` precede code, MoSCoW waves planned | **PASS** | **PASS** — `OQ-1`–`OQ-3` resolved in `spec.md`; `OQ-4`–`OQ-5` resolved in `research.md` & Section 1/6 below; Wave 1/2/3 roadmap defined in Section 8. |
+| **I** | `spec.md` clarified (`OQ-1`–`OQ-3`), `plan.md` & `tasks.md` precede code, MoSCoW waves planned | **PASS** | **PASS** — `OQ-1`–`OQ-3` resolved in `spec.md`; `OQ-4`–`OQ-5` resolved in `research.md` & Sections 1 & 5 below; Wave 1/2/3 roadmap defined in Section 7. |
 | **II** | 19 Danish INVEST stories with Given/When/Then; 2 internal target groups; Danish UI / English engineering docs | **PASS** | **PASS** — `US-01`–`US-19` intact in `spec.md`; all error messages, status enums, and CSV headers in `openapi.yaml` are Danish while engineering docs/code are English. |
 | **III** | Strict 3-layer backend (`presentation → business → data`) with downward-only calls + current architecture analysis (`T2 › 1`) | **PASS** | **PASS** — Every backend module is assigned to exactly one layer in Project Structure; `data/` has zero upward imports; AST test `test_layer_boundaries.py` enforces compliance; AS-IS baseline documented in Section 1. |
 | **IV** | Versioned `/api/v1` REST/JSON + cookie-authenticated WebSockets; synced OpenAPI 3.0 + Docker Swagger UI; clean `.ics`, CSV & Web Push boundaries | **PASS** | **PASS** — Canonical OpenAPI `3.0.3` spec in `contracts/openapi.yaml`, mounted into `swagger-ui` container and checked by `test_openapi_sync.py`; `/ws`, `.ics`, Web Push & CSV specified in `contracts/realtime-and-external-interfaces.md`. |
-| **V** | PostgreSQL 17 SSOT, auto schema/seed on `docker compose up`, named volume, `pg_dump`/`pg_restore`, clean DB outage UX | **PASS** | **PASS** — All 22 tables reside in PostgreSQL 17 (`data-model.md`) on `bodyshift_pgdata`; DB unavailability returns `503` Danish banner without wiping client form state. |
+| **V** | PostgreSQL 17 SSOT, auto schema/seed on `docker compose up`, named volume, `pg_dump`/`pg_restore`, clean DB outage UX | **PASS** | **PASS** — All 30 tables reside in PostgreSQL 17 (`data-model.md`) on `bodyshift_pgdata`; DB unavailability returns `503` Danish banner without wiping client form state. |
 | **VI** | All 7 Danish labour-law & competency rules, immutable override logs, and statutory time tracking enforced once in `business/rules/` | **PASS** | **PASS** — Deterministic `Europe/Copenhagen` algorithms specified in `research.md › R-09` and backed by `compliance_overrides`, `time_entries` (`uq_time_entries_single_open_clockin`), and `time_entry_audit_logs`. |
 | **VII** | `HttpOnly` PostgreSQL sessions, `Argon2id`, instant offboarding revocation, strict `401` vs. `403`, GDPR field protection, zero secrets in Git | **PASS** | **PASS** — No phone column exists in `employees`; `EmployeeColleagueSummary` omits `hourly_wage_dkk`; deactivation wipes `sessions`, closes WebSockets (`4401`), and nulls `calendar_token`. |
 | **VIII** | Mobile-first React/TS/Tailwind PWA in Nginx + single-command `docker compose up` with healthchecks & internal network | **PASS** | **PASS** — 4-service `docker-compose.yml` topology (`db`, `backend`, `frontend`, `swagger-ui`) with `service_healthy` startup ordering and single-origin proxy on `:8080`. |
 | **IX** | `pytest` rule boundary unit tests, OpenAPI contract tests, WebSocket tests, and `401`/`403`/GDPR security tests | **PASS** | **PASS** — Dedicated test directories mapped in Project Structure and runnable via `quickstart.md`. |
-| **X** | Major architecture decisions with rationale + ≥1 AI decision reviewed/modified + biggest weakness + `docs/prompt-log.md` | **PASS** | **PASS** — Recorded in `research.md` (`R-01`–`R-10`) and summarised in Section 7 below; `docs/prompt-log.md` included in deliverables. |
+| **X** | Major architecture decisions with rationale + ≥1 AI decision reviewed/modified + biggest weakness + `docs/prompt-log.md` | **PASS** | **PASS** — Recorded in `research.md` (`R-01`–`R-10`) and summarised in Section 6 below; `docs/prompt-log.md` included in deliverables. |
 
 ---
 
@@ -189,9 +189,9 @@ backend/
 │       │   ├── exporters/
 │       │   │   ├── ics_builder.py               # RFC 5545 VCALENDAR + VTIMEZONE + STATUS:CANCELLED tombstones
 │       │   │   └── salary_csv.py                # Supplement slicer (+29/+52/+58 kr./t) & UTF-8 BOM CSV builder
-│       │   └── services/                        # auth, employee, planning, schedule, template, swap,
-│       │                                        #   sick_leave, chat, announcement, notification (VAPID/quiet mode),
-│       │                                        #   checklist, time_tracking, payroll services
+│       │   └── services/                        # health, auth, employee, store_settings, planning, schedule,
+│       │                                        #   template, swap, sick_leave, chat, announcement, notification
+│       │                                        #   (VAPID/quiet mode), checklist, time_tracking, payroll services
 │       └── data/                                # LAYER 3: PostgreSQL Connection Pool, Transactions & SQL ONLY
 │           ├── db.py                            # psycopg_pool management & health probe
 │           ├── uow.py                           # Transactional UnitOfWork context manager
@@ -224,9 +224,9 @@ frontend/
     ├── context/                                 # Auth/role state & real-time notification/toast context
     ├── components/                              # Mobile bottom nav, desktop manager sidebar, shift cards,
     │                                            #   Danish rule warning modal + override form, connection banner
-    └── pages/                                   # Login/ChangePassword, MinVagtplan, Teamoversigt, Planlaegger,
-                                                 #   LedigeVagterOgBytte, VagtOgTeamChat, Opslagstavle,
-                                                 #   StempelOgTimer, LoenkontrolOgEksport, Medarbejdere, Indstillinger
+    └── pages/                                   # Login/ChangePassword, MinVagtplan, Teamoversigt, Utilgaengelighed,
+                                                 #   Planlaegger, Fravaerskalender, LedigeVagterOgBytte, VagtOgTeamChat,
+                                                 #   Opslagstavle, StempelOgTimer, LoenkontrolOgEksport, Medarbejdere, Indstillinger
 ```
 
 **Structure Decision**: A two-application monorepo (`backend/` + `frontend/`) orchestrated by root `docker-compose.yml` cleanly separates the mobile-first React PWA from the Python backend, while `backend/src/bodyshift/{presentation,business,data}` maps 1-to-1 onto the three architectural layers required by `T1`, `T2 › 4`, and Principle III.
@@ -238,7 +238,7 @@ frontend/
 - **Worked Endpoint Example — `POST /api/v1/schedules/{schedule_id}/shifts`**:
   - *Resource & URL*: Plural noun hierarchy placing child `shifts` under parent `schedules/{schedule_id}` during creation, and addressing individual shifts at `/api/v1/shifts/{shift_id}` for `PATCH`/`DELETE`.
   - *HTTP Methods & Status Codes*:
-    - `201 Created`: Shift passes all 7 labour-law/competency checks (or includes a valid *Butikschef* `override` with written justification logged in `compliance_overrides`), returning `ShiftRead`.
+    - `201 Created`: Shift passes all shift-level labour-law/competency checks (or includes a valid *Butikschef* `override` with written justification logged in `compliance_overrides`), returning `ShiftRead` (in `KLADDE` mode, incomplete day-level `KEYHOLDER_COVERAGE` is returned as a live `WARNING` and hard-blocked at `POST /schedules/{schedule_id}/publish`).
     - `400 Bad Request` / `422 Unprocessable Entity`: Malformed payload (e.g., `ends_at <= starts_at`).
     - `401 Unauthorized`: Missing, invalid, expired, or deactivated `bodyshift_session` cookie.
     - `403 Forbidden`: Authenticated `BUTIKSMEDARBEJDER` attempting manager schedule mutation.

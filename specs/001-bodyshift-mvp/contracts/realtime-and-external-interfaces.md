@@ -50,7 +50,7 @@ This document specifies the three non-REST external/real-time boundaries mandate
   1. If `preferences.web_push_enabled == false` → skip Web Push (in-app DB notification still stored).
   2. If `category == 'GROUP_CHAT'` and `preferences.mute_group_chat == true` → suppress Web Push.
   3. If `preferences.quiet_on_days_off == true` and the employee has **no active non-sick scheduled shift** on today's `Europe/Copenhagen` date:
-     - Suppress `GROUP_CHAT` and `DIRECT_CHAT` Web Push pop-ups.
+     - Suppress `GROUP_CHAT`, `DIRECT_CHAT`, and `TIME_AND_PAYROLL` Web Push pop-ups (in-app notifications remain stored for next sign-in).
      - Deliver `CRITICAL_SHIFT`, `SWAP_AND_SICK` (when directly targeted or opted in), and `ANNOUNCEMENT` if `preferences.receive_critical_shift_alerts == true`.
   4. Expired browser endpoints returning HTTP `404` or `410` from the browser push service are automatically deleted from `push_subscriptions`.
 
@@ -76,7 +76,7 @@ This document specifies the three non-REST external/real-time boundaries mandate
   - `DTSTART;TZID=Europe/Copenhagen` / `DTEND;TZID=Europe/Copenhagen`: Local store wall-clock times with embedded `VTIMEZONE` definition for `Europe/Copenhagen` (`CET`/`CEST`).
   - `SUMMARY`: `{shift_type.name_da} – The Body Shop` (e.g., `Åbnevagt – The Body Shop`).
   - `DESCRIPTION`: Includes break duration (`Pause: 30 min`) and co-worker first names on overlapping shifts (no phone numbers or wages).
-  - **Cancellation Tombstones (`SC-004`)**: Rows in `shift_assignment_tombstones` for that employee within the last 30 days emit a `VEVENT` with the original `UID`, `SEQUENCE:{tombstone.sequence}`, `METHOD:PUBLISH` + `STATUS:CANCELLED` so Apple Calendar and Google Calendar automatically remove swapped-away shifts.
+  - **Cancellation Tombstones (`SC-004`)**: The `VCALENDAR` header emits `METHOD:PUBLISH`, and rows in `shift_assignment_tombstones` for that employee within the last 30 days emit a `VEVENT` with the original `UID`, `SEQUENCE:{tombstone.sequence}`, and `STATUS:CANCELLED` so Apple Calendar and Google Calendar automatically remove swapped-away shifts.
 
 ---
 

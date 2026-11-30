@@ -83,7 +83,7 @@ erDiagram
 |---|---|---|---|
 | `id` | `UUID` | `PRIMARY KEY DEFAULT gen_random_uuid()` | Immutable employee identifier (`MedarbejderID`) |
 | `full_name` | `TEXT` | `NOT NULL CHECK (char_length(trim(full_name)) >= 2)` | Full display name |
-| `email` | `CITEXT` / `TEXT` | `NOT NULL UNIQUE` | Lowercase normalised login & `salary.dk` email |
+| `email` | `TEXT` | `NOT NULL UNIQUE` + `uq_employees_email_lower ON (LOWER(email))` | Case-insensitive normalised login & `salary.dk` email |
 | `password_hash` | `TEXT` | `NOT NULL` | `Argon2id` hash (never serialised to DTOs) |
 | `role` | `TEXT` | `NOT NULL CHECK (role IN ('BUTIKSCHEF', 'BUTIKSMEDARBEJDER'))` | RBAC role (`403` enforcement) |
 | `contract_weekly_hours` | `NUMERIC(4,1)` | `NOT NULL CHECK (contract_weekly_hours > 0 AND contract_weekly_hours <= 48)` | Contracted weekly norm (e.g., `37.0`, `15.0`) |
@@ -232,7 +232,7 @@ Records when a published shift is swapped/unassigned away from an employee or de
 | `status` | `TEXT` | `NOT NULL CHECK (status IN ('AFVENTER_KOLLEGA', 'AFVENTER_CHEF', 'GODKENDT', 'AFVIST_KOLLEGA', 'AFVIST_CHEF', 'UDLOEBET', 'ANNULLERET'))` | Live status state machine |
 | `initiated_from_chat_message_id` | `UUID` | `NULL` | Traceability when triggered via `"Overtag"` in shift chat (`US-14`) |
 | `note` | `TEXT` | `NULL` | Optional colleague/manager note |
-| `expires_at` | `TIMESTAMPTZ` | `NOT NULL` | `LEAST(created_at + 24h, shift.starts_at - 2h)` (`OQ-2`, `FR-020`) |
+| `expires_at` | `TIMESTAMPTZ` | `NOT NULL` | `LEAST(created_at + 24h, shift.starts_at - 2h)` while `AFVENTER_KOLLEGA`; updated to `shift.starts_at` once `AFVENTER_CHEF` (`OQ-2`, `FR-020`) |
 | `colleague_responded_at` | `TIMESTAMPTZ` | `NULL` | Colleague accept/decline timestamp |
 | `reviewed_by` | `UUID` | `NULL REFERENCES employees(id) ON DELETE RESTRICT` | Approving/rejecting *Butikschef* |
 | `reviewed_at` | `TIMESTAMPTZ` | `NULL` | Manager decision timestamp |
@@ -321,7 +321,7 @@ Records when a published shift is swapped/unassigned away from an employee or de
 | `pay_period` | `TEXT` | `NOT NULL CHECK (pay_period ~ '^[0-9]{4}-(0[1-9]|1[0-2])$')` | `YYYY-MM` in `Europe/Copenhagen` |
 | `clock_in_at` | `TIMESTAMPTZ` | `NOT NULL` | Actual or corrected start |
 | `clock_out_at` | `TIMESTAMPTZ` | `NULL CHECK (clock_out_at IS NULL OR clock_out_at > clock_in_at)` | `NULL` while actively clocked in |
-| `break_minutes` | `SMALLINT` | `NOT NULL DEFAULT 0 CHECK (break_minutes >= 0)` | Unpaid break minutes applied |
+| `break_minutes` | `SMALLINT` | `NOT NULL DEFAULT 0 CHECK (break_minutes >= 0)` | Unpaid break minutes (copied from linked `shift.break_minutes` on clock-in; `30` default for unscheduled shifts >6h) |
 | `requested_clock_in_at` | `TIMESTAMPTZ` | `NULL` | Employee-submitted deviation start (`FR-030`) |
 | `requested_clock_out_at` | `TIMESTAMPTZ` | `NULL` | Employee-submitted deviation end (`FR-030`) |
 | `deviation_comment` | `TEXT` | `NULL` | Employee explanation (e.g., *30 min ekstra pga. travlhed*) |
@@ -372,7 +372,7 @@ stateDiagram-v2
     [*] --> REGISTRERET : Employee clocks in (clock_out_at IS NULL)
     REGISTRERET --> GODKENDT : Clock out within ±5m of planned shift (AUTO_WITHIN_5M)
     REGISTRERET --> AFVENTER_GODKENDELSE : Clock out >±5m from plan, unscheduled shift, or employee submits deviation
-    GODKENDT --> AFVENTER_GODKENDELSE : Employee submits post-shift correction before payroll lock
+    GODKENDT --> AFVENTER_GODKENDELSE : Employee submits post-shift correction (AUTO_WITHIN_5M only & no payroll_exports row for period)
     AFVENTER_GODKENDELSE --> GODKENDT : Butikschef approves / adjusts & approves (locked with audit log)
     AFVENTER_GODKENDELSE --> AFVIST_RETUR : Butikschef returns for employee revision ("Nej (retur)")
     AFVIST_RETUR --> AFVENTER_GODKENDELSE : Employee updates deviation & resubmits

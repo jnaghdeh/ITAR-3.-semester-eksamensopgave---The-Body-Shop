@@ -1,26 +1,13 @@
 <!--
 Sync Impact Report (temporary review artifact — remove before committing if desired)
-- Version change: template (unversioned) → 1.0.0 (initial ratification)
+- Version change: 1.0.0 → 1.1.0 (MINOR — formally closed Open Questions OQ-1 through OQ-5 with confirmed domain, payroll, Web Push/VAPID, and AS-IS architecture resolutions)
 - Modified / Added Principles:
-  - I. Spec-Driven Development with GitHub Spec Kit (added)
-  - II. Danish User Stories with Acceptance Criteria & Danish UI (added)
-  - III. Three-Layer Backend Architecture (added)
-  - IV. REST/JSON API, OpenAPI 3.0 Contract & Real-Time Interfaces (added)
-  - V. PostgreSQL Single Source of Truth (SSOT) & Persistence (added)
-  - VI. Authoritative Danish Labour-Law & Competency Engine in the Business Layer (added)
-  - VII. Security, Privacy (GDPR) & Production Readiness (added)
-  - VIII. Mobile-First PWA Frontend & One-Command Docker Compose (added)
-  - IX. Automated Verification: Business Rules, API Contract & Security (added)
-  - X. Human Ownership, Visible Contribution & AI Transparency (added)
-- Added Sections:
-  - Source Registry table (T1–T3, TM1–TM3, TD)
-  - Mandatory Scope & Deliverables (19 User Stories in 3 MoSCoW waves, D1–D10, Technology Stack)
-  - Development Workflow & Quality Gates (Phase Gates, Constitution Check I–X, Commits & Review, Definition of Done)
-  - Governance & Open Questions (OQ-1 through OQ-5 for Clarify/Plan)
-- Removed Sections: None (all template placeholders replaced)
-- Follow-up TODOs / Deferred Items:
-  - OQ-1 through OQ-3 MUST be settled during `/speckit-clarify` before `/speckit-plan`.
-  - OQ-4 and OQ-5 MUST be settled in `/speckit-plan`.
+  - None (Core Principles I–X unchanged and fully preserved)
+- Modified Sections:
+  - Open Questions: marked OQ-1 through OQ-5 as Resolved (2026-11-30) with confirmed decisions and authoritative artefact references (spec.md, plan.md, research.md)
+- Added Sections: None
+- Removed Sections: None
+- Follow-up TODOs / Deferred Items: None (all 5 Open Questions OQ-1 through OQ-5 are formally closed ahead of implementation)
 -->
 
 # BodyShift Constitution
@@ -327,14 +314,14 @@ Every `plan.md` MUST answer yes to each gate below or explicitly record and just
 - **Compliance Review:** Conducted at every `plan.md` Constitution Check, at every `Converge` pass, at team check-ins, and as a final pre-submission audit against Mandatory Scope & Deliverables before **2026-12-16 12:00**.
 - **Runtime Developer Guidance:** Day-to-day setup, test execution, commit conventions, and Gemini 4 model selection belong in `CONTRIBUTE.md`.
 
-**Version**: 1.0.0 | **Ratified**: 2026-11-30 | **Last Amended**: 2026-11-30
+**Version**: 1.1.0 | **Ratified**: 2026-11-30 | **Last Amended**: 2026-11-30
 
 ## Open Questions
 
-The following open questions MUST be resolved before implementation begins:
+All initial open questions (`OQ-1`–`OQ-5`) have been formally resolved and closed on **2026-11-30** ahead of implementation. No open governance questions remain:
 
-- **OQ-1 (Labour-Law Calculation Details — settle in `Clarify`):** Define exact edge-case rules for the 48-hour/4-month rolling average (fixed vs. rolling calendar window, treatment of paid/unpaid breaks), exact required break duration on shifts > 6 hours (e.g., 30 minutes), and exact definition of "opening" and "closing" time windows for the *Åbne-/lukkeansvarlig* check (`US-05`).
-- **OQ-2 (Store Operating Rules & Timeouts — settle in `Clarify`):** Define default store opening hours for coverage-gap detection (`US-04`), default colour-coded shift types (`US-04`, `US-17`), default unavailability submission deadline behaviour (`US-03`), and swap-request expiry timing (`TM3` Fase 2 *"Frist udløbet / intet svar"*).
-- **OQ-3 (`salary.dk` CSV Specification & Supplements — settle in `Clarify`):** Define exact CSV column names, encoding/delimiter, and calculation rules for evening, weekend, and Danish public-holiday supplements (`US-19`).
-- **OQ-4 (Web Push HTTPS Demo & VAPID Lifecycle — settle in `Plan`):** Document how HTTPS is provided for smartphone PWA/Web Push demonstration vs. `localhost` during `docker compose up`, plus local dev VAPID key provisioning without committing real production keys (`T2 › 9`).
-- **OQ-5 (Current Store Architecture Baseline — settle in `Plan`):** Document the store's current architecture analysis (`decisions`, `boundaries`, `conventions` — paper schedule, private WhatsApp group, manual `salary.dk` entry, and boundary to The Body Shop central warehouse) per `T1` and `T2 › 1`.
+- **OQ-1 (Labour-Law Calculation Details — Resolved 2026-11-30 in `spec.md` & `research.md › R-09`):** Rolling 17-week (`119-day`) net-hours average (deducting unpaid breaks; closed linked `time_entries` replace planned `shifts` hours to prevent double-counting); minimum 30-minute unpaid break required on shifts strictly exceeding 6 hours (`> 360 min`); at least one assigned, non-sick *Åbne-/lukkeansvarlig* required continuously during the first 30 minutes from store opening and final 30 minutes until store closing on every open business day (live warning during incremental `KLADDE` shift creation, hard-blocked on publish, published-shift edits/deletions, and swaps/claims).
+- **OQ-2 (Store Operating Rules & Timeouts — Resolved 2026-11-30 in `spec.md` & `data-model.md`):** Opening hours configurable per weekday by *Butikschef*, seeded to Mon–Fri `10:00–19:00`, Sat–Sun `10:00–16:30`, with Danish public holidays computed algorithmically and closed by default; colour-coded shift types seeded to *Åbnevagt*, *Mellemvagt*, *Lukkevagt*, and *Vareopfyldning*; passing a planning period's wish deadline locks employee self-service edits (including overlapping periods) while *Butikschef* can still record agreed changes on their behalf; swap requests expire in `AFVENTER_KOLLEGA` at `LEAST(created_at + 24h, shift.starts_at - 2h)` and in `AFVENTER_CHEF` at `shift.starts_at`.
+- **OQ-3 (`salary.dk` CSV Specification & Supplements — Resolved 2026-11-30 in `spec.md`, `research.md › R-09` & `contracts/realtime-and-external-interfaces.md`):** Calendar-month pay periods (`YYYY-MM`); UTF-8 with BOM CSV using semicolon (`;`) delimiters, Danish decimal commas, `CRLF`, and exact Danish headers (`MedarbejderID;Navn;E-mail;Lønperiode;Normaltimer;Aftentimer;Lørdagstimer;Søn- og helligdagstimer;Timeløn (DKK);Tillæg (DKK);Bruttoløn (DKK)`); manager-configurable fixed DKK/hour supplement rates seeded to weekday after 18:00 (`+29 kr./t`), Saturday after 15:00 (`+52 kr./t`), and all day Sunday & Danish public holidays (`+58 kr./t`, taking precedence); hard-blocked (`409 Conflict`) while any open clock-in or unapproved/returned time entry remains in the pay period.
+- **OQ-4 (Web Push HTTPS Demo & VAPID Lifecycle — Resolved 2026-11-30 in `plan.md › Section 5` & `research.md › R-07`):** `http://localhost:8080` provides a W3C Secure Context on laptop browsers; live smartphone PWA/Web Push demos expose Nginx `:8080` via an ephemeral trusted HTTPS tunnel (`cloudflared tunnel --url http://localhost:8080`); `.env.example` keeps VAPID keys blank, and on fresh `docker compose up` the backend auto-generates an ephemeral local ECDSA P-256 VAPID keypair persisted in `store_settings` (`bodyshift_pgdata`) while production injects keys via secret storage.
+- **OQ-5 (Current Store Architecture Baseline — Resolved 2026-11-30 in `plan.md › Section 1` & `research.md › R-01`):** Documented the Frederiksberg Centret AS-IS landscape (physical backroom paper schedule + private consumer WhatsApp group + external `salary.dk`/bookkeeper, with Anna Jacobsen managing remotely from the Faroe Islands), verified via informant inquiry with Jasmina and two empirical operational observations, defining boundaries to The Body Shop central warehouse/POS (unchanged, out of scope), WhatsApp (retired and replaced), and `salary.dk` (preserved via CSV export).
