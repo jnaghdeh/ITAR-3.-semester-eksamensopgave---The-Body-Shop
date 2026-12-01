@@ -63,6 +63,34 @@ export interface EmployeeManagerDetail extends EmployeeColleagueSummary {
   created_at: string;
 }
 
+export interface EmployeeCreateRequest {
+  full_name: string;
+  email: string;
+  role: Role;
+  contract_weekly_hours: number;
+  hourly_wage_dkk: number;
+  competencies: Competency[];
+}
+
+export interface EmployeeUpdateRequest {
+  full_name?: string;
+  email?: string;
+  role?: Role;
+  contract_weekly_hours?: number;
+  hourly_wage_dkk?: number;
+  competencies?: Competency[];
+}
+
+export interface EmployeeCreateResponse {
+  employee: EmployeeManagerDetail;
+  temporary_password: string;
+}
+
+export interface PasswordResetResponse {
+  employee_id: string;
+  temporary_password: string;
+}
+
 export type CurrentUser = EmployeeManagerDetail;
 
 export interface LoginRequest {
@@ -109,6 +137,139 @@ export interface StoreSettingsUpdate {
   supplement_sunday_holiday_dkk?: number;
   weekly_wage_budget_dkk?: number | null;
   opening_hours?: StoreOpeningHour[];
+}
+
+export type PlanningPeriodStatus = "OPEN_FOR_WISHES" | "LOCKED" | "PUBLISHED";
+
+export interface PlanningPeriodCreate {
+  name: string;
+  start_date: string;
+  end_date: string;
+  wish_deadline_at: string;
+}
+
+export interface PlanningPeriodRead {
+  id: string;
+  name: string;
+  start_date: string;
+  end_date: string;
+  wish_deadline_at: string;
+  status: PlanningPeriodStatus;
+  created_by: string;
+  created_at: string;
+}
+
+export type UnavailabilityType = "UTILGAENGELIGHED" | "FERIEOENSKE";
+
+export type UnavailabilityStatus =
+  | "REGISTRERET"
+  | "AFVENTER"
+  | "GODKENDT"
+  | "AFVIST";
+
+export interface UnavailabilityCreate {
+  employee_id?: string | null;
+  planning_period_id?: string | null;
+  record_type: UnavailabilityType;
+  starts_at: string;
+  ends_at: string;
+  note?: string | null;
+}
+
+export interface UnavailabilityUpdate {
+  record_type?: UnavailabilityType;
+  starts_at?: string;
+  ends_at?: string;
+  note?: string | null;
+}
+
+export interface UnavailabilityRead {
+  id: string;
+  employee_id: string;
+  employee_name: string | null;
+  planning_period_id: string | null;
+  record_type: UnavailabilityType;
+  starts_at: string;
+  ends_at: string;
+  status: UnavailabilityStatus;
+  note: string | null;
+  recorded_by: string;
+  reviewed_by: string | null;
+  reviewed_at: string | null;
+  created_at: string;
+}
+
+export type ScheduleStatus = "KLADDE" | "UDGIVET";
+
+export type CoverageGapType =
+  | "ZERO_COVERAGE"
+  | "MISSING_KEYHOLDER"
+  | "SICK_UNCOVERED";
+
+export type ShiftOpenStatus = "NONE" | "LEDIG_VAGT" | "LEDIG_GRUNDET_SYGDOM";
+
+export interface ScheduleCreate {
+  planning_period_id?: string | null;
+  name: string;
+  start_date: string;
+  end_date: string;
+}
+
+export interface ScheduleSummary {
+  id: string;
+  planning_period_id: string | null;
+  name: string;
+  start_date: string;
+  end_date: string;
+  status: ScheduleStatus;
+  published_at: string | null;
+  created_at: string;
+}
+
+export interface CoverageGapRead {
+  local_date: string;
+  gap_start: string;
+  gap_end: string;
+  gap_type: CoverageGapType;
+  reason_da: string;
+}
+
+export interface ShiftRead {
+  id: string;
+  schedule_id: string;
+  shift_type_id: string;
+  shift_type_code: string;
+  shift_type_name_da: string;
+  color_hex: string;
+  employee: EmployeeColleagueSummary | null;
+  local_date: string;
+  starts_at: string;
+  ends_at: string;
+  break_minutes: number;
+  open_status: ShiftOpenStatus;
+  is_sick_reported: boolean;
+  notes: string | null;
+  co_workers: EmployeeColleagueSummary[];
+  warnings: ComplianceWarning[];
+  pending_confirmation_id: string | null;
+  version: number;
+}
+
+export interface ScheduleDetail extends ScheduleSummary {
+  shifts: ShiftRead[];
+  coverage_gaps: CoverageGapRead[];
+  warnings: ComplianceWarning[];
+  unavailability: UnavailabilityRead[];
+}
+
+export interface ShiftUpsertRequest {
+  shift_type_id: string;
+  employee_id?: string | null;
+  starts_at: string;
+  ends_at: string;
+  break_minutes: number;
+  notes?: string | null;
+  override?: OverrideInput | null;
 }
 
 export type NotificationCategory =

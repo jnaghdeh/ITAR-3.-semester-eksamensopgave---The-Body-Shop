@@ -20,8 +20,12 @@ from bodyshift.business.exceptions import (
     PasswordChangeRequiredError,
 )
 from bodyshift.business.models import AuthenticatedUser
+from bodyshift.business.services.auth_service import AuthService
+from bodyshift.business.services.employee_service import EmployeeService
 from bodyshift.business.services.health_service import HealthService
 from bodyshift.business.services.notification_service import NotificationService
+from bodyshift.business.services.planning_service import PlanningService
+from bodyshift.business.services.schedule_service import ScheduleService
 from bodyshift.business.services.store_settings_service import StoreSettingsService
 from bodyshift.config import DEFAULT_SESSION_COOKIE_NAME, Settings
 from bodyshift.presentation.schemas.common import RoleEnum
@@ -46,6 +50,16 @@ def get_health_service(request: Request) -> HealthService:
     return request.app.state.health_service  # type: ignore[no-any-return]
 
 
+def get_auth_service(request: Request) -> AuthService:
+    """Return AuthService wired in the composition root."""
+    return request.app.state.auth_service  # type: ignore[no-any-return]
+
+
+def get_employee_service(request: Request) -> EmployeeService:
+    """Return EmployeeService wired in the composition root."""
+    return request.app.state.employee_service  # type: ignore[no-any-return]
+
+
 def get_store_settings_service(request: Request) -> StoreSettingsService:
     """Return StoreSettingsService wired in the composition root."""
     return request.app.state.store_settings_service  # type: ignore[no-any-return]
@@ -54,6 +68,16 @@ def get_store_settings_service(request: Request) -> StoreSettingsService:
 def get_notification_service(request: Request) -> NotificationService:
     """Return NotificationService wired in the composition root."""
     return request.app.state.notification_service  # type: ignore[no-any-return]
+
+
+def get_planning_service(request: Request) -> PlanningService:
+    """Return PlanningService wired in the composition root."""
+    return request.app.state.planning_service  # type: ignore[no-any-return]
+
+
+def get_schedule_service(request: Request) -> ScheduleService:
+    """Return ScheduleService wired in the composition root."""
+    return request.app.state.schedule_service  # type: ignore[no-any-return]
 
 
 def get_session_validator(request: Request) -> SessionValidator:

@@ -17,12 +17,28 @@ import type {
   ChangePasswordRequest,
   ComplianceWarning,
   CurrentUser,
+  EmployeeColleagueSummary,
+  EmployeeCreateRequest,
+  EmployeeCreateResponse,
+  EmployeeManagerDetail,
+  EmployeeUpdateRequest,
   HealthResponse,
   LoginRequest,
   NotificationListResponse,
   NotificationRead,
+  PasswordResetResponse,
+  PlanningPeriodCreate,
+  PlanningPeriodRead,
+  ScheduleCreate,
+  ScheduleDetail,
+  ScheduleSummary,
+  ShiftRead,
+  ShiftUpsertRequest,
   StoreSettingsRead,
   StoreSettingsUpdate,
+  UnavailabilityCreate,
+  UnavailabilityRead,
+  UnavailabilityUpdate,
 } from "./types";
 
 export const API_BASE_URL = "/api/v1";
@@ -453,4 +469,133 @@ export function markNotificationRead(
   notificationId: string
 ): Promise<NotificationRead> {
   return apiPost<NotificationRead>(`/notifications/${notificationId}/read`);
+}
+
+// =============================================================================
+// Employee management endpoints (US-01)
+// =============================================================================
+
+export function fetchEmployees(
+  signal?: AbortSignal
+): Promise<EmployeeManagerDetail[]> {
+  return apiGet<EmployeeManagerDetail[]>("/employees", { signal });
+}
+
+export function fetchColleagues(
+  signal?: AbortSignal
+): Promise<EmployeeColleagueSummary[]> {
+  return apiGet<EmployeeColleagueSummary[]>("/employees", { signal });
+}
+
+export function createEmployee(
+  payload: EmployeeCreateRequest
+): Promise<EmployeeCreateResponse> {
+  return apiPost<EmployeeCreateResponse>("/employees", payload);
+}
+
+export function updateEmployee(
+  employeeId: string,
+  payload: EmployeeUpdateRequest
+): Promise<EmployeeManagerDetail> {
+  return apiPatch<EmployeeManagerDetail>(`/employees/${employeeId}`, payload);
+}
+
+export function deactivateEmployee(
+  employeeId: string
+): Promise<EmployeeManagerDetail> {
+  return apiPost<EmployeeManagerDetail>(`/employees/${employeeId}/deactivate`);
+}
+
+export function resetEmployeePassword(
+  employeeId: string
+): Promise<PasswordResetResponse> {
+  return apiPost<PasswordResetResponse>(
+    `/employees/${employeeId}/reset-password`
+  );
+}
+
+// =============================================================================
+// Planning periods & unavailability endpoints (US-03)
+// =============================================================================
+
+export function fetchPlanningPeriods(
+  signal?: AbortSignal
+): Promise<PlanningPeriodRead[]> {
+  return apiGet<PlanningPeriodRead[]>("/planning-periods", { signal });
+}
+
+export function createPlanningPeriod(
+  payload: PlanningPeriodCreate
+): Promise<PlanningPeriodRead> {
+  return apiPost<PlanningPeriodRead>("/planning-periods", payload);
+}
+
+export function fetchUnavailability(
+  planningPeriodId?: string | null,
+  signal?: AbortSignal
+): Promise<UnavailabilityRead[]> {
+  return apiGet<UnavailabilityRead[]>("/unavailability", {
+    query: planningPeriodId
+      ? { planning_period_id: planningPeriodId }
+      : undefined,
+    signal,
+  });
+}
+
+export function createUnavailability(
+  payload: UnavailabilityCreate
+): Promise<UnavailabilityRead> {
+  return apiPost<UnavailabilityRead>("/unavailability", payload);
+}
+
+export function updateUnavailability(
+  recordId: string,
+  payload: UnavailabilityUpdate
+): Promise<UnavailabilityRead> {
+  return apiPatch<UnavailabilityRead>(`/unavailability/${recordId}`, payload);
+}
+
+export function deleteUnavailability(recordId: string): Promise<void> {
+  return apiDelete<void>(`/unavailability/${recordId}`);
+}
+
+// =============================================================================
+// Schedules & shifts endpoints (US-04)
+// =============================================================================
+
+export function fetchSchedules(
+  signal?: AbortSignal
+): Promise<ScheduleSummary[]> {
+  return apiGet<ScheduleSummary[]>("/schedules", { signal });
+}
+
+export function createSchedule(
+  payload: ScheduleCreate
+): Promise<ScheduleSummary> {
+  return apiPost<ScheduleSummary>("/schedules", payload);
+}
+
+export function fetchScheduleDetail(
+  scheduleId: string,
+  signal?: AbortSignal
+): Promise<ScheduleDetail> {
+  return apiGet<ScheduleDetail>(`/schedules/${scheduleId}`, { signal });
+}
+
+export function createShift(
+  scheduleId: string,
+  payload: ShiftUpsertRequest
+): Promise<ShiftRead> {
+  return apiPost<ShiftRead>(`/schedules/${scheduleId}/shifts`, payload);
+}
+
+export function updateShift(
+  shiftId: string,
+  payload: ShiftUpsertRequest
+): Promise<ShiftRead> {
+  return apiPatch<ShiftRead>(`/shifts/${shiftId}`, payload);
+}
+
+export function deleteShift(shiftId: string): Promise<void> {
+  return apiDelete<void>(`/shifts/${shiftId}`);
 }

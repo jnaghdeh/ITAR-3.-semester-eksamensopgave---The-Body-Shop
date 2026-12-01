@@ -21,11 +21,16 @@ import {
   Routes,
   useLocation,
 } from "react-router-dom";
-import { Construction, KeyRound, Lock } from "lucide-react";
+import { Construction } from "lucide-react";
 import { AppShell } from "./components/AppShell";
-import { ConnectionBanner } from "./components/ConnectionBanner";
 import { AuthProvider, useAuth } from "./context/AuthContext";
 import { NotificationProvider } from "./context/NotificationContext";
+import { ChangePasswordPage } from "./pages/ChangePasswordPage";
+import { IndstillingerPage } from "./pages/IndstillingerPage";
+import { LoginPage } from "./pages/LoginPage";
+import { MedarbejderePage } from "./pages/MedarbejderePage";
+import { PlanlaeggerPage } from "./pages/PlanlaeggerPage";
+import { UtilgaengelighedPage } from "./pages/UtilgaengelighedPage";
 
 function LoadingScreen() {
   return (
@@ -73,106 +78,6 @@ function RequirePasswordChange({ children }: { children: ReactNode }) {
   return <>{children}</>;
 }
 
-/**
- * Phase 2 foundation placeholder for `/login` — replaced by `LoginPage.tsx` in US-02 (T031).
- */
-function LoginPlaceholderView() {
-  const { status, isAuthenticated, mustChangePassword, revocationMessage } =
-    useAuth();
-
-  if (status === "loading") {
-    return <LoadingScreen />;
-  }
-  if (isAuthenticated) {
-    return (
-      <Navigate
-        to={mustChangePassword ? "/skift-adgangskode" : "/min-vagtplan"}
-        replace
-      />
-    );
-  }
-
-  return (
-    <div className="flex min-h-screen flex-col bg-stone-50">
-      <ConnectionBanner />
-      <main className="flex flex-1 items-center justify-center p-4">
-        <section className="w-full max-w-md rounded-2xl border border-stone-200 bg-white p-6 shadow-sm sm:p-8">
-          <div className="mb-5 text-center">
-            <div className="mx-auto mb-3 flex h-12 w-12 items-center justify-center rounded-2xl bg-brand-900 text-lg font-bold text-white">
-              BS
-            </div>
-            <h1 className="text-2xl font-semibold text-brand-900">BodyShift</h1>
-            <p className="mt-1 text-sm text-stone-600">
-              The Body Shop · Frederiksberg Centret
-            </p>
-          </div>
-
-          {revocationMessage && (
-            <div
-              role="alert"
-              className="mb-4 rounded-xl border border-amber-300 bg-amber-50 px-4 py-3 text-sm text-amber-950"
-            >
-              {revocationMessage}
-            </div>
-          )}
-
-          <div className="rounded-xl border border-stone-200 bg-stone-50 p-4">
-            <div className="inline-flex items-center gap-1.5 rounded-full bg-amber-100 px-2.5 py-1 text-xs font-semibold text-amber-900">
-              <Lock className="h-3.5 w-3.5" aria-hidden={true} />
-              Under opbygning (Pladsholder)
-            </div>
-            <h2 className="mt-2.5 text-base font-semibold text-stone-900">
-              Login-siden implementeres i US-02
-            </h2>
-            <p className="mt-1.5 text-sm text-stone-600">
-              App-skal, cookie-baseret API-klient og WebSocket-forbindelse er
-              klargjort. Selve login-formularen og sessions-endpointet tilføjes i
-              næste fase (US-02).
-            </p>
-          </div>
-        </section>
-      </main>
-    </div>
-  );
-}
-
-/**
- * Phase 2 foundation placeholder for `/skift-adgangskode` — replaced by `ChangePasswordPage.tsx` in US-02 (T031).
- */
-function ChangePasswordPlaceholderView() {
-  const { signOut } = useAuth();
-
-  return (
-    <div className="flex min-h-screen flex-col bg-stone-50">
-      <ConnectionBanner />
-      <main className="flex flex-1 items-center justify-center p-4">
-        <section className="w-full max-w-md rounded-2xl border border-stone-200 bg-white p-6 shadow-sm sm:p-8">
-          <div className="inline-flex items-center gap-1.5 rounded-full bg-amber-100 px-2.5 py-1 text-xs font-semibold text-amber-900">
-            <KeyRound className="h-3.5 w-3.5" aria-hidden={true} />
-            Under opbygning (Pladsholder)
-          </div>
-          <h1 className="mt-3 text-xl font-semibold text-brand-900">
-            Tvunget adgangskodeskift (US-02)
-          </h1>
-          <p className="mt-2 text-sm text-stone-600">
-            Denne side sikrer, at medarbejdere med midlertidig adgangskode
-            skifter adgangskode før adgang til butiksdata. Selve formularen
-            implementeres i US-02.
-          </p>
-
-          <button
-            type="button"
-            onClick={() => void signOut()}
-            className="mt-5 min-h-[44px] w-full rounded-xl border border-stone-300 bg-white px-4 py-2 text-sm font-medium text-stone-800 transition hover:bg-stone-100"
-          >
-            Log ud
-          </button>
-        </section>
-      </main>
-    </div>
-  );
-}
-
 function PlaceholderPage({
   title,
   description,
@@ -200,12 +105,12 @@ export default function App() {
       <AuthProvider>
         <NotificationProvider>
           <Routes>
-            <Route path="/login" element={<LoginPlaceholderView />} />
+            <Route path="/login" element={<LoginPage />} />
             <Route
               path="/skift-adgangskode"
               element={
                 <RequirePasswordChange>
-                  <ChangePasswordPlaceholderView />
+                  <ChangePasswordPage />
                 </RequirePasswordChange>
               }
             />
@@ -240,13 +145,7 @@ export default function App() {
               />
               <Route
                 path="/utilgaengelighed"
-                element={
-                  <PlaceholderPage
-                    title="Utilgængelighed og ferieønsker"
-                    description="Indmeld utilgængelighed og ferieønsker inden planlægningsdeadline."
-                    storyRef="US-03"
-                  />
-                }
+                element={<UtilgaengelighedPage />}
               />
               <Route
                 path="/vagtbytte"
@@ -290,13 +189,7 @@ export default function App() {
               />
               <Route
                 path="/indstillinger"
-                element={
-                  <PlaceholderPage
-                    title="Indstillinger"
-                    description="Notifikationspræferencer for fritidsro samt butiksindstillinger."
-                    storyRef="US-04 & US-16"
-                  />
-                }
+                element={<IndstillingerPage />}
               />
 
               {/* Manager-only routes (BUTIKSCHEF) */}
@@ -304,11 +197,7 @@ export default function App() {
                 path="/planlaegger"
                 element={
                   <RequireManager>
-                    <PlaceholderPage
-                      title="Vagtplanlægger"
-                      description="Udarbejd vagtplankladder med automatisk dansk arbejdstids- og kompetencekontrol."
-                      storyRef="US-04 – US-08"
-                    />
+                    <PlanlaeggerPage />
                   </RequireManager>
                 }
               />
@@ -340,11 +229,7 @@ export default function App() {
                 path="/medarbejdere"
                 element={
                   <RequireManager>
-                    <PlaceholderPage
-                      title="Medarbejdere"
-                      description="Administrér medarbejderprofiler, normtimer, kompetencer og deaktivering."
-                      storyRef="US-01"
-                    />
+                    <MedarbejderePage />
                   </RequireManager>
                 }
               />

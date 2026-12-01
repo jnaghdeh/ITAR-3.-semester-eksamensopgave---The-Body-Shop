@@ -4,6 +4,11 @@ Denne liste indeholder samtlige **140 tasks (`T001`–`T140`)** fra `specs/001-b
 
 Kør én batch ad gangen, gennemse diff'et, kør de relevante tests, og commit før næste batch startes.
 
+Skriv altid dette efter `/speckit-implement TXXX-TXXX`:
+`Kør relevante tests til sidst og giv mig en kort oversigt over ændrede filer, testresultat og hvad jeg evt. bør tjekke manuelt i browseren, før jeg committer.``
+
+Eks. `speckit-implement T039-T046 - Kør relevante tests til sidst og giv mig en kort oversigt over ændrede filer, testresultat og hvad jeg evt. bør tjekke manuelt i browseren, før jeg committer.`
+
 ---
 
 ## Del 1: Fundament (Phase 1–2)
@@ -21,13 +26,13 @@ Kør én batch ad gangen, gennemse diff'et, kør de relevante tests, og commit f
 
 ## Del 2: Wave 1A — Brugeradgang, vagtplan, lovkrav & kalendersynk (Must Have)
 
-- [ ] **Batch 5 — `/speckit-implement T022-T027`**
+- [x] **Batch 5 — `/speckit-implement T022-T027`**
   - *Phase 3 (`US-01`):* Medarbejderprofiler, normtimer, kompetencer, engangsadgangskode og øjeblikkelig deaktivering + tests.
-- [ ] **Batch 6 — `/speckit-implement T028-T032`**
+- [x] **Batch 6 — `/speckit-implement T028-T032`**
   - *Phase 4 (`US-02`):* Sikker login med `HttpOnly`-sessions, tvunget adgangskodeskift ved første login og GDPR-sikker kollegaoversigt + tests.
-- [ ] **Batch 7 — `/speckit-implement T033-T038`**
+- [x] **Batch 7 — `/speckit-implement T033-T038`**
   - *Phase 5 (`US-03`):* Planlægningsperioder med deadline-notifikation, indmelding af utilgængelighed/ferieønsker og låsning efter deadline + tests.
-- [ ] **Batch 8 — `/speckit-implement T039-T046`**
+- [X] **Batch 8 — `/speckit-implement T039-T046`**
   - *Phase 6 (`US-04`):* Vagtplankladde (dag/uge/måned), danske helligdage, 3 typer bemandingshuller og åbningstidsindstillinger + tests.
 - [ ] **Batch 9 — `/speckit-implement T047-T050`**
   - *Phase 7 (`US-05` — del 1):* Alle 7 arbejdstids- og kompetenceregler i `business/rules/` samt integration og logget nød-override i `ScheduleService`.

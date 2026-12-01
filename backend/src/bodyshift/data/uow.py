@@ -11,7 +11,10 @@ import psycopg
 from psycopg_pool import ConnectionPool, PoolClosed, PoolTimeout
 
 from bodyshift.data.db import DataError, translate_db_error
+from bodyshift.data.repositories.employee_repo import EmployeeRepository
 from bodyshift.data.repositories.notification_repo import NotificationRepository
+from bodyshift.data.repositories.planning_repo import PlanningRepository
+from bodyshift.data.repositories.schedule_repo import ScheduleRepository
 from bodyshift.data.repositories.session_repo import SessionRepository
 from bodyshift.data.repositories.store_settings_repo import StoreSettingsRepository
 
@@ -25,6 +28,9 @@ class UnitOfWork:
         self._stack: ExitStack | None = None
         self._conn: psycopg.Connection[Any] | None = None
         self._active_token: object | None = None
+        self._employees: EmployeeRepository | None = None
+        self._planning: PlanningRepository | None = None
+        self._schedules: ScheduleRepository | None = None
         self._sessions: SessionRepository | None = None
         self._store_settings: StoreSettingsRepository | None = None
         self._notifications: NotificationRepository | None = None
@@ -34,6 +40,24 @@ class UnitOfWork:
         if self._conn is None:
             raise RuntimeError("UnitOfWork must be used as an active context manager.")
         return self._conn
+
+    @property
+    def employees(self) -> EmployeeRepository:
+        if self._employees is None:
+            raise RuntimeError("UnitOfWork must be used as an active context manager.")
+        return self._employees
+
+    @property
+    def planning(self) -> PlanningRepository:
+        if self._planning is None:
+            raise RuntimeError("UnitOfWork must be used as an active context manager.")
+        return self._planning
+
+    @property
+    def schedules(self) -> ScheduleRepository:
+        if self._schedules is None:
+            raise RuntimeError("UnitOfWork must be used as an active context manager.")
+        return self._schedules
 
     @property
     def sessions(self) -> SessionRepository:
@@ -83,6 +107,9 @@ class UnitOfWork:
                 )
             return self._conn
 
+        self._employees = EmployeeRepository(_bound_conn)
+        self._planning = PlanningRepository(_bound_conn)
+        self._schedules = ScheduleRepository(_bound_conn)
         self._sessions = SessionRepository(_bound_conn)
         self._store_settings = StoreSettingsRepository(_bound_conn)
         self._notifications = NotificationRepository(_bound_conn)
@@ -98,6 +125,9 @@ class UnitOfWork:
         self._stack = None
         self._conn = None
         self._active_token = None
+        self._employees = None
+        self._planning = None
+        self._schedules = None
         self._sessions = None
         self._store_settings = None
         self._notifications = None

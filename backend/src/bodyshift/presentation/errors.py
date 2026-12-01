@@ -81,7 +81,7 @@ async def handle_unauthorized(request: Request, exc: UnauthorizedError) -> JSONR
     settings = getattr(request.app.state, "settings", None)
     cookie_name = getattr(settings, "session_cookie_name", DEFAULT_SESSION_COOKIE_NAME)
     cookie_secure = bool(getattr(settings, "session_cookie_secure", False))
-    if request.cookies.get(cookie_name):
+    if request.cookies.get(cookie_name) and exc.code != "INVALID_CREDENTIALS":
         response.delete_cookie(
             key=cookie_name,
             path="/",

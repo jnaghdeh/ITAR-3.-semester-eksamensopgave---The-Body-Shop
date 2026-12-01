@@ -14,16 +14,26 @@ from typing import Any
 
 from fastapi import FastAPI
 
+from bodyshift.business.services.auth_service import AuthService
+from bodyshift.business.services.employee_service import EmployeeService
 from bodyshift.business.services.health_service import HealthService
 from bodyshift.business.services.notification_service import NotificationService
+from bodyshift.business.services.planning_service import PlanningService
+from bodyshift.business.services.schedule_service import ScheduleService
 from bodyshift.business.services.session_service import SessionService
 from bodyshift.business.services.store_settings_service import StoreSettingsService
 from bodyshift.config import DEFAULT_SESSION_COOKIE_NAME, Settings, load_settings
 from bodyshift.data.db import apply_schema, check_database_health, close_pool, create_pool
 from bodyshift.data.seed import seed_database
 from bodyshift.data.uow import make_uow_factory
+from bodyshift.presentation.api.routes import auth as auth_routes
+from bodyshift.presentation.api.routes import employees as employees_routes
 from bodyshift.presentation.api.routes import health as health_routes
+from bodyshift.presentation.api.routes import planning_periods as planning_periods_routes
+from bodyshift.presentation.api.routes import schedules as schedules_routes
+from bodyshift.presentation.api.routes import shifts as shifts_routes
 from bodyshift.presentation.api.routes import store_settings as store_settings_routes
+from bodyshift.presentation.api.routes import unavailability as unavailability_routes
 from bodyshift.presentation.errors import register_exception_handlers
 from bodyshift.presentation.openapi import build_openapi_303_schema
 from bodyshift.presentation.ws import router as ws_routes
@@ -46,16 +56,36 @@ def wire_application_services(
     app.state.uow_factory = uow_factory
     app.state.ws_manager = ws_manager
     app.state.health_service = HealthService(lambda: check_database_health(pool))
-    app.state.session_service = SessionService(uow_factory)
+    session_service = SessionService(uow_factory)
+    app.state.session_service = session_service
+    app.state.auth_service = AuthService(
+        uow_factory,
+        session_ttl_days=settings.session_ttl_days,
+        session_service=session_service,
+    )
+    app.state.employee_service = EmployeeService(
+        uow_factory,
+        session_revoker=ws_manager.schedule_revoke_employee,
+    )
     app.state.store_settings_service = StoreSettingsService(
         uow_factory,
         vapid_public_key=settings.vapid_public_key,
         vapid_private_key=settings.vapid_private_key,
         vapid_subject=settings.vapid_subject,
     )
-    app.state.notification_service = NotificationService(
+    notification_service = NotificationService(
         uow_factory,
         event_emitter=ws_manager.schedule_broadcast,
+    )
+    app.state.notification_service = notification_service
+    app.state.planning_service = PlanningService(
+        uow_factory,
+        notification_service,
+        store_timezone=settings.store_timezone,
+    )
+    app.state.schedule_service = ScheduleService(
+        uow_factory,
+        store_timezone=settings.store_timezone,
     )
 
 
@@ -138,7 +168,13 @@ def create_app(
 
     # REST /api/v1 routers
     application.include_router(health_routes.router, prefix=API_V1_PREFIX)
+    application.include_router(auth_routes.router, prefix=API_V1_PREFIX)
+    application.include_router(employees_routes.router, prefix=API_V1_PREFIX)
     application.include_router(store_settings_routes.router, prefix=API_V1_PREFIX)
+    application.include_router(planning_periods_routes.router, prefix=API_V1_PREFIX)
+    application.include_router(unavailability_routes.router, prefix=API_V1_PREFIX)
+    application.include_router(schedules_routes.router, prefix=API_V1_PREFIX)
+    application.include_router(shifts_routes.router, prefix=API_V1_PREFIX)
 
     # Real-time WebSocket router (/ws)
     application.include_router(ws_routes.router)

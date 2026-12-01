@@ -41,6 +41,15 @@ class AuthenticatedUser:
 
 
 @dataclass(frozen=True, slots=True)
+class AuthSessionResult:
+    """Authenticated user paired with a newly issued opaque 256-bit session token."""
+
+    user: AuthenticatedUser
+    session_token: str
+    expires_at: datetime
+
+
+@dataclass(frozen=True, slots=True)
 class StoreOpeningHour:
     """Opening-hour configuration for a single ISO weekday (0=Mon .. 6=Sun)."""
 
@@ -123,3 +132,141 @@ class ComplianceWarningData:
     can_override: bool
     employee_id: UUID | None = None
     local_date: date | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class ColleagueSummary:
+    """GDPR-safe colleague domain projection (no wages, phone, email, or tokens)."""
+
+    id: UUID
+    full_name: str
+    role: str
+    competencies: tuple[str, ...]
+    is_active: bool
+
+
+@dataclass(frozen=True, slots=True)
+class EmployeeProfile:
+    """Full employee domain profile for Butikschef administration (no password_hash/phone)."""
+
+    id: UUID
+    full_name: str
+    email: str
+    role: str
+    competencies: tuple[str, ...]
+    is_active: bool
+    contract_weekly_hours: Decimal
+    hourly_wage_dkk: Decimal
+    must_change_password: bool
+    deactivated_at: datetime | None
+    created_at: datetime
+    updated_at: datetime
+
+
+@dataclass(frozen=True, slots=True)
+class EmployeeCreatedResult:
+    """Result of creating a new employee including the one-time temporary password."""
+
+    employee: EmployeeProfile
+    temporary_password: str
+
+
+@dataclass(frozen=True, slots=True)
+class PasswordResetResult:
+    """Result of manager-initiated password reset returning a one-time temporary password."""
+
+    employee_id: UUID
+    temporary_password: str
+
+
+@dataclass(frozen=True, slots=True)
+class PlanningPeriod:
+    """Planning window and unavailability submission deadline (US-03)."""
+
+    id: UUID
+    name: str
+    start_date: date
+    end_date: date
+    wish_deadline_at: datetime
+    status: str
+    created_by: UUID
+    created_at: datetime
+
+
+@dataclass(frozen=True, slots=True)
+class UnavailabilityItem:
+    """Employee unavailability interval or vacation wish (US-03, US-09)."""
+
+    id: UUID
+    employee_id: UUID
+    employee_name: str | None
+    planning_period_id: UUID | None
+    record_type: str
+    starts_at: datetime
+    ends_at: datetime
+    status: str
+    note: str | None
+    recorded_by: UUID
+    reviewed_by: UUID | None
+    reviewed_at: datetime | None
+    created_at: datetime
+
+
+@dataclass(frozen=True, slots=True)
+class CoverageGap:
+    """Uncovered opening-hour, missing-keyholder, or sick-uncovered staffing gap (FR-010)."""
+
+    local_date: date
+    gap_start: str
+    gap_end: str
+    gap_type: str
+    reason_da: str
+
+
+@dataclass(frozen=True, slots=True)
+class ScheduleSummaryItem:
+    """Schedule header summary returned by list/create/publish operations."""
+
+    id: UUID
+    planning_period_id: UUID | None
+    name: str
+    start_date: date
+    end_date: date
+    status: str
+    published_at: datetime | None
+    created_at: datetime
+
+
+@dataclass(frozen=True, slots=True)
+class ShiftDetail:
+    """Enriched shift domain object (GDPR-safe employee & co-worker projections)."""
+
+    id: UUID
+    schedule_id: UUID
+    shift_type_id: UUID
+    shift_type_code: str
+    shift_type_name_da: str
+    color_hex: str
+    employee: ColleagueSummary | None
+    local_date: date
+    starts_at: datetime
+    ends_at: datetime
+    break_minutes: int
+    open_status: str
+    is_sick_reported: bool
+    notes: str | None
+    co_workers: tuple[ColleagueSummary, ...]
+    warnings: tuple[ComplianceWarningData, ...]
+    pending_confirmation_id: UUID | None
+    version: int
+
+
+@dataclass(frozen=True, slots=True)
+class ScheduleDetailData:
+    """Complete schedule detail with shifts, coverage gaps, warnings & manager overlays."""
+
+    schedule: ScheduleSummaryItem
+    shifts: tuple[ShiftDetail, ...]
+    coverage_gaps: tuple[CoverageGap, ...]
+    warnings: tuple[ComplianceWarningData, ...]
+    unavailability: tuple[UnavailabilityItem, ...] = ()
