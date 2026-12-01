@@ -1,3 +1,15 @@
+<!--
+Sync Impact Report (temporary review artifact — remove before committing if desired)
+- Version change: 1.2.0 → 1.3.0 (MINOR — expanded Principle X & Implement Phase Gate from single-task-only execution to allow small cohesive batches such as Setup or a single User Story slice while preserving mandatory human diff review and test verification)
+- Modified Principles:
+  - X. Human Ownership, Visible Contribution & AI Transparency (updated execution unit from "one task at a time" to "one task or one small cohesive batch (e.g., Setup or a single User Story slice) at a time")
+- Modified Sections:
+  - Development Workflow & Quality Gates › Phase Gates › Implement
+- Added Sections: None
+- Removed Sections: None
+- Follow-up TODOs / Deferred Items: None (optional follow-up: sync v1.3.0 reference and small-batch note in tasks.md / plan.md / research.md)
+-->
+
 # BodyShift Constitution
 
 This constitution governs every spec, plan, task, test, and line of code in this repository. **BodyShift** is an internal shift-scheduling, shift-swap, shift-chat, and legal time-tracking web application built for an independent **The Body Shop** retail store, replacing manual paper schedules and private WhatsApp groups with a single, compliant digital platform (`TM1`, `TM2`, `T1`). Teacher requirements (`T1`, `T2`) are binding; team agreements (`TM1`–`TM3`, `TD`) apply wherever they do not conflict with them. `MUST`, `MUST NOT`, `SHOULD`, and `MAY` are used as in RFC 2119.
@@ -181,7 +193,7 @@ Sources: `T1 › Softwarearkitektur og IT-infrastruktur` · `T2 › 2, 6, 9` · 
 
 ### X. Human Ownership, Visible Contribution & AI Transparency
 
-AI is expected throughout Spec Kit and coding. The coding agent MUST implement **one task at a time**, and the team member running it MUST review the entire diff and run the relevant tests before committing.
+AI is expected throughout Spec Kit and coding. The coding agent MUST implement **one task or one small cohesive batch (e.g., Setup or a single User Story slice) at a time**, and the team member running it MUST review the entire diff and run the relevant tests before committing.
 
 Every team member MUST author commits to the repository using a consistent Git identity and MUST be able to explain and critically evaluate any part of the system at the exam, including AI-generated code (`T1`, `T2 › 10`).
 
@@ -193,7 +205,7 @@ All ten `T2` focus areas MUST be answerable directly from artefacts committed in
 
 *Rationale:* Both the written report (`T1`) and oral examination (`T2 › 10`) directly assess prompt intentionality, architectural ownership, and individual Git contribution.
 
-Sources: `T1 › Metodeafsnit; Systemudvikling; Softwarearkitektur og IT-infrastruktur` · `T2 › 10` · `TD` · **Binding:** teacher (key prompts in report, ownership, T2 coverage); team (one-task-at-a-time review, `docs/prompt-log.md`, model policy)
+Sources: `T1 › Metodeafsnit; Systemudvikling; Softwarearkitektur og IT-infrastruktur` · `T2 › 10` · `TD` · **Binding:** teacher (key prompts in report, ownership, T2 coverage); team (small-batch/task review, `docs/prompt-log.md`, model policy)
 
 ## Mandatory Scope & Deliverables
 
@@ -256,7 +268,7 @@ All 19 Danish user stories MUST be specified in the unified MVP `spec.md` and im
 - **Plan:** MUST pass the Constitution Check below before research and again after design, and resolve `OQ-4` and `OQ-5`.
 - **Tasks:** Small, concrete, dependency-ordered tasks grouped by user story and structured into Wave 1 (Must), Wave 2 (Should), and Wave 3 (Could), including all unit, contract, and security tests required by Principle IX.
 - **Checklist & Analyze:** `/speckit-checklist` and `/speckit-analyze` MUST run at least once before `Implement` to verify quality and cross-artefact consistency across `constitution.md`, `spec.md`, `plan.md`, and `tasks.md`.
-- **Implement:** Execute one task at a time; the team member running the agent reviews the complete diff and verifies tests before committing.
+- **Implement:** Execute one task or one small cohesive batch (e.g., Setup or a single User Story slice) at a time; the team member running the agent reviews the complete diff and verifies tests before committing.
 - **Converge:** Verify the implementation against `spec.md`, `plan.md`, `tasks.md`, OpenAPI contract, security/GDPR rules, and all 19 stories' acceptance criteria; gaps become new tasks; repeat until closed and commit the final report (`D8`).
 
 ### Constitution Check
@@ -302,7 +314,7 @@ Every `plan.md` MUST answer yes to each gate below or explicitly record and just
 - **Compliance Review:** Conducted at every `plan.md` Constitution Check, at every `Converge` pass, at team check-ins, and as a final pre-submission audit against Mandatory Scope & Deliverables before **2026-12-16 12:00**.
 - **Runtime Developer Guidance:** Day-to-day setup, test execution, commit conventions, and Gemini 4 model selection belong in `CONTRIBUTE.md`.
 
-**Version**: 1.2.0 | **Ratified**: 2026-11-30 | **Last Amended**: 2026-12-01
+**Version**: 1.3.0 | **Ratified**: 2026-11-30 | **Last Amended**: 2026-12-01
 
 ## Open Questions
 
