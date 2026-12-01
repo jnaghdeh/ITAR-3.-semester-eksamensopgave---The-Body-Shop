@@ -1,0 +1,87 @@
+# Implementeringsrækkefølge (Batches til `/speckit-implement`)
+
+Denne liste indeholder samtlige **140 tasks (`T001`–`T140`)** fra `specs/001-bodyshift-mvp/tasks.md` opdelt i **26 sammenhængende batches** i den præcise rækkefølge, de skal køres med `/speckit-implement`.
+
+Kør én batch ad gangen, gennemse diff'et, kør de relevante tests, og commit før næste batch startes.
+
+---
+
+## Del 1: Fundament (Phase 1–2)
+
+- [ ] **Batch 1 — `/speckit-implement T001-T008`**
+  - *Phase 1 (Setup):* Mappestruktur, `docs/prompt-log.md`, `.gitignore`, `.env.example`, backend/frontend opsætning, PWA-manifest/Service Worker, Nginx og `docker-compose.yml`.
+- [ ] **Batch 2 — `/speckit-implement T009-T014`**
+  - *Phase 2 (Foundational — del 1):* Konfiguration, komplet PostgreSQL 17-skema (`001_schema.sql`, 31 tabeller), connection pool, `UnitOfWork`, domænefejl og kerne-repositories.
+- [ ] **Batch 3 — `/speckit-implement T015-T019`**
+  - *Phase 2 (Foundational — del 2):* Kerne-services (`health`, `store_settings`, `notifications`), fejl-mappers, RBAC-dependencies, WebSocket-gateway, FastAPI bootstrap og seed-data.
+- [ ] **Batch 4 — `/speckit-implement T020-T021`**
+  - *Phase 2 (Foundational — del 3):* 3-lags AST-grænsetest, `pytest`-fixtures samt frontend API-klient, WebSocket-hook, auth-/notifikationskontekst og app-skal.
+
+---
+
+## Del 2: Wave 1A — Brugeradgang, vagtplan, lovkrav & kalendersynk (Must Have)
+
+- [ ] **Batch 5 — `/speckit-implement T022-T027`**
+  - *Phase 3 (`US-01`):* Medarbejderprofiler, normtimer, kompetencer, engangsadgangskode og øjeblikkelig deaktivering + tests.
+- [ ] **Batch 6 — `/speckit-implement T028-T032`**
+  - *Phase 4 (`US-02`):* Sikker login med `HttpOnly`-sessions, tvunget adgangskodeskift ved første login og GDPR-sikker kollegaoversigt + tests.
+- [ ] **Batch 7 — `/speckit-implement T033-T038`**
+  - *Phase 5 (`US-03`):* Planlægningsperioder med deadline-notifikation, indmelding af utilgængelighed/ferieønsker og låsning efter deadline + tests.
+- [ ] **Batch 8 — `/speckit-implement T039-T046`**
+  - *Phase 6 (`US-04`):* Vagtplankladde (dag/uge/måned), danske helligdage, 3 typer bemandingshuller og åbningstidsindstillinger + tests.
+- [ ] **Batch 9 — `/speckit-implement T047-T050`**
+  - *Phase 7 (`US-05` — del 1):* Alle 7 arbejdstids- og kompetenceregler i `business/rules/` samt integration og logget nød-override i `ScheduleService`.
+- [ ] **Batch 10 — `/speckit-implement T051-T055`**
+  - *Phase 7 (`US-05` — del 2):* Validerings-API, dansk advarsels-/override-modal i planlæggeren samt alle grænse- og integrationstests for regelmotoren.
+- [ ] **Batch 11 — `/speckit-implement T056-T059`**
+  - *Phase 8 (`US-06`):* 1-kliks udgivelse af vagtplan som SSOT, ændringsnotifikationer, `< 4 ugers` varsel/override-bekræftelser (*Accepter*/*Afvis*) og annullering af ventende bytter + tests.
+- [ ] **Batch 12 — `/speckit-implement T060-T066`**
+  - *Phase 9 (`US-07`):* Mobiloptimeret *"Min vagtplan"*, *"Teamoversigt"* og privat RFC 5545 `.ics`-kalendersynkronisering med token-rotation + tests.
+
+---
+
+## Del 3: Wave 1B — Vagtbytte, akut sygdom, vagtchat & drift (Must Have)
+
+- [ ] **Batch 13 — `/speckit-implement T067-T072`**
+  - *Phase 10 (`US-10`):* Forhåndsvaliderede 1-til-1-bytter, overdragelser, *Ledige vagter*, smarte kollegaforslag, udløbstider og statussporing + tests.
+- [ ] **Batch 14 — `/speckit-implement T073-T076`**
+  - *Phase 11 (`US-11`):* 1-kliks godkendelse/afvisning af vagtbytter for butikschef med atomisk vagtopdatering og `.ics`-tombstones + tests.
+- [ ] **Batch 15 — `/speckit-implement T077-T082`**
+  - *Phase 12 (`US-12`):* Akut sygemelding (én/flere vagter), chef-godkendelse (`AFVENTER_CHEF`) og 15-minutters fortrydelsesfrist + tests.
+- [ ] **Batch 16 — `/speckit-implement T083-T086`**
+  - *Phase 13 (`US-13`):* 1-kliks frigivelse af godkendt sygemeldt vagt som *"Ledig grundet Sygdom"* med målrettet haste-notifikation + tests.
+- [ ] **Batch 17 — `/speckit-implement T087-T092`**
+  - *Phase 14 (`US-14`):* Kontekstbaseret vagtchat på enkelvagter, adgangsstyring, læsebeskyttet arkiv og direkte *"Overtag"*-knap + tests.
+- [ ] **Batch 18 — `/speckit-implement T093-T098`**
+  - *Phase 15 (`US-15`):* Dedikeret opslagstavle til officielle driftsbeskeder med målgruppevalg og læsekvitteringer + tests.
+- [ ] **Batch 19 — `/speckit-implement T099-T104`**
+  - *Phase 16 (`US-16`):* 1-til-1-beskeder, butiksgruppechat, brugerstyret fritidsro og W3C Web Push (VAPID) + tests.
+
+---
+
+## Del 4: Wave 1C — Tidsregistrering, løngrundlag & MVP-godkendelse (Must Have)
+
+- [ ] **Batch 20 — `/speckit-implement T105-T110`**
+  - *Phase 17 (`US-18`):* Aktiv ind-/udstempling, ±5 min auto-godkendelse, afvigelsesanmodninger og personlig mobil timeoversigt + tests.
+- [ ] **Batch 21 — `/speckit-implement T111-T117`**
+  - *Phase 18 (`US-19`):* Timekontrol for butikschef, tillægsberegning (`+29`/`+52`/`+58 kr./t`), låst godkendelse og `salary.dk` UTF-8 BOM CSV-eksport + tests.
+- [ ] **Batch 22 — `/speckit-implement T134-T135`**
+  - *MVP-gate (Wave 1C Checkpoint):* OpenAPI 3.0.3-kontrakttest (`test_openapi_sync.py`) og komplet `401`/`403`/GDPR/`503`-sikkerhedssuite (`test_rbac_gdpr_revocation.py`).
+
+---
+
+## Del 5: Wave 2 — Skabeloner, budget & fraværskalender (Should Have)
+
+- [ ] **Batch 23 — `/speckit-implement T118-T123`**
+  - *Phase 19 (`US-08`):* 1/2/4-ugers vagtskabeloner (`merge`/`replace`), live normtimer og estimeret lønbudget inkl. tillæg + tests.
+- [ ] **Batch 24 — `/speckit-implement T124-T127`**
+  - *Phase 20 (`US-09`):* Samlet fraværskalender med nøglebærer-overlap, feriegodkendelse og konfliktbekræftelse mod planlagte vagter + tests.
+
+---
+
+## Del 6: Wave 3 & Afslutning — Vagttjeklister, dokumentation & eksamen (Could Have)
+
+- [ ] **Batch 25 — `/speckit-implement T128-T133`**
+  - *Phase 21 (`US-17`):* Chef-redigering af tjeklisteskabeloner, vagttjeklister med afkrydsning og overleveringsnoter mellem vagter + tests.
+- [ ] **Batch 26 — `/speckit-implement T136-T140`**
+  - *Phase 22 (Polish & eksamensleverancer):* `README.md`, `CONTRIBUTE.md`, dansk UI/WCAG/performance-audit, fuld `quickstart.md` E2E-validering (inkl. genkørsel af `T134`–`T135`), opdatering af `docs/prompt-log.md` og afsluttende `/speckit-converge`-rapport (`docs/converge-report.md`).
