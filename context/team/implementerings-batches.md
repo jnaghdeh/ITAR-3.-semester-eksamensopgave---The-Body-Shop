@@ -10,7 +10,7 @@ Kør én batch ad gangen, gennemse diff'et, kør de relevante tests, og commit f
 
 - [x] **Batch 1 — `/speckit-implement T001-T008`**
   - *Phase 1 (Setup):* Mappestruktur, `docs/prompt-log.md`, `.gitignore`, `.env.example`, backend/frontend opsætning, PWA-manifest/Service Worker, Nginx og `docker-compose.yml`.
-- [ ] **Batch 2 — `/speckit-implement T009-T014`**
+- [x] **Batch 2 — `/speckit-implement T009-T014`**
   - *Phase 2 (Foundational — del 1):* Konfiguration, komplet PostgreSQL 17-skema (`001_schema.sql`, 31 tabeller), connection pool, `UnitOfWork`, domænefejl og kerne-repositories.
 - [ ] **Batch 3 — `/speckit-implement T015-T019`**
   - *Phase 2 (Foundational — del 2):* Kerne-services (`health`, `store_settings`, `notifications`), fejl-mappers, RBAC-dependencies, WebSocket-gateway, FastAPI bootstrap og seed-data.

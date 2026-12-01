@@ -1,0 +1,131 @@
+"""Transactional UnitOfWork context manager over PostgreSQL ConnectionPool."""
+
+from __future__ import annotations
+
+from collections.abc import Callable
+from contextlib import ExitStack
+from types import TracebackType
+from typing import Any
+
+import psycopg
+from psycopg_pool import ConnectionPool, PoolClosed, PoolTimeout
+
+from bodyshift.data.db import DataError, translate_db_error
+from bodyshift.data.repositories.notification_repo import NotificationRepository
+from bodyshift.data.repositories.session_repo import SessionRepository
+from bodyshift.data.repositories.store_settings_repo import StoreSettingsRepository
+
+
+class UnitOfWork:
+    """Manages one PostgreSQL connection and ACID transaction across repositories."""
+
+    def __init__(self, pool: ConnectionPool[Any], *, timeout: float = 5.0) -> None:
+        self._pool = pool
+        self._timeout = timeout
+        self._stack: ExitStack | None = None
+        self._conn: psycopg.Connection[Any] | None = None
+        self._active_token: object | None = None
+        self._sessions: SessionRepository | None = None
+        self._store_settings: StoreSettingsRepository | None = None
+        self._notifications: NotificationRepository | None = None
+
+    @property
+    def conn(self) -> psycopg.Connection[Any]:
+        if self._conn is None:
+            raise RuntimeError("UnitOfWork must be used as an active context manager.")
+        return self._conn
+
+    @property
+    def sessions(self) -> SessionRepository:
+        if self._sessions is None:
+            raise RuntimeError("UnitOfWork must be used as an active context manager.")
+        return self._sessions
+
+    @property
+    def store_settings(self) -> StoreSettingsRepository:
+        if self._store_settings is None:
+            raise RuntimeError("UnitOfWork must be used as an active context manager.")
+        return self._store_settings
+
+    @property
+    def notifications(self) -> NotificationRepository:
+        if self._notifications is None:
+            raise RuntimeError("UnitOfWork must be used as an active context manager.")
+        return self._notifications
+
+    def __enter__(self) -> UnitOfWork:
+        if self._stack is not None:
+            raise RuntimeError("UnitOfWork is already active and cannot be re-entered.")
+
+        stack = ExitStack()
+        try:
+            conn = stack.enter_context(self._pool.connection(timeout=self._timeout))
+            stack.enter_context(conn.transaction())
+        except Exception as exc:
+            stack.close()
+            if isinstance(exc, DataError):
+                raise
+            if isinstance(
+                exc, (psycopg.Error, PoolTimeout, PoolClosed, TimeoutError, OSError)
+            ):
+                raise translate_db_error(exc) from exc
+            raise
+
+        tx_token = object()
+        self._stack = stack
+        self._conn = conn
+        self._active_token = tx_token
+
+        def _bound_conn() -> psycopg.Connection[Any]:
+            if self._conn is None or self._active_token is not tx_token:
+                raise RuntimeError(
+                    "UnitOfWork transaction has ended; connection has been released."
+                )
+            return self._conn
+
+        self._sessions = SessionRepository(_bound_conn)
+        self._store_settings = StoreSettingsRepository(_bound_conn)
+        self._notifications = NotificationRepository(_bound_conn)
+        return self
+
+    def __exit__(
+        self,
+        exc_type: type[BaseException] | None,
+        exc: BaseException | None,
+        tb: TracebackType | None,
+    ) -> bool:
+        stack = self._stack
+        self._stack = None
+        self._conn = None
+        self._active_token = None
+        self._sessions = None
+        self._store_settings = None
+        self._notifications = None
+        if stack is None:
+            return False
+        try:
+            return bool(stack.__exit__(exc_type, exc, tb))
+        except Exception as exit_exc:
+            if isinstance(exit_exc, DataError):
+                raise
+            if isinstance(
+                exit_exc, (psycopg.Error, PoolTimeout, PoolClosed, TimeoutError, OSError)
+            ):
+                raise translate_db_error(exit_exc) from exit_exc
+            raise
+
+
+UnitOfWorkFactory = Callable[[], UnitOfWork]
+
+
+def make_uow_factory(
+    pool: ConnectionPool[Any],
+    *,
+    timeout: float = 5.0,
+) -> UnitOfWorkFactory:
+    """Return a factory creating fresh transactional UnitOfWork instances."""
+
+    def _factory() -> UnitOfWork:
+        return UnitOfWork(pool, timeout=timeout)
+
+    return _factory
