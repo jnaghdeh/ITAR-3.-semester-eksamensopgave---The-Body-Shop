@@ -1,15 +1,3 @@
-<!--
-Sync Impact Report (temporary review artifact — remove before committing if desired)
-- Version change: 1.0.0 → 1.1.0 (MINOR — formally closed Open Questions OQ-1 through OQ-5 with confirmed domain, payroll, Web Push/VAPID, and AS-IS architecture resolutions)
-- Modified / Added Principles:
-  - None (Core Principles I–X unchanged and fully preserved)
-- Modified Sections:
-  - Open Questions: marked OQ-1 through OQ-5 as Resolved (2026-11-30) with confirmed decisions and authoritative artefact references (spec.md, plan.md, research.md)
-- Added Sections: None
-- Removed Sections: None
-- Follow-up TODOs / Deferred Items: None (all 5 Open Questions OQ-1 through OQ-5 are formally closed ahead of implementation)
--->
-
 # BodyShift Constitution
 
 This constitution governs every spec, plan, task, test, and line of code in this repository. **BodyShift** is an internal shift-scheduling, shift-swap, shift-chat, and legal time-tracking web application built for an independent **The Body Shop** retail store, replacing manual paper schedules and private WhatsApp groups with a single, compliant digital platform (`TM1`, `TM2`, `T1`). Teacher requirements (`T1`, `T2`) are binding; team agreements (`TM1`–`TM3`, `TD`) apply wherever they do not conflict with them. `MUST`, `MUST NOT`, `SHOULD`, and `MAY` are used as in RFC 2119.
@@ -121,7 +109,7 @@ All Danish labour-law rules and store competency constraints MUST be implemented
 - **Daily rest:** Minimum **11 consecutive hours** of rest per 24-hour period.
 - **Weekly day off:** Minimum **1 weekly day off** per 7-day period (maximum 6 consecutive working days).
 - **Maximum working time:** **48-hour rule** — maximum 48 hours/week average over a 4-month reference period (including overtime).
-- **Mandatory break:** Required break on shifts exceeding 6 hours.
+- **Mandatory break:** Minimum **30-minute contiguous unpaid break** required on shifts of **6 hours or longer** (`>= 6 hours` / `>= 360 minutes` gross duration — store policy stricter than the statutory `> 6 hours` minimum).
 - **Conflict protection:** No double-booking and no scheduling on approved vacation, registered sickness, or locked unavailability.
 - **Store competencies:** Opening and closing coverage MUST include at least one employee with the *Åbne-/lukkeansvarlig* tag; an employee with the *Nyansat* tag MUST NOT work alone (requires ≥1 experienced colleague on overlapping coverage).
 
@@ -175,7 +163,7 @@ Sources: `T1 › Softwarearkitektur og IT-infrastruktur` · `T2 › 8` · `TM2 �
 
 ### IX. Automated Verification: Business Rules, API Contract & Security
 
-Every rule in the Danish labour-law and competency engine, override logger, `.ics` feed builder, and `salary.dk` payroll calculator MUST have automated unit tests (`pytest`) covering boundary conditions (including 10h59m vs. 11h00m rest, 6 vs. 7 consecutive days, 48-hour 4-month rolling average, 6h00m vs. 6h01m shift break, solo *Nyansat*, and missing *Åbne-/lukkeansvarlig*).
+Every rule in the Danish labour-law and competency engine, override logger, `.ics` feed builder, and `salary.dk` payroll calculator MUST have automated unit tests (`pytest`) covering boundary conditions (including 10h59m vs. 11h00m rest, 6 vs. 7 consecutive days, 48-hour 4-month rolling average, 5h59m vs. 6h00m shift break, solo *Nyansat*, and missing *Åbne-/lukkeansvarlig*).
 
 Every REST endpoint MUST have automated integration/contract tests checking status codes, filter/query behaviour, and JSON responses against the OpenAPI 3.0 contract, plus automated tests for WebSocket chat/notification delivery.
 
@@ -282,7 +270,7 @@ Every `plan.md` MUST answer yes to each gate below or explicitly record and just
 | `III` | Does every backend component live in exactly one layer (`presentation`/`business`/`data`) with strictly downward calls, and is the current architecture (`T2 › 1`) documented? |
 | `IV` | Do all clients use only the versioned REST/JSON API + WebSockets, is OpenAPI 3.0 synced with Swagger UI in Docker, and are `.ics`, `salary.dk` CSV, and Web Push boundaries clean? |
 | `V` | Is all runtime data stored in PostgreSQL 17 as SSOT, with automatic init/seed, named volume persistence, backup/restore docs, and clean DB-failure handling? |
-| `VI` | Are all Danish labour-law rules (11h, weekly day off, 48h/4m, >6h break), competency checks, logged emergency overrides, and legal time tracking enforced once in `business/rules/`? |
+| `VI` | Are all Danish labour-law rules (11h, weekly day off, 48h/4m, >=6h break), competency checks, logged emergency overrides, and legal time tracking enforced once in `business/rules/`? |
 | `VII` | Are `HttpOnly` PostgreSQL sessions, `Argon2id`/`bcrypt`, immediate deactivation revocation, `401` vs. `403` RBAC, GDPR field protection, and zero-secrets-in-Git enforced? |
 | `VIII` | Is the frontend a mobile-first React/TS/Tailwind PWA in Nginx, and does `docker compose up` start the full stack cleanly from a fresh clone with healthchecks? |
 | `IX` | Are `pytest` unit tests (labour/competency rules), OpenAPI contract tests, WebSocket tests, and `401`/`403`/GDPR security tests planned and passing? |
@@ -314,13 +302,13 @@ Every `plan.md` MUST answer yes to each gate below or explicitly record and just
 - **Compliance Review:** Conducted at every `plan.md` Constitution Check, at every `Converge` pass, at team check-ins, and as a final pre-submission audit against Mandatory Scope & Deliverables before **2026-12-16 12:00**.
 - **Runtime Developer Guidance:** Day-to-day setup, test execution, commit conventions, and Gemini 4 model selection belong in `CONTRIBUTE.md`.
 
-**Version**: 1.1.0 | **Ratified**: 2026-11-30 | **Last Amended**: 2026-11-30
+**Version**: 1.2.0 | **Ratified**: 2026-11-30 | **Last Amended**: 2026-12-01
 
 ## Open Questions
 
 All initial open questions (`OQ-1`–`OQ-5`) have been formally resolved and closed on **2026-11-30** ahead of implementation. No open governance questions remain:
 
-- **OQ-1 (Labour-Law Calculation Details — Resolved 2026-11-30 in `spec.md` & `research.md › R-09`):** Rolling 17-week (`119-day`) net-hours average (deducting unpaid breaks; closed linked `time_entries` replace planned `shifts` hours to prevent double-counting); minimum 30-minute unpaid break required on shifts strictly exceeding 6 hours (`> 360 min`); at least one assigned, non-sick *Åbne-/lukkeansvarlig* required continuously during the first 30 minutes from store opening and final 30 minutes until store closing on every open business day (live warning during incremental `KLADDE` shift creation, hard-blocked on publish, published-shift edits/deletions, and swaps/claims).
+- **OQ-1 (Labour-Law Calculation Details — Resolved 2026-11-30, amended 2026-12-01 in `spec.md` & `research.md › R-09`):** Rolling 17-week (`119-day`) net-hours average (deducting unpaid breaks; closed linked `time_entries` replace planned `shifts` hours to prevent double-counting); minimum 30-minute contiguous unpaid break required on shifts of 6 hours or longer (`>= 6 hours` / `>= 360 min` gross duration — store policy stricter than the statutory `> 6 hours` minimum); at least one assigned, non-sick *Åbne-/lukkeansvarlig* required continuously during the first 30 minutes from store opening and final 30 minutes until store closing on every open business day (live warning during incremental `KLADDE` shift creation, hard-blocked on publish, published-shift edits/deletions, and swaps/claims).
 - **OQ-2 (Store Operating Rules & Timeouts — Resolved 2026-11-30 in `spec.md` & `data-model.md`):** Opening hours configurable per weekday by *Butikschef*, seeded to Mon–Fri `10:00–19:00`, Sat–Sun `10:00–16:30`, with Danish public holidays computed algorithmically and closed by default; colour-coded shift types seeded to *Åbnevagt*, *Mellemvagt*, *Lukkevagt*, and *Vareopfyldning*; passing a planning period's wish deadline locks employee self-service edits (including overlapping periods) while *Butikschef* can still record agreed changes on their behalf; swap requests expire in `AFVENTER_KOLLEGA` at `LEAST(created_at + 24h, shift.starts_at - 2h)` and in `AFVENTER_CHEF` at `shift.starts_at`.
 - **OQ-3 (`salary.dk` CSV Specification & Supplements — Resolved 2026-11-30 in `spec.md`, `research.md › R-09` & `contracts/realtime-and-external-interfaces.md`):** Calendar-month pay periods (`YYYY-MM`); UTF-8 with BOM CSV using semicolon (`;`) delimiters, Danish decimal commas, `CRLF`, and exact Danish headers (`MedarbejderID;Navn;E-mail;Lønperiode;Normaltimer;Aftentimer;Lørdagstimer;Søn- og helligdagstimer;Timeløn (DKK);Tillæg (DKK);Bruttoløn (DKK)`); manager-configurable fixed DKK/hour supplement rates seeded to weekday after 18:00 (`+29 kr./t`), Saturday after 15:00 (`+52 kr./t`), and all day Sunday & Danish public holidays (`+58 kr./t`, taking precedence); hard-blocked (`409 Conflict`) while any open clock-in or unapproved/returned time entry remains in the pay period.
 - **OQ-4 (Web Push HTTPS Demo & VAPID Lifecycle — Resolved 2026-11-30 in `plan.md › Section 5` & `research.md › R-07`):** `http://localhost:8080` provides a W3C Secure Context on laptop browsers; live smartphone PWA/Web Push demos expose Nginx `:8080` via an ephemeral trusted HTTPS tunnel (`cloudflared tunnel --url http://localhost:8080`); `.env.example` keeps VAPID keys blank, and on fresh `docker compose up` the backend auto-generates an ephemeral local ECDSA P-256 VAPID keypair persisted in `store_settings` (`bodyshift_pgdata`) while production injects keys via secret storage.

@@ -1,7 +1,7 @@
 # Implementation Plan: BodyShift — Unified Shift Scheduling, Swap, Chat & Time-Tracking Platform
 
 **Branch**: `main` (`specs/001-bodyshift-mvp`) | **Date**: 2026-11-30 | **Spec**: [spec.md](./spec.md)  
-**Input**: Feature specification from `/specs/001-bodyshift-mvp/spec.md` and governance from `/.specify/memory/constitution.md` (v1.0.0)
+**Input**: Feature specification from `/specs/001-bodyshift-mvp/spec.md` and governance from `/.specify/memory/constitution.md` (v1.1.0)
 
 ---
 
@@ -37,7 +37,7 @@ Technically, BodyShift is built as a **strict three-layer Python 3.13 / FastAPI 
 | **II** | 19 Danish INVEST stories with Given/When/Then; 2 internal target groups; Danish UI / English engineering docs | **PASS** | **PASS** — `US-01`–`US-19` intact in `spec.md`; all error messages, status enums, and CSV headers in `openapi.yaml` are Danish while engineering docs/code are English. |
 | **III** | Strict 3-layer backend (`presentation → business → data`) with downward-only calls + current architecture analysis (`T2 › 1`) | **PASS** | **PASS** — Every backend module is assigned to exactly one layer in Project Structure; `data/` has zero upward imports; AST test `test_layer_boundaries.py` enforces compliance; AS-IS baseline documented in Section 1. |
 | **IV** | Versioned `/api/v1` REST/JSON + cookie-authenticated WebSockets; synced OpenAPI 3.0 + Docker Swagger UI; clean `.ics`, CSV & Web Push boundaries | **PASS** | **PASS** — Canonical OpenAPI `3.0.3` spec in `contracts/openapi.yaml`, mounted into `swagger-ui` container and checked by `test_openapi_sync.py`; `/ws`, `.ics`, Web Push & CSV specified in `contracts/realtime-and-external-interfaces.md`. |
-| **V** | PostgreSQL 17 SSOT, auto schema/seed on `docker compose up`, named volume, `pg_dump`/`pg_restore`, clean DB outage UX | **PASS** | **PASS** — All 30 tables reside in PostgreSQL 17 (`data-model.md`) on `bodyshift_pgdata`; DB unavailability returns `503` Danish banner without wiping client form state. |
+| **V** | PostgreSQL 17 SSOT, auto schema/seed on `docker compose up`, named volume, `pg_dump`/`pg_restore`, clean DB outage UX | **PASS** | **PASS** — All 31 tables reside in PostgreSQL 17 (`data-model.md`) on `bodyshift_pgdata`; DB unavailability returns `503` Danish banner without wiping client form state. |
 | **VI** | All 7 Danish labour-law & competency rules, immutable override logs, and statutory time tracking enforced once in `business/rules/` | **PASS** | **PASS** — Deterministic `Europe/Copenhagen` algorithms specified in `research.md › R-09` and backed by `compliance_overrides`, `time_entries` (`uq_time_entries_single_open_clockin`), and `time_entry_audit_logs`. |
 | **VII** | `HttpOnly` PostgreSQL sessions, `Argon2id`, instant offboarding revocation, strict `401` vs. `403`, GDPR field protection, zero secrets in Git | **PASS** | **PASS** — No phone column exists in `employees`; `EmployeeColleagueSummary` omits `hourly_wage_dkk`; deactivation wipes `sessions`, closes WebSockets (`4401`), and nulls `calendar_token`. |
 | **VIII** | Mobile-first React/TS/Tailwind PWA in Nginx + single-command `docker compose up` with healthchecks & internal network | **PASS** | **PASS** — 4-service `docker-compose.yml` topology (`db`, `backend`, `frontend`, `swagger-ui`) with `service_healthy` startup ordering and single-origin proxy on `:8080`. |
@@ -146,7 +146,8 @@ specs/001-bodyshift-mvp/
 │   ├── openapi.yaml                             # Canonical OpenAPI 3.0.3 REST contract
 │   └── realtime-and-external-interfaces.md      # WebSocket (/ws), Web Push, .ics & salary.dk CSV contracts
 ├── checklists/
-│   └── requirements.md                          # Spec quality checklist
+│   ├── requirements.md                          # Spec quality checklist
+│   └── pre-implement.md                         # Pre-implementation readiness, compliance & UX checklist
 └── tasks.md                                     # Phase 2 wave-ordered task list (created by /speckit-tasks)
 ```
 

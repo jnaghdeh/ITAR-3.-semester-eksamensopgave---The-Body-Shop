@@ -37,6 +37,8 @@ erDiagram
     SHIFTS ||--o{ HANDOVER_NOTES : "passes_on"
     SHIFTS ||--o{ TIME_ENTRIES : "planned_for"
     SHIFTS ||--o{ COMPLIANCE_OVERRIDES : "logged_against"
+    SHIFTS ||--o{ SHIFT_CHANGE_CONFIRMATIONS : "requires_employee_decision"
+    EMPLOYEES ||--o{ SHIFT_CHANGE_CONFIRMATIONS : "accepts_or_declines"
 
     CHAT_THREADS ||--o{ CHAT_THREAD_MEMBERS : "includes"
     CHAT_THREADS ||--o{ CHAT_MESSAGES : "contains"
@@ -211,6 +213,25 @@ Records when a published shift is swapped/unassigned away from an employee or de
 | `justification` | `TEXT` | `NOT NULL CHECK (char_length(trim(justification)) >= 5)` | Mandatory manager explanation |
 | `manager_id` | `UUID` | `NOT NULL REFERENCES employees(id) ON DELETE RESTRICT` | Approving *Butikschef* |
 | `created_at` | `TIMESTAMPTZ` | `NOT NULL DEFAULT NOW()` | Immutable timestamp (no `UPDATE`/`DELETE` repository methods) |
+
+#### `shift_change_confirmations` (Employee Accept/Decline for Overrides & `< 4 Weeks` Notice Edits, `FR-012`, `FR-013`)
+| Column | Type | Constraints | Purpose |
+|---|---|---|---|
+| `id` | `UUID` | `PRIMARY KEY DEFAULT gen_random_uuid()` | Confirmation request ID |
+| `shift_id` | `UUID` | `NOT NULL REFERENCES shifts(id) ON DELETE CASCADE` | Affected shift |
+| `employee_id` | `UUID` | `NOT NULL REFERENCES employees(id) ON DELETE RESTRICT` | Assigned employee asked to accept or decline |
+| `reason_type` | `TEXT` | `NOT NULL CHECK (reason_type IN ('EMERGENCY_OVERRIDE', 'SHORT_NOTICE_EDIT'))` | Trigger cause (`FR-012` override vs. `< 28 days` published-shift time edit) |
+| `override_id` | `UUID` | `NULL REFERENCES compliance_overrides(id) ON DELETE SET NULL` | Linked override audit entry (when `EMERGENCY_OVERRIDE`) |
+| `previous_starts_at` | `TIMESTAMPTZ` | `NULL` | Prior shift start (used for automatic revert if `SHORT_NOTICE_EDIT` is declined) |
+| `previous_ends_at` | `TIMESTAMPTZ` | `NULL` | Prior shift end (used for automatic revert if `SHORT_NOTICE_EDIT` is declined) |
+| `new_starts_at` | `TIMESTAMPTZ` | `NOT NULL` | Proposed/applied shift start |
+| `new_ends_at` | `TIMESTAMPTZ` | `NOT NULL CHECK (new_ends_at > new_starts_at)` | Proposed/applied shift end |
+| `status` | `TEXT` | `NOT NULL DEFAULT 'AFVENTER_MEDARBEJDER' CHECK (status IN ('AFVENTER_MEDARBEJDER', 'ACCEPTERET', 'AFVIST'))` | Employee confirmation state |
+| `employee_note` | `TEXT` | `NULL` | Optional employee comment on accept/decline |
+| `responded_at` | `TIMESTAMPTZ` | `NULL` | Timestamp of employee decision |
+| `created_at` | `TIMESTAMPTZ` | `NOT NULL DEFAULT NOW()` | Creation timestamp |
+
+*Index*: `idx_shift_change_confirmations_employee_status (employee_id, status)`.
 
 #### `shift_templates` & `shift_template_items` (Wave 2 `US-08`, `FR-016`)
 - `shift_templates`: `id UUID PK`, `name TEXT NOT NULL`, `weeks_count SMALLINT NOT NULL CHECK (weeks_count IN (1, 2, 4))`, `created_by UUID REFERENCES employees(id)`, `created_at TIMESTAMPTZ`.

@@ -154,7 +154,7 @@ components:
           example: Brud på 11-timers reglen – kun 9,5 timers hvile mellem lukkevagt fredag og åbnevagt lørdag.
         can_override:
           type: boolean
-          description: True only for Butikschef with mandatory written justification.
+          description: True only for Butikschef with mandatory written justification; always False for overlapping shifts (double-booking, FR-011.5 / FR-012).
 
     ComplianceConflictError:
       type: object
@@ -201,6 +201,7 @@ components:
         new_password:
           type: string
           minLength: 8
+          description: Must be at least 8 non-whitespace characters and distinct from current_password (FR-002).
 
     EmployeeColleagueSummary:
       description: GDPR-safe colleague projection — NEVER includes phone numbers, wages, or private time entries.
@@ -506,6 +507,25 @@ components:
         note:
           type: string
           nullable: true
+        confirm_unassign_conflicting_shifts:
+          type: boolean
+          default: false
+          description: Must be true when approving a vacation wish that overlaps existing draft or published shifts (FR-017).
+
+    VacationConflictError:
+      type: object
+      required: [code, detail, conflicting_shifts]
+      properties:
+        code:
+          type: string
+          example: VACATION_SHIFT_CONFLICT
+        detail:
+          type: string
+          example: Ferieønsket overlapper eksisterende vagter. Bekræft for at fjerne tildelingen på disse vagter.
+        conflicting_shifts:
+          type: array
+          items:
+            $ref: '#/components/schemas/ShiftRead'
 
     UnavailabilityRead:
       type: object
@@ -729,8 +749,72 @@ components:
           items:
             $ref: '#/components/schemas/ComplianceWarning'
           description: Non-blocking draft warnings (e.g., incomplete day keyholder coverage before publish).
+        pending_confirmation_id:
+          type: string
+          format: uuid
+          nullable: true
+          description: Set when an emergency override or <4-week published-shift edit awaits employee Accept/Decline (FR-012, FR-013).
         version:
           type: integer
+
+    ShiftChangeConfirmationRead:
+      type: object
+      required: [id, shift_id, employee_id, reason_type, new_starts_at, new_ends_at, status, created_at]
+      properties:
+        id:
+          type: string
+          format: uuid
+        shift_id:
+          type: string
+          format: uuid
+        employee_id:
+          type: string
+          format: uuid
+        reason_type:
+          type: string
+          enum: [EMERGENCY_OVERRIDE, SHORT_NOTICE_EDIT]
+        override_id:
+          type: string
+          format: uuid
+          nullable: true
+        previous_starts_at:
+          type: string
+          format: date-time
+          nullable: true
+        previous_ends_at:
+          type: string
+          format: date-time
+          nullable: true
+        new_starts_at:
+          type: string
+          format: date-time
+        new_ends_at:
+          type: string
+          format: date-time
+        status:
+          type: string
+          enum: [AFVENTER_MEDARBEJDER, ACCEPTERET, AFVIST]
+        employee_note:
+          type: string
+          nullable: true
+        responded_at:
+          type: string
+          format: date-time
+          nullable: true
+        created_at:
+          type: string
+          format: date-time
+
+    ShiftChangeConfirmationRespondRequest:
+      type: object
+      required: [decision]
+      properties:
+        decision:
+          type: string
+          enum: [ACCEPTER, AFVIS]
+        note:
+          type: string
+          nullable: true
 
     ScheduleDetail:
       allOf:
@@ -867,6 +951,11 @@ components:
         start_date:
           type: string
           format: date
+        mode:
+          type: string
+          enum: [merge, replace]
+          default: merge
+          description: Defaults to 'merge' alongside existing draft shifts; 'replace' replaces existing draft shifts in the target date range (FR-016).
 
     ShiftTemplateRead:
       type: object
@@ -893,7 +982,7 @@ components:
 
     ShiftTemplateApplyResponse:
       type: object
-      required: [created_shifts, warnings, coverage_gaps]
+      required: [created_shifts, warnings, coverage_gaps, deactivated_assignee_notices_da]
       properties:
         created_shifts:
           type: array
@@ -907,6 +996,11 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/CoverageGapRead'
+        deactivated_assignee_notices_da:
+          type: array
+          items:
+            type: string
+          description: Danish notices for any template shifts whose original employee is deactivated and thus created unassigned (FR-016).
 
     EligibleColleagueRead:
       type: object
@@ -1029,18 +1123,35 @@ components:
 
     SickReportCreate:
       type: object
-      required: [shift_id]
+      required: [shift_ids]
       properties:
-        shift_id:
+        shift_ids:
+          type: array
+          minItems: 1
+          items:
+            type: string
+            format: uuid
+          description: One or more upcoming or in-progress shift IDs (before ends_at) covered by the acute sick report (FR-022).
+        employee_id:
           type: string
           format: uuid
+          nullable: true
+          description: Optional for Butikschef registering an approved sick report directly on an employee's behalf; ignored/forced to caller for Butiksmedarbejder.
         note:
           type: string
           nullable: true
 
+    SickReportReviewRequest:
+      type: object
+      required: [decision]
+      properties:
+        decision:
+          type: string
+          enum: [GODKEND, AFVIS]
+
     SickReportRead:
       type: object
-      required: [id, shift_id, employee_id, reported_at]
+      required: [id, shift_id, employee_id, status, reported_at]
       properties:
         id:
           type: string
@@ -1054,10 +1165,21 @@ components:
         employee_name:
           type: string
           nullable: true
+        status:
+          type: string
+          enum: [AFVENTER_CHEF, GODKENDT, AFVIST]
         note:
           type: string
           nullable: true
           description: Visible ONLY to the reporting employee and Butikschef (GDPR health privacy).
+        reviewed_by:
+          type: string
+          format: uuid
+          nullable: true
+        reviewed_at:
+          type: string
+          format: date-time
+          nullable: true
         released_as_open_at:
           type: string
           format: date-time
@@ -1317,6 +1439,41 @@ components:
           type: string
         auth_key:
           type: string
+
+    ChecklistTemplateItemInput:
+      type: object
+      required: [item_text_da, sort_order]
+      properties:
+        item_text_da:
+          type: string
+          minLength: 1
+        sort_order:
+          type: integer
+          minimum: 0
+
+    ChecklistTemplateItemRead:
+      type: object
+      required: [id, shift_type_id, item_text_da, sort_order]
+      properties:
+        id:
+          type: string
+          format: uuid
+        shift_type_id:
+          type: string
+          format: uuid
+        item_text_da:
+          type: string
+        sort_order:
+          type: integer
+
+    ChecklistTemplateReplaceRequest:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/ChecklistTemplateItemInput'
 
     ChecklistItemStatusRead:
       type: object
@@ -1689,6 +1846,12 @@ paths:
                 $ref: '#/components/schemas/CurrentUserResponse'
         '401':
           $ref: '#/components/responses/Unauthorized401'
+        '422':
+          description: New password does not meet complexity rules (min 8 non-whitespace characters and distinct from current password, FR-002)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
 
   /employees:
     get:
@@ -1791,6 +1954,12 @@ paths:
           $ref: '#/components/responses/Forbidden403'
         '404':
           $ref: '#/components/responses/NotFound404'
+        '409':
+          description: Cannot deactivate the sole remaining active Butikschef (FR-003)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
 
   /employees/{employee_id}/reset-password:
     post:
@@ -2029,6 +2198,12 @@ paths:
           $ref: '#/components/responses/Forbidden403'
         '404':
           $ref: '#/components/responses/NotFound404'
+        '409':
+          description: Vacation overlaps existing draft or published shifts; resend with confirm_unassign_conflicting_shifts=true to unassign them (FR-017)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/VacationConflictError'
 
   /schedules:
     get:
@@ -2323,6 +2498,109 @@ paths:
         '404':
           $ref: '#/components/responses/NotFound404'
 
+  /shift-change-confirmations:
+    get:
+      tags: [shifts]
+      summary: List shift-change confirmation requests (own pending/history for employee; all store confirmations for Butikschef, FR-012, FR-013)
+      responses:
+        '200':
+          description: Shift-change confirmation requests
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/ShiftChangeConfirmationRead'
+        '401':
+          $ref: '#/components/responses/Unauthorized401'
+
+  /shift-change-confirmations/{confirmation_id}/respond:
+    post:
+      tags: [shifts]
+      summary: Affected employee accepts or declines an emergency-override or <4-week short-notice shift change (FR-012, FR-013)
+      parameters:
+        - in: path
+          name: confirmation_id
+          required: true
+          schema: { type: string, format: uuid }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ShiftChangeConfirmationRespondRequest'
+      responses:
+        '200':
+          description: Confirmation decision saved (on AFVIS, override unassigns shift or short-notice edit reverts prior times and notifies Butikschef)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ShiftChangeConfirmationRead'
+        '401':
+          $ref: '#/components/responses/Unauthorized401'
+        '403':
+          $ref: '#/components/responses/Forbidden403'
+        '404':
+          $ref: '#/components/responses/NotFound404'
+        '409':
+          description: Confirmation has already been decided
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+
+  /shift-types/{shift_type_id}/checklist-templates:
+    get:
+      tags: [shifts]
+      summary: List checklist template items for a shift type (US-17 — Wave 3, FR-028)
+      parameters:
+        - in: path
+          name: shift_type_id
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        '200':
+          description: Ordered checklist template items
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/ChecklistTemplateItemRead'
+        '401':
+          $ref: '#/components/responses/Unauthorized401'
+        '404':
+          $ref: '#/components/responses/NotFound404'
+    put:
+      tags: [shifts]
+      summary: Define or modify checklist template items for a shift type (Butikschef only, US-17 — Wave 3, FR-028)
+      parameters:
+        - in: path
+          name: shift_type_id
+          required: true
+          schema: { type: string, format: uuid }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ChecklistTemplateReplaceRequest'
+      responses:
+        '200':
+          description: Updated checklist template items
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/ChecklistTemplateItemRead'
+        '401':
+          $ref: '#/components/responses/Unauthorized401'
+        '403':
+          $ref: '#/components/responses/Forbidden403'
+        '404':
+          $ref: '#/components/responses/NotFound404'
+
   /shifts/{shift_id}/checklist:
     get:
       tags: [shifts]
@@ -2343,6 +2621,8 @@ paths:
                   $ref: '#/components/schemas/ChecklistItemStatusRead'
         '401':
           $ref: '#/components/responses/Unauthorized401'
+        '403':
+          $ref: '#/components/responses/Forbidden403'
         '404':
           $ref: '#/components/responses/NotFound404'
     post:
@@ -2370,13 +2650,15 @@ paths:
                   $ref: '#/components/schemas/ChecklistItemStatusRead'
         '401':
           $ref: '#/components/responses/Unauthorized401'
+        '403':
+          $ref: '#/components/responses/Forbidden403'
         '404':
           $ref: '#/components/responses/NotFound404'
 
   /shifts/{shift_id}/handover-notes:
     get:
       tags: [shifts]
-      summary: Read handover notes for shift / business day (US-17 — Wave 3)
+      summary: Read handover notes for shift / business day and next open business day (US-17 — Wave 3)
       parameters:
         - in: path
           name: shift_id
@@ -2393,6 +2675,8 @@ paths:
                   $ref: '#/components/schemas/HandoverNoteRead'
         '401':
           $ref: '#/components/responses/Unauthorized401'
+        '403':
+          $ref: '#/components/responses/Forbidden403'
         '404':
           $ref: '#/components/responses/NotFound404'
     post:
@@ -2418,6 +2702,8 @@ paths:
                 $ref: '#/components/schemas/HandoverNoteRead'
         '401':
           $ref: '#/components/responses/Unauthorized401'
+        '403':
+          $ref: '#/components/responses/Forbidden403'
         '404':
           $ref: '#/components/responses/NotFound404'
 
@@ -2663,7 +2949,7 @@ paths:
           $ref: '#/components/responses/Unauthorized401'
     post:
       tags: [sick-reports]
-      summary: Report acute sickness on scheduled shift and send urgent alert to Butikschef (US-12)
+      summary: Submit acute sick report for one or more upcoming/in-progress shifts (AFVENTER_CHEF for employee; immediate GODKENDT when registered by Butikschef, US-12, FR-022)
       requestBody:
         required: true
         content:
@@ -2672,7 +2958,42 @@ paths:
               $ref: '#/components/schemas/SickReportCreate'
       responses:
         '201':
-          description: Shift marked sick-reported and manager alerted immediately
+          description: Sick report(s) created and urgent alert sent to Butikschef (or marked approved immediately if registered by Butikschef)
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/SickReportRead'
+        '401':
+          $ref: '#/components/responses/Unauthorized401'
+        '403':
+          $ref: '#/components/responses/Forbidden403'
+        '409':
+          description: Shift already has an active sick report or has already ended
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+
+  /sick-reports/{sick_report_id}/review:
+    post:
+      tags: [sick-reports]
+      summary: Approve or reject employee sick report (sets/clears is_sick_reported; reversible within 15-minute grace window unless already claimed, Butikschef only, US-12, FR-022)
+      parameters:
+        - in: path
+          name: sick_report_id
+          required: true
+          schema: { type: string, format: uuid }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SickReportReviewRequest'
+      responses:
+        '200':
+          description: Sick report decision applied
           content:
             application/json:
               schema:
@@ -2681,8 +3002,10 @@ paths:
           $ref: '#/components/responses/Unauthorized401'
         '403':
           $ref: '#/components/responses/Forbidden403'
+        '404':
+          $ref: '#/components/responses/NotFound404'
         '409':
-          description: Shift is already reported sick
+          description: 15-minute reversal grace window has expired or shift has already been taken over by a colleague
           content:
             application/json:
               schema:
@@ -2796,6 +3119,12 @@ paths:
           $ref: '#/components/responses/Forbidden403'
         '404':
           $ref: '#/components/responses/NotFound404'
+        '409':
+          description: Shift has already ended; contextual shift thread is read-only archive (FR-024)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
 
   /chat/threads/{thread_id}/takeover:
     post:
@@ -2815,6 +3144,8 @@ paths:
                 $ref: '#/components/schemas/SwapRequestRead'
         '401':
           $ref: '#/components/responses/Unauthorized401'
+        '403':
+          $ref: '#/components/responses/Forbidden403'
         '404':
           $ref: '#/components/responses/NotFound404'
         '409':

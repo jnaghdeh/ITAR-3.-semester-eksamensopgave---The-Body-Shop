@@ -33,7 +33,7 @@ This document specifies the three non-REST external/real-time boundaries mandate
 ### Event Routing Rules
 | Event | Recipients | UI Effect |
 |---|---|---|
-| `chat.message` | Members of `DIRECT_1_TO_1` thread, or all active store users for `STORE_GROUP` / `SHIFT` thread | Appends message in real time without page reload (`US-14`, `US-16`) |
+| `chat.message` | Members of `DIRECT_1_TO_1` thread; all active store users for `STORE_GROUP` or open `SHIFT` threads (`open_status != 'NONE'`); or ONLY the assigned employee, *Butikschef*, and colleagues involved in an active swap/handover for assigned non-open `SHIFT` threads (`FR-004`, `FR-024`) | Appends message in real time without page reload (`US-14`, `US-16`) |
 | `notification.created` | Target `recipient_id` (always delivered in-app; OS pop-up gated by preferences) | Increments unread badge & displays toast |
 | `schedule.published` | All active store users | Refreshes *"Min vagtplan"* & *"Teamoversigt"* (`US-06`, `US-07`) |
 | `shift.updated` | Affected assignees + *Butikschef* + viewers of *Ledige vagter* | Updates shift card & open-shift status live |
