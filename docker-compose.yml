@@ -1,0 +1,76 @@
+services:
+  db:
+    image: postgres:17-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-bodyshift}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-bodyshift_local_dev_only}
+      POSTGRES_DB: ${POSTGRES_DB:-bodyshift}
+    volumes:
+      - bodyshift_pgdata:/var/lib/postgresql/data
+    expose:
+      - "5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-bodyshift} -d ${POSTGRES_DB:-bodyshift}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+      start_period: 5s
+    networks:
+      - bodyshift_internal
+
+  backend:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-bodyshift}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-bodyshift_local_dev_only}
+      POSTGRES_DB: ${POSTGRES_DB:-bodyshift}
+      DATABASE_URL: ${DATABASE_URL:-postgresql://${POSTGRES_USER:-bodyshift}:${POSTGRES_PASSWORD:-bodyshift_local_dev_only}@db:5432/${POSTGRES_DB:-bodyshift}}
+      SESSION_COOKIE_SECURE: ${SESSION_COOKIE_SECURE:-false}
+      VAPID_PUBLIC_KEY: ${VAPID_PUBLIC_KEY:-}
+      VAPID_PRIVATE_KEY: ${VAPID_PRIVATE_KEY:-}
+      VAPID_SUBJECT: ${VAPID_SUBJECT:-mailto:admin@bodyshift.local}
+      SEED_DEV_PASSWORD: ${SEED_DEV_PASSWORD:-BodyShiftDev2026!}
+    volumes:
+      - ./specs/001-bodyshift-mvp/contracts/openapi.yaml:/app/specs/001-bodyshift-mvp/contracts/openapi.yaml:ro
+    expose:
+      - "8000"
+    networks:
+      - bodyshift_internal
+
+  frontend:
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile
+    restart: unless-stopped
+    depends_on:
+      - backend
+    ports:
+      - "8080:80"
+    networks:
+      - bodyshift_internal
+
+  swagger-ui:
+    image: swaggerapi/swagger-ui:latest
+    restart: unless-stopped
+    environment:
+      SWAGGER_JSON: /openapi/openapi.yaml
+    volumes:
+      - ./specs/001-bodyshift-mvp/contracts/openapi.yaml:/openapi/openapi.yaml:ro
+    ports:
+      - "8081:8080"
+    networks:
+      - bodyshift_internal
+
+volumes:
+  bodyshift_pgdata:
+
+networks:
+  bodyshift_internal:
+    driver: bridge

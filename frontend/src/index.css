@@ -1,0 +1,4 @@
+/* Phase 1 Setup (T005) minimal Tailwind CSS entrypoint. */
+@tailwind base;
+@tailwind components;
+@tailwind utilities;

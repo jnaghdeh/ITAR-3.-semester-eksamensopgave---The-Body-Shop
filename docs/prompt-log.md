@@ -77,6 +77,14 @@
   - **Keyholder, *Vareopfyldning* & Danish retail holidays (`FR-010`, `FR-011`)**: Unbroken 30-min open/close keyholder coverage (allowing separate opener/closer); *Vareopfyldning* always requires *Åbne-/lukkeansvarlig*; *Grundlovsdag* (5 Jun) and *Juleaftensdag* (24 Dec) closed by default; *Nytårsaftensdag* (31 Dec) open `10:00–14:00` with `+58 kr./t` holiday supplement.
   - **Overrides, swaps, sick leave & payroll (`FR-012`, `FR-017`, `FR-022`, `FR-025`, `FR-032`)**: Double-booking strictly non-overridable; pending vacation wishes emit advisory warnings; acute sick reports require confirmation modal + manager approval with a 15-min reversal window; announcements use explicit *"Markér som læst"*; `payroll_exports` stores an immutable `csv_content` snapshot.
 
+### `P-07` — Phase 1 Setup: 3-Layer Skeleton, PWA Config & 4-Service Docker Compose (`T001`–`T008`)
+- **Date**: 2026-12-01
+- **Spec Kit Phase**: `/speckit-implement T001-T008` + Critical Review Remediation
+- **Model**: Gemini 4 Neon (High)
+- **Intent**: Scaffold the strict three-layer Python 3.13 / FastAPI directory layout (`presentation`, `business`, `data`), React + TypeScript + Vite + Tailwind Danish PWA configuration (`manifest.webmanifest`, `sw.js`, `nginx.conf`, PNG icons), secrets hygiene templates (`.gitignore`, `.env.example`, `.dockerignore`), and the 4-service `docker-compose.yml` topology (`db`, `backend`, `frontend`, `swagger-ui`) on `bodyshift_internal`.
+- **Key Prompt Summary**: Executed the Phase 1 Setup batch (`T001`–`T008`) against `plan.md`, `constitution.md` (v1.3.0), and `contracts/realtime-and-external-interfaces.md`, followed by a human-triggered critical code review and remediation pass hardening Service Worker same-origin navigation, raster PNG PWA icons, `tsconfig.json` config coverage, `DATABASE_URL` credential derivation in Compose, non-root `backend` container execution, and upstream `X-Forwarded-Proto` preservation in Nginx.
+- **Human Review & Outcome**: Verified `npm run typecheck`, `npm run build`, `sw.js` same-origin URL guard checks, `docker compose config` (default + overridden `POSTGRES_PASSWORD`), `nginx -t`, non-root container user check, and full `docker compose build` (`backend` Python 3.13 + `frontend` Node 22 → Nginx 1.27). Ready for human commit before Phase 2 (`T009`–`T021`).
+
 ---
 
 ## 3. AI Architecture Decisions Evaluated by the Team (`T2 › 10`)
@@ -96,6 +104,5 @@
 
 *(Team members append curated entries here as each phase progresses — keep entries concise and exam-ready.)*
 
-- **`P-07` (`/speckit-analyze` — Gemini 4 Neon)**: Post-checklist cross-artefact consistency audit across `spec.md`, `plan.md`, `data-model.md`, `contracts/openapi.yaml`, and `tasks.md`.
-- **`P-08+` (`/speckit-implement` — Gemini 4 Neon / Hydrogen)**: Key implementation prompts (3-layer scaffold & AST test, Danish labour-law engine, swap/chat real-time flows, `salary.dk` CSV & RBAC/GDPR security suite) noting diffs reviewed and tests verified.
+- **`P-08+` (`/speckit-implement` — Gemini 4 Neon / Hydrogen)**: Key implementation prompts (Phase 2 foundation & AST layer-boundary test, Danish labour-law engine, swap/chat real-time flows, `salary.dk` CSV & RBAC/GDPR security suite) noting diffs reviewed and tests verified.
 - **`P-Final` (`/speckit-converge` — Gemini 4 Carbon)**: Final gap audit against `spec.md`, `plan.md`, `tasks.md`, and `D1`–`D10` deliverables.
