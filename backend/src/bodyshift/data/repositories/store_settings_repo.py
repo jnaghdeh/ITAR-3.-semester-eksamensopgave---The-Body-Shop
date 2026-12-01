@@ -195,6 +195,60 @@ class StoreSettingsRepository:
 
         return run_db_operation(_exec)
 
+    def save_vapid_keys_if_missing(
+        self,
+        vapid_public_key: str,
+        vapid_private_key: str,
+    ) -> StoreSettingsRecord:
+        """Atomically persist VAPID keys only if none are currently stored (concurrency-safe)."""
+
+        def _exec() -> StoreSettingsRecord:
+            with self._conn.cursor() as cur:
+                cur.execute(
+                    """
+                    INSERT INTO store_settings (id, vapid_public_key, vapid_private_key, updated_at)
+                    VALUES (1, %s, %s, NOW())
+                    ON CONFLICT (id) DO UPDATE
+                    SET
+                        vapid_public_key = CASE
+                            WHEN store_settings.vapid_public_key IS NULL
+                                AND store_settings.vapid_private_key IS NULL
+                            THEN EXCLUDED.vapid_public_key
+                            ELSE store_settings.vapid_public_key
+                        END,
+                        vapid_private_key = CASE
+                            WHEN store_settings.vapid_public_key IS NULL
+                                AND store_settings.vapid_private_key IS NULL
+                            THEN EXCLUDED.vapid_private_key
+                            ELSE store_settings.vapid_private_key
+                        END,
+                        updated_at = CASE
+                            WHEN store_settings.vapid_public_key IS NULL
+                                AND store_settings.vapid_private_key IS NULL
+                            THEN NOW()
+                            ELSE store_settings.updated_at
+                        END
+                    RETURNING
+                        id,
+                        store_name,
+                        timezone,
+                        supplement_evening_dkk,
+                        supplement_saturday_dkk,
+                        supplement_sunday_holiday_dkk,
+                        weekly_wage_budget_dkk,
+                        vapid_public_key,
+                        vapid_private_key,
+                        updated_at
+                    """,
+                    (vapid_public_key, vapid_private_key),
+                )
+                row = cur.fetchone()
+                if row is None:
+                    raise DataError("Failed to persist VAPID keys into store_settings.")
+                return _row_to_settings(row)
+
+        return run_db_operation(_exec)
+
     def get_opening_hours(self) -> list[StoreOpeningHourRecord]:
         def _exec() -> list[StoreOpeningHourRecord]:
             with self._conn.cursor() as cur:

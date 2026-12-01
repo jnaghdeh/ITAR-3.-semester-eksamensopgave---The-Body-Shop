@@ -83,7 +83,23 @@
 - **Model**: Gemini 4 Neon (High)
 - **Intent**: Scaffold the strict three-layer Python 3.13 / FastAPI directory layout (`presentation`, `business`, `data`), React + TypeScript + Vite + Tailwind Danish PWA configuration (`manifest.webmanifest`, `sw.js`, `nginx.conf`, PNG icons), secrets hygiene templates (`.gitignore`, `.env.example`, `.dockerignore`), and the 4-service `docker-compose.yml` topology (`db`, `backend`, `frontend`, `swagger-ui`) on `bodyshift_internal`.
 - **Key Prompt Summary**: Executed the Phase 1 Setup batch (`T001`–`T008`) against `plan.md`, `constitution.md` (v1.3.0), and `contracts/realtime-and-external-interfaces.md`, followed by a human-triggered critical code review and remediation pass hardening Service Worker same-origin navigation, raster PNG PWA icons, `tsconfig.json` config coverage, `DATABASE_URL` credential derivation in Compose, non-root `backend` container execution, and upstream `X-Forwarded-Proto` preservation in Nginx.
-- **Human Review & Outcome**: Verified `npm run typecheck`, `npm run build`, `sw.js` same-origin URL guard checks, `docker compose config` (default + overridden `POSTGRES_PASSWORD`), `nginx -t`, non-root container user check, and full `docker compose build` (`backend` Python 3.13 + `frontend` Node 22 → Nginx 1.27). Ready for human commit before Phase 2 (`T009`–`T021`).
+- **Human Review & Outcome**: Verified `npm run typecheck`, `npm run build`, `sw.js` same-origin URL guard checks, `docker compose config` (default + overridden `POSTGRES_PASSWORD`), `nginx -t`, non-root container user check, and full `docker compose build` (`backend` Python 3.13 + `frontend` Node 22 → Nginx 1.27). Committed to `main` (`1e8da4c`).
+
+### `P-08` — Phase 2 Foundational (Part 1): Config, 31-Table PostgreSQL 17 Schema, UoW & Core Repositories (`T009`–`T014`)
+- **Date**: 2026-12-01
+- **Spec Kit Phase**: `/speckit-implement T009-T014`
+- **Model**: Gemini 4 Neon (High)
+- **Intent**: Implement the environment settings loader (`config.py`), idempotent 31-table PostgreSQL 17 DDL (`001_schema.sql`), `psycopg_pool` connection management + `UnitOfWork` transaction lifecycle + plain-Python persistence dataclasses (`db.py`, `uow.py`, `records.py`), pure domain exceptions (`business/exceptions.py`), and core repositories (`session_repo.py`, `store_settings_repo.py`, `notification_repo.py`).
+- **Key Prompt Summary**: Implemented `T009`–`T014` strictly enforcing downward-only layer dependencies, zero hardcoded credentials, GDPR exclusion of private phone columns from `employees`, and transactional safety (including blocking stale repository access after `UnitOfWork.__exit__`).
+- **Human Review & Outcome**: Verified with 55 automated unit and live PostgreSQL 17 regression tests (`backend/tests/unit/test_batch2_foundation.py`) using rolled-back transactions without mutating dev data. Committed to `main` (`5238655`).
+
+### `P-09` — Phase 2 Foundational (Part 2): Core Services, RBAC, WebSocket Gateway, FastAPI Bootstrap & Seed Runner (`T015`–`T019`)
+- **Date**: 2026-12-01
+- **Spec Kit Phase**: `/speckit-implement T015-T019` + Adversarial Critical Review & Remediation
+- **Model**: Gemini 4 Neon (High)
+- **Intent**: Build the Layer-2 core services (`HealthService`, `StoreSettingsService`, `NotificationService`, `SessionService`), Danish exception-to-HTTP mapper + shared DTOs + two-stage RBAC (`401` / `403 PASSWORD_CHANGE_REQUIRED` / `403 FORBIDDEN_ROLE`), cookie-authenticated `/ws` gateway (`ConnectionManager` + `4401`/`4403` close codes), FastAPI composition root (`main.py`) with genuine OpenAPI 3.0.3 output, and the idempotent Frederiksberg Centret store seed runner (`seed.py`).
+- **Key Prompt Summary**: Executed `/speckit-implement T015-T019`, then ran a strict read-only adversarial code review against live PostgreSQL 17, followed by a dedicated remediation prompt fixing every must-fix defect before acceptance.
+- **Human Review & Outcome**: Adversarial review caught and fixed seven concrete defect areas that initial passing tests had missed: (1) expired session `DELETE` rolling back inside `UnitOfWork` before `UnauthorizedError`, (2) partial/malformed VAPID env validation & concurrency-safe `save_vapid_keys_if_missing`, (3) numeric overflow `500`s / explicit `null` handling on `StoreSettingsUpdate` / safe Danish `500` fallback handler, (4) WebSocket CSWSH `Origin` validation (trusting only `Host` + private-proxy `X-Forwarded-Proto`), rejecting all `/ws` query parameters, binary-frame `1003` handling, and post-registration revocation re-checks, (5) genuine OpenAPI `3.0.3` conversion (`nullable: true`, singular `example`, `cookieAuth`, `servers`), (6) holiday/date-boundary seed fixes, preserving manager-deleted `checklist_templates`, and cleanly disabling demo seeding when `SEED_DEV_PASSWORD` is empty, and (7) replacing destructive `TRUNCATE` in `test_batch3_foundation.py` with isolated temporary PostgreSQL schemas.
 
 ---
 
