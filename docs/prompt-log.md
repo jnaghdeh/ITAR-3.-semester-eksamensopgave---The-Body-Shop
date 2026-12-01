@@ -57,6 +57,26 @@
   - Verified strict downward-only 3-layer imports (`presentation → business → data`) backed by an AST boundary test (`test_layer_boundaries.py`).
   - Split Wave 1 into `1A` (`US-01`–`US-07`), `1B` (`US-10`–`US-16`), and `1C` (`US-18`–`US-19` + security/contract audit) so the paper schedule is replaced first, WhatsApp second, and manual `salary.dk` tallying third.
 
+### `P-05` — Dependency-Ordered Task Breakdown (`/speckit-tasks`)
+- **Date**: 2026-11-30
+- **Spec Kit Phase**: `/speckit-tasks`
+- **Model**: Gemini 4 Neon
+- **Intent**: Generate an actionable, dependency-ordered `specs/001-bodyshift-mvp/tasks.md` (`T001`–`T140`) grouped by user story and MoSCoW wave (`Wave 1A`, `Wave 1B`, `Wave 1C`, `Wave 2`, `Wave 3`) with explicit `[P]` parallel markers and per-story test gates.
+- **Key Prompt Summary**: Invoked `/speckit-tasks` against `spec.md`, `plan.md`, `data-model.md`, and `contracts/openapi.yaml` to map every functional requirement (`FR-001`–`FR-032`) to concrete backend, frontend, contract, and security tasks.
+- **Human Review & Outcome**: Verified full traceability across all 19 user stories (`US-01`–`US-19`), mandatory Wave 1C OpenAPI/RBAC release gates (`T134`–`T135`), and exam deliverables (`T136`–`T140`).
+
+### `P-06` — Pre-Implementation Requirements & Compliance Review (`CHK001`–`CHK038`)
+- **Date**: 2026-11-30 – 2026-12-01
+- **Spec Kit Phase**: `/speckit-checklist` + Interactive Team Review (`pre-implement.md`)
+- **Model**: Gemini 4 Hydrogen (Medium / High)
+- **Intent**: Stress-test all requirements across `spec.md`, `data-model.md`, `research.md`, `contracts/openapi.yaml`, and `tasks.md` against Danish labour-law edge cases, payroll rules, UX/accessibility, GDPR, and operational resilience before running `/speckit-analyze` and `/speckit-implement`.
+- **Key Prompt Summary**: Walked interactively through all 38 checklist items (`CHK001`–`CHK038`) in `specs/001-bodyshift-mvp/checklists/pre-implement.md`, resolving domain ambiguities and updating the specification and downstream design artefacts after each team decision.
+- **Human Review & Outcome**: Closed all `38/38` checklist items (`[x]`) with explicit team-confirmed rules:
+  - **48h / 17-week average (`FR-011`)**: Fixed 17-week divisor for new hires; paid vacation (contracted hours) and sick leave (scheduled hours) count toward the 48h ceiling without lowering the average; `Europe/Copenhagen` calendar-day evaluation across DST transitions.
+  - **Mandatory break & supplement deduction (`FR-011`, `FR-031`)**: Changed from `> 6h` to `>= 6h` gross duration (`30` min contiguous unpaid break); deducted from `Normaltimer` first rather than shift midpoint; `0 <= break_minutes < clocked gross` and automatic `0`-reset when planned `>= 6h` shifts clock out `< 6h`.
+  - **Keyholder, *Vareopfyldning* & Danish retail holidays (`FR-010`, `FR-011`)**: Unbroken 30-min open/close keyholder coverage (allowing separate opener/closer); *Vareopfyldning* always requires *Åbne-/lukkeansvarlig*; *Grundlovsdag* (5 Jun) and *Juleaftensdag* (24 Dec) closed by default; *Nytårsaftensdag* (31 Dec) open `10:00–14:00` with `+58 kr./t` holiday supplement.
+  - **Overrides, swaps, sick leave & payroll (`FR-012`, `FR-017`, `FR-022`, `FR-025`, `FR-032`)**: Double-booking strictly non-overridable; pending vacation wishes emit advisory warnings; acute sick reports require confirmation modal + manager approval with a 15-min reversal window; announcements use explicit *"Markér som læst"*; `payroll_exports` stores an immutable `csv_content` snapshot.
+
 ---
 
 ## 3. AI Architecture Decisions Evaluated by the Team (`T2 › 10`)
@@ -66,6 +86,9 @@
 | **Authentication & Instant Offboarding (`US-01`, `T2 › 9`)** | Stateless `JWT` bearer tokens stored in `localStorage` and passed via `?token=` on WebSockets | **Modified by Team** → Stateful PostgreSQL `sessions` table with `HttpOnly; SameSite=Lax` cookies | Stateless JWTs cannot guarantee immediate lockout on employee deactivation (`US-01` AC2) without a DB lookup anyway, and `localStorage`/URL tokens expose credentials to XSS and access logs. Verified via same-origin Nginx WebSocket handshake and planned revocation test (`test_rbac_gdpr_revocation.py`). |
 | **Private Calendar Sync (`US-07`, `T2 › 5`)** | RFC 5545 per-employee `.ics` subscription feed with rotatable token and `STATUS:CANCELLED` tombstones (instead of Google/Apple OAuth2) | **Verified & Kept** | Checked RFC 5545 `UID`/`SEQUENCE` cancellation semantics across Apple & Google Calendar. Keeps `docker compose up` 100 % self-contained without third-party OAuth secrets while revoking immediately when `calendar_token` is nulled on deactivation. |
 | **Wave 1 Execution Granularity (`Principle I`)** | Single flat 16-story Wave 1 milestone | **Modified by Team** → Split into `Wave 1A` (7 stories), `Wave 1B` (7 stories), and `Wave 1C` (2 stories + audit) | Reduces integration risk before the `2026-12-16` deadline and gives three clean vertical demo milestones (Paper replacement → WhatsApp replacement → `salary.dk` payroll). |
+| **Unpaid Break Placement in Supplements (`FR-031`, `CHK002`)** | Chronological midpoint placement of unpaid break minutes | **Modified by Team** → Deduct unpaid breaks from `Normaltimer` (non-supplement hours) first, then lowest-rate supplement hours | Midpoint placement could arbitrarily penalise evening/Saturday supplements when a shift crosses 18:00 or 15:00; normal-hours-first deduction is deterministic, fair to employees, and matches store payroll practice (`test_salary_csv.py`). |
+| **Historical Payroll Immutability (`FR-032`, `CHK012`)** | Store only `total_gross_dkk` and `csv_sha256` in `payroll_exports` and recompute on re-download | **Modified by Team** → Persist immutable `csv_content` snapshot in `payroll_exports` (`pay_period UNIQUE`) | Recomputing on re-export would silently alter historical pay totals if `hourly_wage_dkk` or supplement rates are updated later; storing the frozen CSV snapshot guarantees exact audit repeatability. |
+| **Acute Sick-Leave Activation & Recovery (`FR-022`, `CHK020`)** | Immediate active sick-reporting on employee click without confirmation or manager approval | **Modified by Team** → Mandatory confirmation modal, `AFVENTER_CHEF` manager approval before team release, and 15-min manager reversal grace window | Prevents accidental sick reports from disrupting floor coverage and ensures the store manager controls team-wide release while retaining a short undo window for misclicks. |
 
 ---
 
@@ -73,6 +96,6 @@
 
 *(Team members append curated entries here as each phase progresses — keep entries concise and exam-ready.)*
 
-- **`P-05` (`/speckit-tasks` — Gemini 4 Neon)**: Dependency-ordered task list across `Wave 1A`, `Wave 1B`, `Wave 1C`, `Wave 2`, and `Wave 3`.
-- **`P-06+` (`/speckit-implement` — Gemini 4 Neon / Hydrogen)**: Key implementation prompts (3-layer scaffold & AST test, Danish labour-law engine, swap/chat real-time flows, `salary.dk` CSV & RBAC/GDPR security suite) noting diffs reviewed and tests verified.
+- **`P-07` (`/speckit-analyze` — Gemini 4 Neon)**: Post-checklist cross-artefact consistency audit across `spec.md`, `plan.md`, `data-model.md`, `contracts/openapi.yaml`, and `tasks.md`.
+- **`P-08+` (`/speckit-implement` — Gemini 4 Neon / Hydrogen)**: Key implementation prompts (3-layer scaffold & AST test, Danish labour-law engine, swap/chat real-time flows, `salary.dk` CSV & RBAC/GDPR security suite) noting diffs reviewed and tests verified.
 - **`P-Final` (`/speckit-converge` — Gemini 4 Carbon)**: Final gap audit against `spec.md`, `plan.md`, `tasks.md`, and `D1`–`D10` deliverables.

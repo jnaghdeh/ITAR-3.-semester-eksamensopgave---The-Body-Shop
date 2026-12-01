@@ -245,6 +245,9 @@ Records when a published shift is swapped/unassigned away from an employee or de
 | `shift_id` | `UUID` | `NOT NULL REFERENCES shifts(id) ON DELETE RESTRICT` | Affected scheduled shift |
 | `employee_id` | `UUID` | `NOT NULL REFERENCES employees(id) ON DELETE RESTRICT` | Sick employee |
 | `note` | `TEXT` | `NULL` | Short note visible ONLY to employee & *Butikschef* (GDPR health privacy) |
+| `status` | `TEXT` | `NOT NULL DEFAULT 'AFVENTER_CHEF' CHECK (status IN ('AFVENTER_CHEF', 'GODKENDT', 'AFVIST'))` | Manager approval required before shift becomes active/sick-reported (`FR-022`) |
+| `reviewed_by` | `UUID` | `NULL REFERENCES employees(id) ON DELETE RESTRICT` | *Butikschef* who approved/rejected |
+| `reviewed_at` | `TIMESTAMPTZ` | `NULL` | Review timestamp (15-min manager reversal grace window) |
 | `released_as_open_at` | `TIMESTAMPTZ` | `NULL` | Timestamp when manager clicked *Frigiv akut vagt* (`US-13`) |
 | `released_by` | `UUID` | `NULL REFERENCES employees(id) ON DELETE RESTRICT` | Manager who released shift |
 | `reported_at` | `TIMESTAMPTZ` | `NOT NULL DEFAULT NOW()` | Report timestamp |
@@ -343,7 +346,7 @@ Guarantees at the PostgreSQL transaction level that no employee can ever hold tw
 
 #### `time_entry_audit_logs` & `payroll_exports` (Immutable Audit Logs, `FR-031`, `FR-032`, `SC-008`)
 - `time_entry_audit_logs`: `id UUID PK`, `time_entry_id UUID NOT NULL REFERENCES time_entries(id) ON DELETE RESTRICT`, `actor_id UUID NULL REFERENCES employees(id) ON DELETE RESTRICT`, `action TEXT NOT NULL CHECK (action IN ('CLOCK_IN', 'CLOCK_OUT_AUTO_APPROVED', 'CLOCK_OUT_DEVIATION', 'DEVIATION_SUBMITTED', 'MANAGER_APPROVED', 'MANAGER_ADJUSTED_APPROVED', 'MANAGER_REJECTED_RETURN'))`, `previous_snapshot JSONB NULL`, `new_snapshot JSONB NOT NULL`, `created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()`.
-- `payroll_exports`: `id UUID PK`, `pay_period TEXT NOT NULL`, `exported_by UUID NOT NULL REFERENCES employees(id) ON DELETE RESTRICT`, `employee_count INTEGER NOT NULL`, `total_gross_dkk NUMERIC(12,2) NOT NULL`, `csv_sha256 TEXT NOT NULL`, `exported_at TIMESTAMPTZ NOT NULL DEFAULT NOW()`.
+- `payroll_exports`: `id UUID PK`, `pay_period TEXT NOT NULL UNIQUE`, `exported_by UUID NOT NULL REFERENCES employees(id) ON DELETE RESTRICT`, `employee_count INTEGER NOT NULL`, `total_gross_dkk NUMERIC(12,2) NOT NULL`, `csv_content TEXT NOT NULL`, `csv_sha256 TEXT NOT NULL`, `exported_at TIMESTAMPTZ NOT NULL DEFAULT NOW()`. (Persists the exact frozen UTF-8 CSV snapshot on first export so re-downloads always return identical historical totals even if `hourly_wage_dkk` or supplement rates change later.)
 
 ---
 

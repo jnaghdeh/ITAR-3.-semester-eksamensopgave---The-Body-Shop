@@ -622,7 +622,7 @@ components:
 
     CoverageGapRead:
       type: object
-      required: [local_date, gap_start, gap_end, reason_da]
+      required: [local_date, gap_start, gap_end, gap_type, reason_da]
       properties:
         local_date:
           type: string
@@ -633,6 +633,9 @@ components:
         gap_end:
           type: string
           example: "12:00"
+        gap_type:
+          type: string
+          enum: [ZERO_COVERAGE, MISSING_KEYHOLDER, SICK_UNCOVERED]
         reason_da:
           type: string
 
@@ -1556,7 +1559,7 @@ components:
 
     PayrollBlockingEntry:
       type: object
-      required: [entry_id, employee_id, employee_name, status, reason_da]
+      required: [entry_id, employee_id, employee_name, local_date, clock_in_at, status, reason_da]
       properties:
         entry_id:
           type: string
@@ -1566,8 +1569,15 @@ components:
           format: uuid
         employee_name:
           type: string
+        local_date:
+          type: string
+          format: date
+        clock_in_at:
+          type: string
+          format: date-time
         status:
           type: string
+          enum: [REGISTRERET, AFVENTER_GODKENDELSE, AFVIST_RETUR]
         reason_da:
           type: string
 
