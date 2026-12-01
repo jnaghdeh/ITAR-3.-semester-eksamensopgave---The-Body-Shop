@@ -1,0 +1,489 @@
+/**
+ * Real-time notification, toast, and WebSocket event hub for BodyShift PWA (T021).
+ *
+ * Maintains a single shared same-origin `/ws` connection scoped to the active
+ * authenticated `user.id` (never opened while `must_change_password === true`),
+ * clears ALL private notifications, unread counts, toasts, and timers on logout
+ * or user switch, aborts stale in-flight fetches, enforces immediate logout on
+ * `session.revoked`/`4401`, and immediately enforces password change on `4403`.
+ */
+
+import {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react";
+import {
+  ApiError,
+  fetchNotifications,
+  markNotificationRead,
+} from "../api/client";
+import type {
+  NotificationCategory,
+  NotificationListResponse,
+  NotificationRead,
+  WebSocketEnvelope,
+} from "../api/types";
+import {
+  useWebSocket,
+  type WebSocketConnectionStatus,
+} from "../api/useWebSocket";
+import { useAuth } from "./AuthContext";
+
+export interface ToastItem {
+  id: string;
+  titleDa: string;
+  bodyDa: string;
+  linkPath: string | null;
+  category?: NotificationCategory;
+  variant: "info" | "success" | "warning" | "error";
+}
+
+export type WsEventSubscriber = (envelope: WebSocketEnvelope) => void;
+
+export interface NotificationStateSnapshot {
+  notifications: NotificationRead[];
+  unreadCount: number;
+  isLoading: boolean;
+  toasts: ToastItem[];
+}
+
+export interface NotificationStoreDependencies {
+  fetchNotifications: (signal?: AbortSignal) => Promise<NotificationListResponse>;
+  markNotificationRead: (notificationId: string) => Promise<NotificationRead>;
+  toastTtlMs: number;
+}
+
+const DEFAULT_NOTIFICATION_DEPS: NotificationStoreDependencies = {
+  fetchNotifications,
+  markNotificationRead,
+  toastTtlMs: 6000,
+};
+
+function isNotificationPayload(data: unknown): data is NotificationRead {
+  if (typeof data !== "object" || data === null) {
+    return false;
+  }
+  const candidate = data as Record<string, unknown>;
+  return (
+    typeof candidate.id === "string" &&
+    typeof candidate.title_da === "string" &&
+    typeof candidate.body_da === "string"
+  );
+}
+
+/**
+ * Pure generation- and user-scoped notification & toast state machine shared by
+ * `NotificationProvider` and automated regression tests.
+ */
+export class NotificationStore {
+  private state: NotificationStateSnapshot = {
+    notifications: [],
+    unreadCount: 0,
+    isLoading: false,
+    toasts: [],
+  };
+
+  private activeUserId: string | null = null;
+  private generation = 0;
+  private inflightAbort: AbortController | null = null;
+  private readonly toastTimers = new Map<string, ReturnType<typeof setTimeout>>();
+  private readonly listeners = new Set<
+    (snapshot: NotificationStateSnapshot) => void
+  >();
+  private readonly deps: NotificationStoreDependencies;
+
+  constructor(deps: Partial<NotificationStoreDependencies> = {}) {
+    this.deps = { ...DEFAULT_NOTIFICATION_DEPS, ...deps };
+  }
+
+  getSnapshot(): NotificationStateSnapshot {
+    return this.state;
+  }
+
+  getActiveUserId(): string | null {
+    return this.activeUserId;
+  }
+
+  getActiveToastTimerCount(): number {
+    return this.toastTimers.size;
+  }
+
+  subscribe(
+    listener: (snapshot: NotificationStateSnapshot) => void
+  ): () => void {
+    this.listeners.add(listener);
+    return () => {
+      this.listeners.delete(listener);
+    };
+  }
+
+  private setState(next: NotificationStateSnapshot): void {
+    this.state = next;
+    for (const listener of this.listeners) {
+      listener(this.state);
+    }
+  }
+
+  private abortInflightFetch(): void {
+    if (this.inflightAbort) {
+      this.inflightAbort.abort();
+      this.inflightAbort = null;
+    }
+  }
+
+  private clearAllToastTimers(): void {
+    for (const timer of this.toastTimers.values()) {
+      clearTimeout(timer);
+    }
+    this.toastTimers.clear();
+  }
+
+  /**
+   * Synchronise store ownership with the authenticated user.
+   * Any logout, password-change block, or user-ID change immediately wipes all
+   * private notifications, unread counts, toasts, and timers and aborts in-flight fetches.
+   */
+  syncSession(userId: string | null, enabled: boolean): void {
+    const nextUserId = enabled && userId ? userId : null;
+    if (nextUserId === this.activeUserId) {
+      return;
+    }
+
+    this.abortInflightFetch();
+    this.clearAllToastTimers();
+    this.generation += 1;
+    this.activeUserId = nextUserId;
+
+    this.setState({
+      notifications: [],
+      unreadCount: 0,
+      isLoading: false,
+      toasts: [],
+    });
+
+    if (nextUserId !== null) {
+      void this.refreshNotifications();
+    }
+  }
+
+  async refreshNotifications(): Promise<void> {
+    if (this.activeUserId === null) {
+      return;
+    }
+    this.abortInflightFetch();
+    const requestGen = ++this.generation;
+    const ownerUserId = this.activeUserId;
+    const controller = new AbortController();
+    this.inflightAbort = controller;
+
+    this.setState({ ...this.state, isLoading: true });
+    try {
+      const response = await this.deps.fetchNotifications(controller.signal);
+      if (
+        requestGen !== this.generation ||
+        this.activeUserId !== ownerUserId
+      ) {
+        return;
+      }
+      this.inflightAbort = null;
+      this.setState({
+        ...this.state,
+        notifications: response.items,
+        unreadCount: response.unread_count,
+        isLoading: false,
+      });
+    } catch (err) {
+      if (
+        requestGen !== this.generation ||
+        this.activeUserId !== ownerUserId
+      ) {
+        return;
+      }
+      this.inflightAbort = null;
+      if (err instanceof DOMException && err.name === "AbortError") {
+        this.setState({ ...this.state, isLoading: false });
+        return;
+      }
+      // Tolerate 404 before /api/v1/notifications route is wired in Phase 16 (T102).
+      if (err instanceof ApiError && err.status === 404) {
+        this.setState({
+          ...this.state,
+          notifications: [],
+          unreadCount: 0,
+          isLoading: false,
+        });
+        return;
+      }
+      this.setState({ ...this.state, isLoading: false });
+    }
+  }
+
+  async markAsRead(notificationId: string): Promise<void> {
+    if (this.activeUserId === null) {
+      return;
+    }
+    const ownerUserId = this.activeUserId;
+    const requestGen = this.generation;
+
+    let wasUnread = false;
+    const optimistic = this.state.notifications.map((item) => {
+      if (item.id === notificationId && !item.is_read) {
+        wasUnread = true;
+        return { ...item, is_read: true };
+      }
+      return item;
+    });
+
+    this.setState({
+      ...this.state,
+      notifications: optimistic,
+      unreadCount: wasUnread
+        ? Math.max(0, this.state.unreadCount - 1)
+        : this.state.unreadCount,
+    });
+
+    try {
+      const updated = await this.deps.markNotificationRead(notificationId);
+      if (
+        requestGen !== this.generation ||
+        this.activeUserId !== ownerUserId
+      ) {
+        return;
+      }
+      this.setState({
+        ...this.state,
+        notifications: this.state.notifications.map((item) =>
+          item.id === updated.id ? updated : item
+        ),
+      });
+    } catch {
+      // Keep optimistic state if backend is temporarily unreachable; refresh later.
+    }
+  }
+
+  pushToast(toast: Omit<ToastItem, "id">): string {
+    const id = `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+    const entry: ToastItem = { ...toast, id };
+    const nextToasts = [entry, ...this.state.toasts];
+    const dropped = nextToasts.slice(4);
+    for (const old of dropped) {
+      const oldTimer = this.toastTimers.get(old.id);
+      if (oldTimer !== undefined) {
+        clearTimeout(oldTimer);
+        this.toastTimers.delete(old.id);
+      }
+    }
+
+    this.setState({
+      ...this.state,
+      toasts: nextToasts.slice(0, 4),
+    });
+
+    const timer = setTimeout(() => {
+      this.dismissToast(id);
+    }, this.deps.toastTtlMs);
+    this.toastTimers.set(id, timer);
+    return id;
+  }
+
+  dismissToast(toastId: string): void {
+    const timer = this.toastTimers.get(toastId);
+    if (timer !== undefined) {
+      clearTimeout(timer);
+      this.toastTimers.delete(toastId);
+    }
+    const remaining = this.state.toasts.filter((item) => item.id !== toastId);
+    if (remaining.length !== this.state.toasts.length) {
+      this.setState({
+        ...this.state,
+        toasts: remaining,
+      });
+    }
+  }
+
+  handleWsEnvelope(
+    envelope: WebSocketEnvelope,
+    expectedUserId: string | null
+  ): boolean {
+    if (this.activeUserId === null || this.activeUserId !== expectedUserId) {
+      return false;
+    }
+
+    if (envelope.event === "notification.created") {
+      if (isNotificationPayload(envelope.data)) {
+        const incoming: NotificationRead = {
+          id: envelope.data.id,
+          category: envelope.data.category ?? "CRITICAL_SHIFT",
+          title_da: envelope.data.title_da,
+          body_da: envelope.data.body_da,
+          link_path: envelope.data.link_path ?? null,
+          is_read: Boolean(envelope.data.is_read),
+          created_at: envelope.data.created_at ?? envelope.timestamp,
+        };
+        const alreadyExists = this.state.notifications.some(
+          (existing) => existing.id === incoming.id
+        );
+        if (!alreadyExists) {
+          this.setState({
+            ...this.state,
+            notifications: [incoming, ...this.state.notifications],
+            unreadCount: incoming.is_read
+              ? this.state.unreadCount
+              : this.state.unreadCount + 1,
+          });
+        }
+        this.pushToast({
+          titleDa: incoming.title_da,
+          bodyDa: incoming.body_da,
+          linkPath: incoming.link_path,
+          category: incoming.category,
+          variant:
+            incoming.category === "CRITICAL_SHIFT" ||
+            incoming.category === "SWAP_AND_SICK"
+              ? "warning"
+              : "info",
+        });
+      } else {
+        void this.refreshNotifications();
+      }
+    }
+
+    return true;
+  }
+
+  dispose(): void {
+    this.abortInflightFetch();
+    this.clearAllToastTimers();
+    this.generation += 1;
+    this.activeUserId = null;
+    this.listeners.clear();
+  }
+}
+
+export interface NotificationContextValue {
+  notifications: NotificationRead[];
+  unreadCount: number;
+  isLoading: boolean;
+  wsStatus: WebSocketConnectionStatus;
+  toasts: ToastItem[];
+  refreshNotifications: () => Promise<void>;
+  markAsRead: (notificationId: string) => Promise<void>;
+  pushToast: (toast: Omit<ToastItem, "id">) => void;
+  dismissToast: (toastId: string) => void;
+  subscribeWsEvent: (subscriber: WsEventSubscriber) => () => void;
+}
+
+const NotificationContext = createContext<NotificationContextValue | undefined>(
+  undefined
+);
+
+export function NotificationProvider({ children }: { children: ReactNode }) {
+  const {
+    user,
+    isAuthenticated,
+    mustChangePassword,
+    handleSessionRevoked,
+    markPasswordChangeRequired,
+    refreshUser,
+  } = useAuth();
+
+  const storeRef = useRef<NotificationStore | null>(null);
+  if (storeRef.current === null) {
+    storeRef.current = new NotificationStore();
+  }
+  const store = storeRef.current;
+
+  const [snapshot, setSnapshot] = useState<NotificationStateSnapshot>(() =>
+    store.getSnapshot()
+  );
+  const wsSubscribersRef = useRef(new Set<WsEventSubscriber>());
+
+  useEffect(() => {
+    const unsubscribe = store.subscribe(setSnapshot);
+    return () => {
+      unsubscribe();
+      store.dispose();
+    };
+  }, [store]);
+
+  const wsEnabled = isAuthenticated && !mustChangePassword && user !== null;
+  const activeUserId = wsEnabled ? user.id : null;
+
+  useEffect(() => {
+    store.syncSession(activeUserId, wsEnabled);
+  }, [store, activeUserId, wsEnabled]);
+
+  const subscribeWsEvent = useCallback((subscriber: WsEventSubscriber) => {
+    wsSubscribersRef.current.add(subscriber);
+    return () => {
+      wsSubscribersRef.current.delete(subscriber);
+    };
+  }, []);
+
+  const handleWsEvent = useCallback(
+    (envelope: WebSocketEnvelope) => {
+      const accepted = store.handleWsEnvelope(envelope, activeUserId);
+      if (!accepted) {
+        return;
+      }
+      for (const subscriber of wsSubscribersRef.current) {
+        subscriber(envelope);
+      }
+    },
+    [store, activeUserId]
+  );
+
+  const handleWsPasswordChangeRequired = useCallback(() => {
+    // Enforce redirect immediately even if `/api/v1/auth/me` is transiently unavailable.
+    markPasswordChangeRequired();
+    void refreshUser();
+  }, [markPasswordChangeRequired, refreshUser]);
+
+  const { status: wsStatus } = useWebSocket({
+    enabled: wsEnabled,
+    connectionKey: activeUserId,
+    onEvent: handleWsEvent,
+    onSessionRevoked: handleSessionRevoked,
+    onPasswordChangeRequired: handleWsPasswordChangeRequired,
+  });
+
+  const value = useMemo<NotificationContextValue>(
+    () => ({
+      notifications: snapshot.notifications,
+      unreadCount: snapshot.unreadCount,
+      isLoading: snapshot.isLoading,
+      wsStatus,
+      toasts: snapshot.toasts,
+      refreshNotifications: () => store.refreshNotifications(),
+      markAsRead: (id) => store.markAsRead(id),
+      pushToast: (toast) => {
+        store.pushToast(toast);
+      },
+      dismissToast: (id) => store.dismissToast(id),
+      subscribeWsEvent,
+    }),
+    [snapshot, wsStatus, store, subscribeWsEvent]
+  );
+
+  return (
+    <NotificationContext.Provider value={value}>
+      {children}
+    </NotificationContext.Provider>
+  );
+}
+
+export function useNotifications(): NotificationContextValue {
+  const ctx = useContext(NotificationContext);
+  if (!ctx) {
+    throw new Error(
+      "useNotifications must be used inside <NotificationProvider>."
+    );
+  }
+  return ctx;
+}

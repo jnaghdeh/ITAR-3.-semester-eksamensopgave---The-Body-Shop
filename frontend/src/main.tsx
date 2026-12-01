@@ -1,5 +1,6 @@
-// Phase 1 Setup (T005) minimal Vite entry stub so `npm run build` compiles cleanly.
-// Full providers (AuthContext, NotificationContext, Router) are wired in Phase 2 (T021).
+/**
+ * React PWA entry point for BodyShift (T021).
+ */
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import App from "./App";

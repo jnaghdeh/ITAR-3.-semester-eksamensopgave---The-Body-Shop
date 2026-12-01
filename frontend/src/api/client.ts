@@ -1,0 +1,456 @@
+/**
+ * Typed `/api/v1` HTTP client for BodyShift PWA (T021).
+ *
+ * Security & Resilience guarantees (Constitution Principles IV, V, VII):
+ * - Always sends `credentials: "include"` so the `HttpOnly; SameSite=Lax`
+ *   `bodyshift_session` cookie authenticates same-origin requests via Nginx.
+ * - Never stores tokens in `localStorage` or `sessionStorage`.
+ * - Surfaces HTTP `502`/`503`/`504` and network failures through an observable
+ *   outage state with Danish messaging WITHOUT reloading the page, logging out
+ *   the user, or clearing unsaved form state.
+ * - Tracks monotonic request sequence IDs so out-of-order concurrent responses
+ *   never clobber newer outage/recovery states, and NEVER clears a database
+ *   outage on 4xx responses that may not have touched PostgreSQL.
+ */
+
+import type {
+  ChangePasswordRequest,
+  ComplianceWarning,
+  CurrentUser,
+  HealthResponse,
+  LoginRequest,
+  NotificationListResponse,
+  NotificationRead,
+  StoreSettingsRead,
+  StoreSettingsUpdate,
+} from "./types";
+
+export const API_BASE_URL = "/api/v1";
+
+export const DEFAULT_OUTAGE_MESSAGE_DA =
+  "Tjenesten kan midlertidigt ikke kontakte databasen. Dine ikke-gemte ændringer er bevaret – prøv igen om et øjeblik.";
+
+export const DEFAULT_NETWORK_ERROR_DA =
+  "Ingen forbindelse til serveren. Dine ikke-gemte ændringer er bevaret i browseren – prøv igen, når forbindelsen er tilbage.";
+
+export const DEFAULT_UNEXPECTED_ERROR_DA =
+  "Der opstod en uventet fejl. Prøv igen om et øjeblik.";
+
+export interface ApiConnectionState {
+  isOutage: boolean;
+  messageDa: string | null;
+  statusCode: number | null;
+  updatedAt: number | null;
+}
+
+type ConnectionListener = (state: ApiConnectionState) => void;
+type AuthEventListener = (event: {
+  type: "unauthorized" | "password_change_required";
+  detail: string;
+}) => void;
+
+let nextRequestSeq = 0;
+let lastConnectionSeq = 0;
+
+let connectionState: ApiConnectionState = {
+  isOutage: false,
+  messageDa: null,
+  statusCode: null,
+  updatedAt: null,
+};
+
+const connectionListeners = new Set<ConnectionListener>();
+const authEventListeners = new Set<AuthEventListener>();
+
+function emitConnectionState(next: ApiConnectionState): void {
+  connectionState = next;
+  for (const listener of connectionListeners) {
+    listener(connectionState);
+  }
+}
+
+export function getApiConnectionState(): ApiConnectionState {
+  return connectionState;
+}
+
+export function subscribeApiConnectionState(
+  listener: ConnectionListener
+): () => void {
+  connectionListeners.add(listener);
+  return () => {
+    connectionListeners.delete(listener);
+  };
+}
+
+export function subscribeApiAuthEvents(
+  listener: AuthEventListener
+): () => void {
+  authEventListeners.add(listener);
+  return () => {
+    authEventListeners.delete(listener);
+  };
+}
+
+export function reportApiOutage(
+  messageDa: string,
+  statusCode: number,
+  requestSeq?: number
+): void {
+  const effectiveSeq = requestSeq ?? ++nextRequestSeq;
+  if (effectiveSeq < lastConnectionSeq) {
+    return;
+  }
+  lastConnectionSeq = effectiveSeq;
+  emitConnectionState({
+    isOutage: true,
+    messageDa,
+    statusCode,
+    updatedAt: Date.now(),
+  });
+}
+
+export function clearApiOutage(requestSeq?: number): void {
+  const effectiveSeq = requestSeq ?? ++nextRequestSeq;
+  if (effectiveSeq < lastConnectionSeq) {
+    return;
+  }
+  lastConnectionSeq = effectiveSeq;
+  if (!connectionState.isOutage) {
+    return;
+  }
+  emitConnectionState({
+    isOutage: false,
+    messageDa: null,
+    statusCode: null,
+    updatedAt: Date.now(),
+  });
+}
+
+/** Reset module-level connection/listener state (used strictly by automated tests). */
+export function resetApiClientStateForTests(): void {
+  nextRequestSeq = 0;
+  lastConnectionSeq = 0;
+  connectionState = {
+    isOutage: false,
+    messageDa: null,
+    statusCode: null,
+    updatedAt: null,
+  };
+  connectionListeners.clear();
+  authEventListeners.clear();
+}
+
+function emitAuthEvent(
+  type: "unauthorized" | "password_change_required",
+  detail: string
+): void {
+  for (const listener of authEventListeners) {
+    listener({ type, detail });
+  }
+}
+
+export class ApiError extends Error {
+  readonly status: number;
+  readonly code: string;
+  readonly detail: string;
+  readonly warnings: ComplianceWarning[];
+  readonly isServiceOutage: boolean;
+  readonly rawBody: unknown;
+
+  constructor(params: {
+    status: number;
+    code: string;
+    detail: string;
+    warnings?: ComplianceWarning[];
+    isServiceOutage?: boolean;
+    rawBody?: unknown;
+  }) {
+    super(params.detail);
+    this.name = "ApiError";
+    this.status = params.status;
+    this.code = params.code;
+    this.detail = params.detail;
+    this.warnings = params.warnings ?? [];
+    this.isServiceOutage = Boolean(params.isServiceOutage);
+    this.rawBody = params.rawBody;
+  }
+}
+
+export interface ApiRequestOptions {
+  method?: "GET" | "POST" | "PUT" | "PATCH" | "DELETE";
+  body?: unknown;
+  query?: Record<string, string | number | boolean | null | undefined>;
+  headers?: Record<string, string>;
+  signal?: AbortSignal;
+  /** Suppress global 401/403 auth event notifications (e.g. during login/bootstrap). */
+  suppressAuthEvents?: boolean;
+}
+
+export function buildUrl(
+  path: string,
+  query?: Record<string, string | number | boolean | null | undefined>
+): string {
+  const normalizedPath = path.startsWith("/") ? path : `/${path}`;
+  const fullPath = normalizedPath.startsWith(API_BASE_URL)
+    ? normalizedPath
+    : `${API_BASE_URL}${normalizedPath}`;
+
+  if (!query) {
+    return fullPath;
+  }
+
+  const questionIndex = fullPath.indexOf("?");
+  const basePath =
+    questionIndex >= 0 ? fullPath.slice(0, questionIndex) : fullPath;
+  const existingQuery =
+    questionIndex >= 0 ? fullPath.slice(questionIndex + 1) : "";
+
+  const params = new URLSearchParams(existingQuery);
+  for (const [key, value] of Object.entries(query)) {
+    if (value !== undefined && value !== null && value !== "") {
+      params.set(key, String(value));
+    }
+  }
+  const qs = params.toString();
+  return qs ? `${basePath}?${qs}` : basePath;
+}
+
+function isObjectRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function extractWarnings(payload: unknown): ComplianceWarning[] {
+  if (!isObjectRecord(payload) || !Array.isArray(payload.warnings)) {
+    return [];
+  }
+  return payload.warnings.filter(
+    (item): item is ComplianceWarning =>
+      isObjectRecord(item) &&
+      typeof item.rule_code === "string" &&
+      typeof item.message_da === "string"
+  );
+}
+
+async function parseResponseBody(response: Response): Promise<unknown> {
+  if (response.status === 204 || response.status === 205) {
+    return undefined;
+  }
+  const contentType = response.headers.get("content-type") ?? "";
+  if (contentType.includes("application/json")) {
+    try {
+      return await response.json();
+    } catch {
+      return undefined;
+    }
+  }
+  const text = await response.text();
+  return text.length > 0 ? text : undefined;
+}
+
+export async function apiRequest<T>(
+  path: string,
+  options: ApiRequestOptions = {}
+): Promise<T> {
+  const {
+    method = "GET",
+    body,
+    query,
+    headers: customHeaders,
+    signal,
+    suppressAuthEvents = false,
+  } = options;
+
+  const requestSeq = ++nextRequestSeq;
+  const url = buildUrl(path, query);
+  const headers: Record<string, string> = {
+    Accept: "application/json",
+    ...customHeaders,
+  };
+
+  let serializedBody: BodyInit | undefined;
+  if (body !== undefined) {
+    if (body instanceof FormData || typeof body === "string") {
+      serializedBody = body;
+    } else {
+      headers["Content-Type"] = "application/json";
+      serializedBody = JSON.stringify(body);
+    }
+  }
+
+  let response: Response;
+  try {
+    response = await fetch(url, {
+      method,
+      headers,
+      body: serializedBody,
+      credentials: "include",
+      signal,
+    });
+  } catch (err) {
+    if (err instanceof DOMException && err.name === "AbortError") {
+      throw err;
+    }
+    reportApiOutage(DEFAULT_NETWORK_ERROR_DA, 0, requestSeq);
+    throw new ApiError({
+      status: 0,
+      code: "NETWORK_ERROR",
+      detail: DEFAULT_NETWORK_ERROR_DA,
+      isServiceOutage: true,
+    });
+  }
+
+  const parsedBody = await parseResponseBody(response);
+
+  if (response.ok) {
+    // Only a verified 2xx response clears an active outage (and respects ordering).
+    clearApiOutage(requestSeq);
+    return parsedBody as T;
+  }
+
+  const isServiceOutage =
+    response.status === 502 ||
+    response.status === 503 ||
+    response.status === 504;
+
+  const errorCode =
+    isObjectRecord(parsedBody) && typeof parsedBody.code === "string"
+      ? parsedBody.code
+      : response.status === 503
+        ? "DATABASE_UNAVAILABLE"
+        : `HTTP_${response.status}`;
+
+  const errorDetail =
+    isObjectRecord(parsedBody) && typeof parsedBody.detail === "string"
+      ? parsedBody.detail
+      : isServiceOutage
+        ? DEFAULT_OUTAGE_MESSAGE_DA
+        : DEFAULT_UNEXPECTED_ERROR_DA;
+
+  if (isServiceOutage) {
+    reportApiOutage(errorDetail, response.status, requestSeq);
+  }
+  // Note: 4xx errors (e.g. 404/422) may not touch PostgreSQL and therefore MUST NOT
+  // clear an active 503 database outage banner.
+
+  if (!suppressAuthEvents) {
+    if (response.status === 401) {
+      emitAuthEvent("unauthorized", errorDetail);
+    } else if (
+      response.status === 403 &&
+      errorCode === "PASSWORD_CHANGE_REQUIRED"
+    ) {
+      emitAuthEvent("password_change_required", errorDetail);
+    }
+  }
+
+  throw new ApiError({
+    status: response.status,
+    code: errorCode,
+    detail: errorDetail,
+    warnings: extractWarnings(parsedBody),
+    isServiceOutage,
+    rawBody: parsedBody,
+  });
+}
+
+export function apiGet<T>(
+  path: string,
+  options?: Omit<ApiRequestOptions, "method" | "body">
+): Promise<T> {
+  return apiRequest<T>(path, { ...options, method: "GET" });
+}
+
+export function apiPost<T>(
+  path: string,
+  body?: unknown,
+  options?: Omit<ApiRequestOptions, "method" | "body">
+): Promise<T> {
+  return apiRequest<T>(path, { ...options, method: "POST", body });
+}
+
+export function apiPut<T>(
+  path: string,
+  body?: unknown,
+  options?: Omit<ApiRequestOptions, "method" | "body">
+): Promise<T> {
+  return apiRequest<T>(path, { ...options, method: "PUT", body });
+}
+
+export function apiPatch<T>(
+  path: string,
+  body?: unknown,
+  options?: Omit<ApiRequestOptions, "method" | "body">
+): Promise<T> {
+  return apiRequest<T>(path, { ...options, method: "PATCH", body });
+}
+
+export function apiDelete<T = void>(
+  path: string,
+  options?: Omit<ApiRequestOptions, "method" | "body">
+): Promise<T> {
+  return apiRequest<T>(path, { ...options, method: "DELETE" });
+}
+
+// =============================================================================
+// Core Phase 2 API endpoints
+// =============================================================================
+
+export function checkHealth(signal?: AbortSignal): Promise<HealthResponse> {
+  return apiGet<HealthResponse>("/health", {
+    signal,
+    suppressAuthEvents: true,
+  });
+}
+
+export function fetchCurrentUser(signal?: AbortSignal): Promise<CurrentUser> {
+  return apiGet<CurrentUser>("/auth/me", {
+    signal,
+    suppressAuthEvents: true,
+  });
+}
+
+export function loginWithCredentials(
+  payload: LoginRequest
+): Promise<CurrentUser> {
+  return apiPost<CurrentUser>("/auth/login", payload, {
+    suppressAuthEvents: true,
+  });
+}
+
+export function logoutSession(): Promise<void> {
+  return apiPost<void>("/auth/logout", undefined, {
+    suppressAuthEvents: true,
+  });
+}
+
+export function changeOwnPassword(
+  payload: ChangePasswordRequest
+): Promise<CurrentUser> {
+  return apiPost<CurrentUser>("/auth/change-password", payload, {
+    suppressAuthEvents: true,
+  });
+}
+
+export function fetchStoreSettings(
+  signal?: AbortSignal
+): Promise<StoreSettingsRead> {
+  return apiGet<StoreSettingsRead>("/store-settings", { signal });
+}
+
+export function updateStoreSettings(
+  payload: StoreSettingsUpdate
+): Promise<StoreSettingsRead> {
+  return apiPut<StoreSettingsRead>("/store-settings", payload);
+}
+
+export function fetchNotifications(
+  signal?: AbortSignal
+): Promise<NotificationListResponse> {
+  return apiGet<NotificationListResponse>("/notifications", { signal });
+}
+
+export function markNotificationRead(
+  notificationId: string
+): Promise<NotificationRead> {
+  return apiPost<NotificationRead>(`/notifications/${notificationId}/read`);
+}
