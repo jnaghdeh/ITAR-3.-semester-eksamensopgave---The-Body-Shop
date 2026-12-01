@@ -2,7 +2,7 @@
 
 **Feature**: `001-bodyshift-mvp`  
 **Date**: 2026-11-30  
-**Sources**: `constitution.md` (v1.1.0), `specs/001-bodyshift-mvp/spec.md`, `T1`, `T2 › 1–10`, `TM1`–`TM3`, Empirical Store Research (`Fase 1 - Research.png`, Personas & User Journeys)
+**Sources**: `constitution.md` (v1.2.0), `specs/001-bodyshift-mvp/spec.md`, `T1`, `T2 › 1–10`, `TM1`–`TM3`, Empirical Store Research (`Fase 1 - Research.png`, Personas & User Journeys)
 
 This Phase 0 artefact resolves all open planning questions (`OQ-4` and `OQ-5` from `constitution.md`), records the architectural rationale and rejected alternatives for every major technology and boundary decision (`T2 › 1–10`, Principle X), documents the AI-proposed decision modified by the team, and identifies the primary remaining production weakness.
 

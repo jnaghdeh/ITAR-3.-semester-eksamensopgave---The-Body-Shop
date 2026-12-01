@@ -71,7 +71,7 @@ docker compose exec backend pytest tests/security/ -v       # 401 vs 403 RBAC ma
 4. As Anna, click *Deaktivér profil* on the test employee while their incognito window has an open WebSocket connection and a `.ics` link: confirm the incognito session is terminated immediately (`401`), the `.ics` URL returns `404`, and historical shifts remain intact.
 
 ### Scenario B — Remote Draft Planning, Labour-Law Engine & Calendar Sync (`E2`: `US-03`–`US-09`)
-1. Open a planning period with a future deadline as Anna (`US-03`), then submit CBS exam unavailability as Freja on mobile viewport (`390×844`).
+1. Open a planning period with a future deadline as Anna (`US-03`), then submit CBS exam unavailability as Freja on mobile viewport (`375×812` / `390×844`).
 2. In the *Kladde* planner (`US-04`), confirm Freja cannot see the draft schedule. Create a shift violating **11-hour rest** (e.g., closing shift ending `19:00` followed by `05:30` inventory shift) or assign *Nyansat* Sofie alone (`US-05`): verify immediate Danish rule warnings (`< 2s`) and blocked save/publish (`409 Conflict`).
 3. Test an emergency override as Anna with a written justification and verify an immutable row is recorded in `compliance_overrides`.
 4. Publish the schedule (`US-06`), verify real-time push notification delivery, and fetch Freja's `.ics` subscription URL (`GET /api/v1/calendar/{token}.ics`) to confirm RFC 5545 `VEVENT` output (`US-07`).
@@ -80,7 +80,7 @@ docker compose exec backend pytest tests/security/ -v       # 401 vs 403 RBAC ma
 1. As Freja on mobile, open a published shift's contextual chat thread (`US-14`), post a message, and post the shift to *Ledige vagter* (`US-10`).
 2. Confirm *Nyansat* Sofie cannot claim an *Åbne-/lukkeansvarlig*-required shift, whereas *Jasmina* sees and clicks *"Overtag"* directly in the shift chat (`AFVENTER_CHEF`).
 3. As Anna, approve with one click (`US-11`): confirm the schedule updates for everyone simultaneously, Freja's `.ics` feed emits `STATUS:CANCELLED` for that `UID`, and Jasmina's `.ics` feed includes the newly assigned shift.
-4. Report acute sickness on a shift as Freja (`US-12`), release it with one click as Anna (`"Ledig grundet Sygdom"`, `US-13`), and verify urgent alerts target only free, qualified, rule-compliant staff.
+4. Report acute sickness on a shift as Freja (`US-12`), approve it and release it with one click as Anna (`"Ledig grundet Sygdom"`, `US-13`), and verify urgent alerts target only free, qualified, rule-compliant staff.
 
 ### Scenario D — Statutory Time Tracking & `salary.dk` CSV Export (`E5`: `US-18`, `US-19`)
 1. Clock in as Freja (`POST /api/v1/time-entries/clock-in`) and verify a second clock-in attempt returns `409 Conflict`.

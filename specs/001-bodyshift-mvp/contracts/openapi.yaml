@@ -3033,6 +3033,12 @@ paths:
           $ref: '#/components/responses/Forbidden403'
         '404':
           $ref: '#/components/responses/NotFound404'
+        '409':
+          description: Sick report is not approved (AFVENTER_CHEF or AFVIST) or shift is already released (FR-023)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
 
   /chat/threads:
     get:

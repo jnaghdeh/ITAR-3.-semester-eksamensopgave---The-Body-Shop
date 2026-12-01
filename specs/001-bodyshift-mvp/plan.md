@@ -1,7 +1,7 @@
 # Implementation Plan: BodyShift — Unified Shift Scheduling, Swap, Chat & Time-Tracking Platform
 
 **Branch**: `main` (`specs/001-bodyshift-mvp`) | **Date**: 2026-11-30 | **Spec**: [spec.md](./spec.md)  
-**Input**: Feature specification from `/specs/001-bodyshift-mvp/spec.md` and governance from `/.specify/memory/constitution.md` (v1.1.0)
+**Input**: Feature specification from `/specs/001-bodyshift-mvp/spec.md` and governance from `/.specify/memory/constitution.md` (v1.2.0)
 
 ---
 

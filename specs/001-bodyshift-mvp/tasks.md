@@ -6,7 +6,7 @@ description: "Actionable, dependency-ordered task list for BodyShift MVP impleme
 # Tasks: BodyShift — Unified Shift Scheduling, Swap, Chat & Time-Tracking Platform
 
 **Input**: Design documents from `/specs/001-bodyshift-mvp/`  
-**Prerequisites**: `plan.md`, `spec.md`, `research.md`, `data-model.md`, `contracts/openapi.yaml`, `contracts/realtime-and-external-interfaces.md`, `quickstart.md`, and `/.specify/memory/constitution.md` (v1.1.0)
+**Prerequisites**: `plan.md`, `spec.md`, `research.md`, `data-model.md`, `contracts/openapi.yaml`, `contracts/realtime-and-external-interfaces.md`, `quickstart.md`, and `/.specify/memory/constitution.md` (v1.2.0)
 
 **Tests**: Automated tests are **mandatory** per Constitution Principle IX (`pytest` unit tests for Danish labour-law/competency rules, `.ics` & `salary.dk` CSV exporters, AST 3-layer boundary test, OpenAPI 3.0.3 contract parity test, WebSocket integration tests, and `401`/`403`/GDPR revocation security tests). Test-first (TDD) is optional, but no task is complete while its tests fail.
 
@@ -294,7 +294,7 @@ description: "Actionable, dependency-ordered task list for BodyShift MVP impleme
 
 ### Implementation for User Story US-13
 
-- [ ] T083 [US-13] Implement `release_sick_shift` in `backend/src/bodyshift/business/services/sick_leave_service.py`: mark `shifts.open_status='LEDIG_GRUNDET_SYGDOM'`, record `released_as_open_at=NOW()` and `released_by=manager_id` on `sick_reports`, call `swap_service.get_eligible_colleagues` (7-rule compliance + competency filter), dispatch urgent `SWAP_AND_SICK` notifications exclusively to eligible colleagues, and broadcast `shift.updated` over WebSocket
+- [ ] T083 [US-13] Implement `release_sick_shift` in `backend/src/bodyshift/business/services/sick_leave_service.py`: verify `sick_report.status == 'GODKENDT'` (returning `409 Conflict` if still `AFVENTER_CHEF` or `AFVIST`), mark `shifts.open_status='LEDIG_GRUNDET_SYGDOM'`, record `released_as_open_at=NOW()` and `released_by=manager_id` on `sick_reports`, call `swap_service.get_eligible_colleagues` (7-rule compliance + competency filter), dispatch urgent `SWAP_AND_SICK` notifications exclusively to eligible colleagues, and broadcast `shift.updated` over WebSocket
 - [ ] T084 [US-13] Implement `POST /api/v1/sick-reports/{sick_report_id}/release-shift` (`BUTIKSCHEF` only) in `backend/src/bodyshift/presentation/api/routes/sick_reports.py`
 - [ ] T085 [US-13] Add urgent manager *Akut sygdom* banner with 1-click *Frigiv akut vagt* button and red *"Ledig grundet Sygdom"* badge in *Ledige vagter* in `frontend/src/pages/LedigeVagterOgByttePage.tsx` and `frontend/src/pages/PlanlaeggerPage.tsx`
 
