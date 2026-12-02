@@ -34,7 +34,7 @@ Eks. `speckit-implement T039-T046 - Kør relevante tests til sidst og giv mig en
   - *Phase 5 (`US-03`):* Planlægningsperioder med deadline-notifikation, indmelding af utilgængelighed/ferieønsker og låsning efter deadline + tests.
 - [X] **Batch 8 — `/speckit-implement T039-T046`**
   - *Phase 6 (`US-04`):* Vagtplankladde (dag/uge/måned), danske helligdage, 3 typer bemandingshuller og åbningstidsindstillinger + tests.
-- [ ] **Batch 9 — `/speckit-implement T047-T050`**
+- [X] **Batch 9 — `/speckit-implement T047-T050`**
   - *Phase 7 (`US-05` — del 1):* Alle 7 arbejdstids- og kompetenceregler i `business/rules/` samt integration og logget nød-override i `ScheduleService`.
 - [ ] **Batch 10 — `/speckit-implement T051-T055`**
   - *Phase 7 (`US-05` — del 2):* Validerings-API, dansk advarsels-/override-modal i planlæggeren samt alle grænse- og integrationstests for regelmotoren.
