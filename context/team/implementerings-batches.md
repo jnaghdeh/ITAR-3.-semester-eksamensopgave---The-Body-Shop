@@ -57,7 +57,7 @@ Eks. `speckit-implement T039-T046 - Kør relevante tests til sidst og giv mig en
   - *Phase 13 (`US-13`):* 1-kliks frigivelse af godkendt sygemeldt vagt som *"Ledig grundet Sygdom"* med målrettet haste-notifikation + tests.
 - [X] **Batch 17 — `/speckit-implement T087-T092`**
   - *Phase 14 (`US-14`):* Kontekstbaseret vagtchat på enkelvagter, adgangsstyring, læsebeskyttet arkiv og direkte *"Overtag"*-knap + tests.
-- [ ] **Batch 18 — `/speckit-implement T093-T098`**
+- [X] **Batch 18 — `/speckit-implement T093-T098`**
   - *Phase 15 (`US-15`):* Dedikeret opslagstavle til officielle driftsbeskeder med målgruppevalg og læsekvitteringer + tests.
 - [ ] **Batch 19 — `/speckit-implement T099-T104`**
   - *Phase 16 (`US-16`):* 1-til-1-beskeder, butiksgruppechat, brugerstyret fritidsro og W3C Web Push (VAPID) + tests.

@@ -14,6 +14,7 @@ from typing import Any
 
 from fastapi import FastAPI
 
+from bodyshift.business.services.announcement_service import AnnouncementService
 from bodyshift.business.services.auth_service import AuthService
 from bodyshift.business.services.chat_service import ChatService
 from bodyshift.business.services.employee_service import EmployeeService
@@ -29,6 +30,7 @@ from bodyshift.config import DEFAULT_SESSION_COOKIE_NAME, Settings, load_setting
 from bodyshift.data.db import apply_schema, check_database_health, close_pool, create_pool
 from bodyshift.data.seed import seed_database
 from bodyshift.data.uow import make_uow_factory
+from bodyshift.presentation.api.routes import announcements as announcements_routes
 from bodyshift.presentation.api.routes import auth as auth_routes
 from bodyshift.presentation.api.routes import calendar as calendar_routes
 from bodyshift.presentation.api.routes import chat as chat_routes
@@ -112,6 +114,10 @@ def wire_application_services(
         swap_service=swap_service,
         notification_service=notification_service,
         store_timezone=settings.store_timezone,
+    )
+    app.state.announcement_service = AnnouncementService(
+        uow_factory,
+        notification_service=notification_service,
     )
 
 
@@ -205,6 +211,7 @@ def create_app(
     application.include_router(swaps_routes.router, prefix=API_V1_PREFIX)
     application.include_router(sick_reports_routes.router, prefix=API_V1_PREFIX)
     application.include_router(chat_routes.router, prefix=API_V1_PREFIX)
+    application.include_router(announcements_routes.router, prefix=API_V1_PREFIX)
     application.include_router(calendar_routes.router, prefix=API_V1_PREFIX)
 
     # Real-time WebSocket router (/ws)

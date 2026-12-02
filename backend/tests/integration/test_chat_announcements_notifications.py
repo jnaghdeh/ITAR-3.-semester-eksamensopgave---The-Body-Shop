@@ -1,21 +1,14 @@
-"""REST & WebSocket integration tests for contextual shift chat (T092, US-14, FR-024).
+"""REST & WebSocket integration tests for shift chat & announcements (T092 US-14, T098 US-15).
 
 Covers:
-- Unauthenticated 401 gating across all `/api/v1/chat/*` routes
-- Contextual `SHIFT` thread header (`local_date`, `starts_at`, `ends_at`,
-  `shift_type_name_da`, `color_hex`, `open_status`) and GDPR-safe member projections
-- `FR-024` access control on assigned non-open shifts (`403` for uninvolved colleagues)
-  and strict WebSocket `chat.message` routing isolation
-- Active swap/handover participant access on assigned shifts
-- Post-`ends_at` read-only archive lock (`409 SHIFT_CHAT_ARCHIVED` on POST; `200` on GET)
-- Open-shift direct *"Overtag"* (`POST /api/v1/chat/threads/{thread_id}/takeover`):
-  - Eligible colleague creates `AFVENTER_CHEF` claim + linked `SHIFT_TAKEOVER_REQUEST`
-    chat message (`swap_requests.initiated_from_chat_message_id`), broadcasts both
-    `swap.updated` and `chat.message` over WebSocket, and keeps shift owner unchanged
-    until manager approval
-  - Ineligible colleague receives `409 ComplianceConflictError` with zero orphan chat
-    messages or swap rows
-  - Non-open shift thread and non-shift threads return `409 Conflict`.
+- US-14 (`FR-024`): contextual shift chat header, `403` isolation, WS routing, archive lock,
+  and pre-validated open-shift *"Overtag"*.
+- US-15 (`FR-025`): dedicated announcement board, audience targeting (`ALL` vs.
+  `AABNE_LUKKEANSVARLIG`), non-manager `403` publish denial, targeted `ANNOUNCEMENT`
+  notifications + `announcement.published` WS routing isolation, idempotent read receipts,
+  and accurate manager `read_by`/`unread_by` rosters (excluding deactivated and
+  post-publication hires from `unread_by` while preserving historical receipts and
+  late readers in `read_by`).
 """
 
 from __future__ import annotations
@@ -521,3 +514,352 @@ def test_us14_ws_isolation_realtime_push_and_open_shift_takeover(
     )
     assert bad_takeover.status_code == 409
     assert bad_takeover.json()["code"] == "NOT_SHIFT_THREAD"
+
+
+# =============================================================================
+# Phase 15 (T098, US-15, FR-025): Dedicated Opslagstavle & read receipts
+# =============================================================================
+
+
+@pytest.mark.asyncio
+async def test_us15_announcements_targeting_rbac_idempotent_receipts_and_roster(
+    started_app: Any,
+    async_client: httpx.AsyncClient,
+    manager_client: httpx.AsyncClient,
+    employee_client: httpx.AsyncClient,
+    db_schema: DbHandle,
+    test_settings: Settings,
+    create_employee_session: Callable[..., str],
+) -> None:
+    """US-15 & FR-025: 401/403 RBAC, audience targeting, idempotent receipts & roster rules."""
+    missing_id = "00000000-0000-0000-0000-000000000099"
+
+    # 1. Unauthenticated requests -> 401 across all /announcements endpoints
+    assert (await async_client.get("/api/v1/announcements")).status_code == 401
+    assert (
+        await async_client.post(
+            "/api/v1/announcements",
+            json={
+                "title": "Test",
+                "body": "Indhold",
+                "target_audience": "ALL",
+            },
+        )
+    ).status_code == 401
+    assert (
+        await async_client.post(f"/api/v1/announcements/{missing_id}/read")
+    ).status_code == 401
+
+    # 2. Non-manager (Freja) publish attempt -> 403 FORBIDDEN_ROLE
+    forbidden_pub = await employee_client.post(
+        "/api/v1/announcements",
+        json={
+            "title": "Uautoriseret opslag",
+            "body": "Medarbejdere må ikke publicere på opslagstavlen.",
+            "target_audience": "ALL",
+        },
+    )
+    assert forbidden_pub.status_code == 403
+    assert forbidden_pub.json()["code"] == "FORBIDDEN_ROLE"
+
+    # 3. Validation error on whitespace-only title/body -> 422
+    invalid_pub = await manager_client.post(
+        "/api/v1/announcements",
+        json={
+            "title": "   ",
+            "body": "Gyldig tekst",
+            "target_audience": "ALL",
+        },
+    )
+    assert invalid_pub.status_code == 422
+
+    # 4. Seeded ALL announcement: Anna sees read/unread roster; Freja sees zero receipt leakage
+    anna_list = (await manager_client.get("/api/v1/announcements")).json()
+    assert len(anna_list) >= 1
+    seeded = anna_list[0]
+    assert seeded["target_audience"] == "ALL"
+    seeded_read_names = {r["employee"]["full_name"] for r in seeded["read_by"]}
+    seeded_unread_names = {e["full_name"] for e in seeded["unread_by"]}
+    assert seeded_read_names == {"Anna Jacobsen", "Jasmina El-Khoury"}
+    assert seeded_unread_names == {"Freja Lindholm", "Maja Sørensen", "Sofie Nørgaard"}
+    # GDPR projection invariant: no wages/phone/email in read_by or unread_by
+    for entry in seeded["unread_by"]:
+        assert "hourly_wage_dkk" not in entry
+        assert "phone" not in entry
+        assert "email" not in entry
+
+    freja_initial = (await employee_client.get("/api/v1/announcements")).json()
+    freja_seeded = next(a for a in freja_initial if a["id"] == seeded["id"])
+    assert freja_seeded["is_read_by_me"] is False
+    assert freja_seeded["read_by"] == []
+    assert freja_seeded["unread_by"] == []
+
+    # Prepare dedicated clients for Jasmina (AABNE_LUKKEANSVARLIG) and Sofie (NYANSAT)
+    jasmina_token = create_employee_session(DEMO_EMAILS["jasmina"])
+    sofie_token = create_employee_session(DEMO_EMAILS["sofie"])
+    jasmina_id = _lookup_employee_id(db_schema, DEMO_EMAILS["jasmina"])
+    freja_id = _lookup_employee_id(db_schema, DEMO_EMAILS["freja"])
+    maja_id = _lookup_employee_id(db_schema, DEMO_EMAILS["maja"])
+    sofie_id = _lookup_employee_id(db_schema, DEMO_EMAILS["sofie"])
+
+    transport = httpx.ASGITransport(app=started_app)
+    async with (
+        httpx.AsyncClient(
+            transport=transport,
+            base_url="http://testserver",
+            cookies={test_settings.session_cookie_name: jasmina_token},
+        ) as jasmina_client,
+        httpx.AsyncClient(
+            transport=transport,
+            base_url="http://testserver",
+            cookies={test_settings.session_cookie_name: sofie_token},
+        ) as sofie_client,
+    ):
+        # 5. Anna publishes one ALL announcement and one AABNE_LUKKEANSVARLIG announcement
+        all_resp = await manager_client.post(
+            "/api/v1/announcements",
+            json={
+                "title": "Julekampagne starter mandag",
+                "body": "Alle kampagnestativer skal være opdateret inden åbning kl. 10:00.",
+                "target_audience": "ALL",
+            },
+        )
+        assert all_resp.status_code == 201, all_resp.text
+        all_ann = all_resp.json()
+        assert all_ann["author_name"] == "Anna Jacobsen"
+        assert all_ann["is_read_by_me"] is True
+        assert all_ann["read_by"] == []
+        assert {e["full_name"] for e in all_ann["unread_by"]} == {
+            "Freja Lindholm",
+            "Jasmina El-Khoury",
+            "Maja Sørensen",
+            "Sofie Nørgaard",
+        }
+
+        keyholder_resp = await manager_client.post(
+            "/api/v1/announcements",
+            json={
+                "title": "Ny alarmkode ved lukning",
+                "body": "Husk ny procedure for alarmtilkobling i baglokalet fra i morgen.",
+                "target_audience": "AABNE_LUKKEANSVARLIG",
+            },
+        )
+        assert keyholder_resp.status_code == 201, keyholder_resp.text
+        keyholder_ann = keyholder_resp.json()
+        keyholder_ann_id = keyholder_ann["id"]
+        assert keyholder_ann["read_by"] == []
+        assert {e["full_name"] for e in keyholder_ann["unread_by"]} == {
+            "Jasmina El-Khoury",
+            "Maja Sørensen",
+        }
+
+        # Verify persisted ANNOUNCEMENT notifications match exact audience targeting
+        with db_schema.uow_factory() as uow:
+            j_notifs = uow.notifications.list_for_employee(jasmina_id, limit=20)
+            m_notifs = uow.notifications.list_for_employee(maja_id, limit=20)
+            f_notifs = uow.notifications.list_for_employee(freja_id, limit=20)
+            s_notifs = uow.notifications.list_for_employee(sofie_id, limit=20)
+
+        assert any(
+            n.category == "ANNOUNCEMENT" and "Ny alarmkode ved lukning" in n.title_da
+            for n in j_notifs
+        )
+        assert any(
+            n.category == "ANNOUNCEMENT" and "Ny alarmkode ved lukning" in n.title_da
+            for n in m_notifs
+        )
+        # Freja & Sofie receive the ALL announcement notification, NEVER the keyholder one
+        assert any(
+            n.category == "ANNOUNCEMENT" and "Julekampagne starter mandag" in n.title_da
+            for n in f_notifs
+        )
+        assert not any("Ny alarmkode ved lukning" in n.title_da for n in f_notifs)
+        assert any(
+            n.category == "ANNOUNCEMENT" and "Julekampagne starter mandag" in n.title_da
+            for n in s_notifs
+        )
+        assert not any("Ny alarmkode ved lukning" in n.title_da for n in s_notifs)
+
+        # 6. Visibility check: Jasmina sees keyholder post; Freja & Sofie do NOT
+        jasmina_ids = {
+            a["id"] for a in (await jasmina_client.get("/api/v1/announcements")).json()
+        }
+        freja_ids = {
+            a["id"] for a in (await employee_client.get("/api/v1/announcements")).json()
+        }
+        sofie_ids = {
+            a["id"] for a in (await sofie_client.get("/api/v1/announcements")).json()
+        }
+        assert all_ann["id"] in jasmina_ids
+        assert all_ann["id"] in freja_ids
+        assert all_ann["id"] in sofie_ids
+        assert keyholder_ann_id in jasmina_ids
+        assert keyholder_ann_id not in freja_ids
+        assert keyholder_ann_id not in sofie_ids
+
+        # Non-targeted employee trying to mark restricted announcement read -> 403
+        untargeted_read = await sofie_client.post(
+            f"/api/v1/announcements/{keyholder_ann_id}/read"
+        )
+        assert untargeted_read.status_code == 403
+
+        # Missing announcement -> 404
+        assert (
+            await jasmina_client.post(f"/api/v1/announcements/{missing_id}/read")
+        ).status_code == 404
+
+        # 7. Idempotent read receipt for Jasmina
+        first_read = await jasmina_client.post(
+            f"/api/v1/announcements/{keyholder_ann_id}/read"
+        )
+        assert first_read.status_code == 200, first_read.text
+        first_read_body = first_read.json()
+        assert first_read_body["is_read_by_me"] is True
+        assert first_read_body["read_by"] == []
+        assert first_read_body["unread_by"] == []
+
+        anna_after_first = next(
+            a
+            for a in (await manager_client.get("/api/v1/announcements")).json()
+            if a["id"] == keyholder_ann_id
+        )
+        assert len(anna_after_first["read_by"]) == 1
+        assert anna_after_first["read_by"][0]["employee"]["full_name"] == "Jasmina El-Khoury"
+        first_read_at = anna_after_first["read_by"][0]["read_at"]
+        assert [e["full_name"] for e in anna_after_first["unread_by"]] == [
+            "Maja Sørensen"
+        ]
+
+        # Calling POST /read a second time is idempotent (same read_at, still 1 receipt)
+        second_read = await jasmina_client.post(
+            f"/api/v1/announcements/{keyholder_ann_id}/read"
+        )
+        assert second_read.status_code == 200
+        anna_after_second = next(
+            a
+            for a in (await manager_client.get("/api/v1/announcements")).json()
+            if a["id"] == keyholder_ann_id
+        )
+        assert len(anna_after_second["read_by"]) == 1
+        assert anna_after_second["read_by"][0]["read_at"] == first_read_at
+
+        # 8. FR-025 roster edge case: post-publication hire excluded from unread_by,
+        #    included in read_by once they click "Markér som læst"
+        new_hire_resp = await manager_client.post(
+            "/api/v1/employees",
+            json={
+                "full_name": "Clara Vestergaard",
+                "email": "clara@bodyshift.dk",
+                "role": "BUTIKSMEDARBEJDER",
+                "contract_weekly_hours": 15.0,
+                "hourly_wage_dkk": 162.0,
+                "competencies": ["AABNE_LUKKEANSVARLIG"],
+            },
+        )
+        assert new_hire_resp.status_code == 201, new_hire_resp.text
+        clara_id = UUID(new_hire_resp.json()["employee"]["id"])
+        # Clear must_change_password for test session convenience
+        with db_schema.uow_factory() as uow:
+            clara_rec = uow.employees.get_by_id(clara_id)
+            assert clara_rec is not None
+            uow.employees.set_password_hash(
+                clara_id,
+                password_hash=clara_rec.password_hash,
+                must_change_password=False,
+            )
+
+        anna_before_clara_read = next(
+            a
+            for a in (await manager_client.get("/api/v1/announcements")).json()
+            if a["id"] == keyholder_ann_id
+        )
+        assert "Clara Vestergaard" not in {
+            e["full_name"] for e in anna_before_clara_read["unread_by"]
+        }
+
+        clara_token = create_employee_session("clara@bodyshift.dk")
+        async with httpx.AsyncClient(
+            transport=transport,
+            base_url="http://testserver",
+            cookies={test_settings.session_cookie_name: clara_token},
+        ) as clara_client:
+            clara_read = await clara_client.post(
+                f"/api/v1/announcements/{keyholder_ann_id}/read"
+            )
+            assert clara_read.status_code == 200
+            assert clara_read.json()["is_read_by_me"] is True
+
+        anna_after_clara_read = next(
+            a
+            for a in (await manager_client.get("/api/v1/announcements")).json()
+            if a["id"] == keyholder_ann_id
+        )
+        assert {r["employee"]["full_name"] for r in anna_after_clara_read["read_by"]} == {
+            "Jasmina El-Khoury",
+            "Clara Vestergaard",
+        }
+
+        # 9. FR-025 deactivation edge case:
+        #    - Deactivating unread Maja removes her from unread_by
+        #    - Deactivating Jasmina preserves her historical receipt in read_by (is_active=False)
+        assert (
+            await manager_client.post(f"/api/v1/employees/{maja_id}/deactivate")
+        ).status_code == 200
+        assert (
+            await manager_client.post(f"/api/v1/employees/{jasmina_id}/deactivate")
+        ).status_code == 200
+
+        anna_after_deactivations = next(
+            a
+            for a in (await manager_client.get("/api/v1/announcements")).json()
+            if a["id"] == keyholder_ann_id
+        )
+        assert anna_after_deactivations["unread_by"] == []
+        jasmina_receipt = next(
+            r
+            for r in anna_after_deactivations["read_by"]
+            if r["employee"]["full_name"] == "Jasmina El-Khoury"
+        )
+        assert jasmina_receipt["employee"]["is_active"] is False
+
+
+def test_us15_announcement_published_ws_audience_isolation(
+    sync_client: TestClient,
+    create_employee_session: Callable[..., str],
+) -> None:
+    """US-15 WS routing: `announcement.published` reaches targeted staff, never non-targeted."""
+    anna_token = create_employee_session(DEMO_EMAILS["anna"])
+    jasmina_token = create_employee_session(DEMO_EMAILS["jasmina"])
+    sofie_token = create_employee_session(DEMO_EMAILS["sofie"])
+
+    def _cookie_headers(token: str) -> dict[str, str]:
+        return {"cookie": f"{DEFAULT_SESSION_COOKIE_NAME}={token}"}
+
+    with (
+        sync_client.websocket_connect("/ws", headers=_cookie_headers(jasmina_token)) as jasmina_ws,
+        sync_client.websocket_connect("/ws", headers=_cookie_headers(sofie_token)) as sofie_ws,
+    ):
+        resp = sync_client.post(
+            "/api/v1/announcements",
+            json={
+                "title": "Nøglebærer-briefing kl. 09:45",
+                "body": "Kort gennemgang af den nye kasseoptælling for nøglebærere.",
+                "target_audience": "AABNE_LUKKEANSVARLIG",
+            },
+            headers=_cookie_headers(anna_token),
+        )
+        assert resp.status_code == 201, resp.text
+        created_id = resp.json()["id"]
+
+        # Jasmina (AABNE_LUKKEANSVARLIG) receives announcement.published (+ notification.created)
+        evt = _drain_until_event(jasmina_ws, "announcement.published")
+        assert evt["data"]["id"] == created_id
+        assert evt["data"]["target_audience"] == "AABNE_LUKKEANSVARLIG"
+        assert evt["data"]["title"] == "Nøglebærer-briefing kl. 09:45"
+
+        # Sofie (NYANSAT) MUST NOT receive announcement.published or notification.created
+        sofie_ws.send_text("ping")
+        sofie_next = sofie_ws.receive_json()
+        assert sofie_next["event"] == "pong", (
+            f"Non-targeted employee unexpectedly received WS event: {sofie_next}"
+        )

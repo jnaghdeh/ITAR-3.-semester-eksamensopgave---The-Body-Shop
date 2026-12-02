@@ -31,6 +31,7 @@ import { LedigeVagterOgByttePage } from "./pages/LedigeVagterOgByttePage";
 import { LoginPage } from "./pages/LoginPage";
 import { MedarbejderePage } from "./pages/MedarbejderePage";
 import { MinVagtplanPage } from "./pages/MinVagtplanPage";
+import { OpslagstavlePage } from "./pages/OpslagstavlePage";
 import { PlanlaeggerPage } from "./pages/PlanlaeggerPage";
 import { TeamoversigtPage } from "./pages/TeamoversigtPage";
 import { UtilgaengelighedPage } from "./pages/UtilgaengelighedPage";
@@ -135,16 +136,7 @@ export default function App() {
               />
               <Route path="/vagtbytte" element={<LedigeVagterOgByttePage />} />
               <Route path="/chat" element={<VagtOgTeamChatPage />} />
-              <Route
-                path="/opslagstavle"
-                element={
-                  <PlaceholderPage
-                    title="Opslagstavle"
-                    description="Officielle driftsbeskeder fra butikschefen med læsekvittering."
-                    storyRef="US-15"
-                  />
-                }
-              />
+              <Route path="/opslagstavle" element={<OpslagstavlePage />} />
               <Route
                 path="/timer"
                 element={

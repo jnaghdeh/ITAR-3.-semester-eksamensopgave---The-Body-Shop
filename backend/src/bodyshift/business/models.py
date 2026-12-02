@@ -422,3 +422,27 @@ class ChatMessageItem:
     body: str
     message_kind: str
     created_at: datetime
+
+
+@dataclass(frozen=True, slots=True)
+class AnnouncementReadReceiptItem:
+    """Single employee read receipt for an official store announcement (US-15)."""
+
+    employee: ColleagueSummary
+    read_at: datetime
+
+
+@dataclass(frozen=True, slots=True)
+class AnnouncementItem:
+    """Domain representation of an official operations announcement (US-15, FR-025)."""
+
+    id: UUID
+    title: str
+    body: str
+    target_audience: str
+    author_id: UUID
+    author_name: str
+    is_read_by_me: bool
+    read_by: tuple[AnnouncementReadReceiptItem, ...]
+    unread_by: tuple[ColleagueSummary, ...]
+    created_at: datetime

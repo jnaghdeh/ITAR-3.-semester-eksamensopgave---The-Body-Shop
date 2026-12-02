@@ -14,6 +14,8 @@
  */
 
 import type {
+  AnnouncementCreate,
+  AnnouncementRead,
   CalendarTokenResponse,
   ChangePasswordRequest,
   ChatMessageCreate,
@@ -808,4 +810,26 @@ export function takeoverShiftFromChat(
   threadId: string
 ): Promise<SwapRequestRead> {
   return apiPost<SwapRequestRead>(`/chat/threads/${threadId}/takeover`);
+}
+
+// =============================================================================
+// Operations announcement board & read-receipt endpoints (US-15)
+// =============================================================================
+
+export function fetchAnnouncements(
+  signal?: AbortSignal
+): Promise<AnnouncementRead[]> {
+  return apiGet<AnnouncementRead[]>("/announcements", { signal });
+}
+
+export function createAnnouncement(
+  payload: AnnouncementCreate
+): Promise<AnnouncementRead> {
+  return apiPost<AnnouncementRead>("/announcements", payload);
+}
+
+export function markAnnouncementRead(
+  announcementId: string
+): Promise<AnnouncementRead> {
+  return apiPost<AnnouncementRead>(`/announcements/${announcementId}/read`);
 }

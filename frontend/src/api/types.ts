@@ -463,6 +463,36 @@ export interface ChatMessageRead {
   created_at: string;
 }
 
+export type AnnouncementTargetAudience =
+  | "ALL"
+  | "AABNE_LUKKEANSVARLIG"
+  | "ERFAREN"
+  | "NYANSAT";
+
+export interface AnnouncementCreate {
+  title: string;
+  body: string;
+  target_audience: AnnouncementTargetAudience;
+}
+
+export interface AnnouncementReadReceipt {
+  employee: EmployeeColleagueSummary;
+  read_at: string;
+}
+
+export interface AnnouncementRead {
+  id: string;
+  title: string;
+  body: string;
+  target_audience: AnnouncementTargetAudience;
+  author_id: string;
+  author_name: string;
+  is_read_by_me: boolean;
+  read_by: AnnouncementReadReceipt[];
+  unread_by: EmployeeColleagueSummary[];
+  created_at: string;
+}
+
 export type NotificationCategory =
   | "CRITICAL_SHIFT"
   | "SWAP_AND_SICK"
