@@ -22,6 +22,7 @@ from bodyshift.business.services.planning_service import PlanningService
 from bodyshift.business.services.schedule_service import ScheduleService
 from bodyshift.business.services.session_service import SessionService
 from bodyshift.business.services.store_settings_service import StoreSettingsService
+from bodyshift.business.services.swap_service import SwapService
 from bodyshift.config import DEFAULT_SESSION_COOKIE_NAME, Settings, load_settings
 from bodyshift.data.db import apply_schema, check_database_health, close_pool, create_pool
 from bodyshift.data.seed import seed_database
@@ -34,6 +35,7 @@ from bodyshift.presentation.api.routes import planning_periods as planning_perio
 from bodyshift.presentation.api.routes import schedules as schedules_routes
 from bodyshift.presentation.api.routes import shifts as shifts_routes
 from bodyshift.presentation.api.routes import store_settings as store_settings_routes
+from bodyshift.presentation.api.routes import swaps as swaps_routes
 from bodyshift.presentation.api.routes import unavailability as unavailability_routes
 from bodyshift.presentation.errors import register_exception_handlers
 from bodyshift.presentation.openapi import build_openapi_303_schema
@@ -85,6 +87,11 @@ def wire_application_services(
         store_timezone=settings.store_timezone,
     )
     app.state.schedule_service = ScheduleService(
+        uow_factory,
+        notification_service=notification_service,
+        store_timezone=settings.store_timezone,
+    )
+    app.state.swap_service = SwapService(
         uow_factory,
         notification_service=notification_service,
         store_timezone=settings.store_timezone,
@@ -178,6 +185,7 @@ def create_app(
     application.include_router(schedules_routes.router, prefix=API_V1_PREFIX)
     application.include_router(shifts_routes.router, prefix=API_V1_PREFIX)
     application.include_router(shifts_routes.confirmations_router, prefix=API_V1_PREFIX)
+    application.include_router(swaps_routes.router, prefix=API_V1_PREFIX)
     application.include_router(calendar_routes.router, prefix=API_V1_PREFIX)
 
     # Real-time WebSocket router (/ws)

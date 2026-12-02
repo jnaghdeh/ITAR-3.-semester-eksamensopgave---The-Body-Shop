@@ -27,6 +27,7 @@ import { AuthProvider, useAuth } from "./context/AuthContext";
 import { NotificationProvider } from "./context/NotificationContext";
 import { ChangePasswordPage } from "./pages/ChangePasswordPage";
 import { IndstillingerPage } from "./pages/IndstillingerPage";
+import { LedigeVagterOgByttePage } from "./pages/LedigeVagterOgByttePage";
 import { LoginPage } from "./pages/LoginPage";
 import { MedarbejderePage } from "./pages/MedarbejderePage";
 import { MinVagtplanPage } from "./pages/MinVagtplanPage";
@@ -131,16 +132,7 @@ export default function App() {
                 path="/utilgaengelighed"
                 element={<UtilgaengelighedPage />}
               />
-              <Route
-                path="/vagtbytte"
-                element={
-                  <PlaceholderPage
-                    title="Ledige vagter & vagtbytte"
-                    description="Se ledige vagter, akut sygdomsdækning og dine aktive bytteanmodninger."
-                    storyRef="US-10 – US-13"
-                  />
-                }
-              />
+              <Route path="/vagtbytte" element={<LedigeVagterOgByttePage />} />
               <Route
                 path="/chat"
                 element={

@@ -319,6 +319,71 @@ export interface CalendarTokenResponse {
   download_url: string;
 }
 
+export type SwapRequestType =
+  | "DIRECT_SWAP_1_TO_1"
+  | "DIRECT_HANDOVER"
+  | "OPEN_SHIFT_CLAIM"
+  | "SICK_SHIFT_CLAIM";
+
+export type SwapRequestStatus =
+  | "AFVENTER_KOLLEGA"
+  | "AFVENTER_CHEF"
+  | "GODKENDT"
+  | "AFVIST_KOLLEGA"
+  | "AFVIST_CHEF"
+  | "UDLOEBET"
+  | "ANNULLERET";
+
+export type ColleagueDecision = "ACCEPTER" | "AFVIS";
+
+export type SwapManagerDecision = "GODKEND" | "AFVIS";
+
+export interface EligibleColleagueRead {
+  employee: EmployeeColleagueSummary;
+  is_eligible: boolean;
+  ineligible_reasons_da: string[];
+}
+
+export interface OpenShiftRead {
+  shift: ShiftRead;
+  is_eligible: boolean;
+  ineligible_reasons_da: string[];
+}
+
+export interface SwapRequestCreate {
+  request_type: SwapRequestType;
+  source_shift_id: string;
+  counter_shift_id?: string | null;
+  target_employee_id?: string | null;
+  note?: string | null;
+}
+
+export interface ColleagueResponseRequest {
+  decision: ColleagueDecision;
+}
+
+export interface SwapDecisionRequest {
+  decision: SwapManagerDecision;
+  override?: OverrideInput | null;
+}
+
+export interface SwapRequestRead {
+  id: string;
+  request_type: SwapRequestType;
+  source_shift_id: string;
+  counter_shift_id: string | null;
+  requester_id: string;
+  target_employee_id: string;
+  status: SwapRequestStatus;
+  note: string | null;
+  expires_at: string;
+  compliance_warnings: ComplianceWarning[];
+  colleague_responded_at: string | null;
+  reviewed_by: string | null;
+  reviewed_at: string | null;
+  created_at: string;
+}
+
 export type NotificationCategory =
   | "CRITICAL_SHIFT"
   | "SWAP_AND_SICK"

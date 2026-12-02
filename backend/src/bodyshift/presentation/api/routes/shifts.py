@@ -16,13 +16,21 @@ from bodyshift.business.models import (
     ShiftChangeConfirmationItem,
 )
 from bodyshift.business.services.schedule_service import ScheduleService
+from bodyshift.business.services.swap_service import SwapService
 from bodyshift.presentation.api.routes.schedules import to_shift_dto
 from bodyshift.presentation.deps import (
     get_schedule_service,
+    get_swap_service,
     require_active_password,
     require_manager,
 )
-from bodyshift.presentation.schemas.common import ComplianceConflictError, ErrorResponse
+from bodyshift.presentation.schemas.common import (
+    CompetencyEnum,
+    ComplianceConflictError,
+    ErrorResponse,
+    RoleEnum,
+)
+from bodyshift.presentation.schemas.employees import EmployeeColleagueSummary
 from bodyshift.presentation.schemas.schedules import (
     ShiftChangeConfirmationRead,
     ShiftChangeConfirmationRespondRequest,
@@ -31,6 +39,7 @@ from bodyshift.presentation.schemas.schedules import (
     ShiftRead,
     ShiftUpsertRequest,
 )
+from bodyshift.presentation.schemas.swaps import EligibleColleagueRead, OpenShiftRead
 
 router = APIRouter(prefix="/shifts", tags=["shifts"])
 confirmations_router = APIRouter(prefix="/shift-change-confirmations", tags=["shifts"])
@@ -70,6 +79,32 @@ def get_my_shifts(
     service: ScheduleService = Depends(get_schedule_service),
 ) -> list[ShiftRead]:
     return [to_shift_dto(shift) for shift in service.get_my_shifts(current_user)]
+
+
+@router.get(
+    "/open",
+    response_model=list[OpenShiftRead],
+    summary=(
+        "List 'Ledige vagter' (including 'Ledig grundet Sygdom') with caller eligibility "
+        "flag & reason (US-10, US-13)"
+    ),
+    responses={
+        401: {"model": ErrorResponse, "description": "Unauthorized"},
+        403: {"model": ErrorResponse, "description": "Password change required"},
+    },
+)
+def list_open_shifts(
+    current_user: AuthenticatedUser = Depends(require_active_password),
+    service: SwapService = Depends(get_swap_service),
+) -> list[OpenShiftRead]:
+    return [
+        OpenShiftRead(
+            shift=to_shift_dto(item.shift),
+            is_eligible=item.is_eligible,
+            ineligible_reasons_da=list(item.ineligible_reasons_da),
+        )
+        for item in service.list_open_shifts_with_eligibility(current_user)
+    ]
 
 
 @router.patch(
@@ -138,6 +173,69 @@ def delete_shift(
 ) -> Response:
     service.delete_shift(shift_id)
     return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
+@router.get(
+    "/{shift_id}/eligible-colleagues",
+    response_model=list[EligibleColleagueRead],
+    summary=(
+        "Return active colleagues who are free, competency-qualified, and pass all "
+        "labour-law rules for this shift (US-10)"
+    ),
+    responses={
+        401: {"model": ErrorResponse, "description": "Unauthorized"},
+        403: {"model": ErrorResponse, "description": "Forbidden"},
+        404: {"model": ErrorResponse, "description": "Shift not found"},
+        409: {"model": ErrorResponse, "description": "Shift is not in a published schedule"},
+        422: {"model": ErrorResponse, "description": "Validation error"},
+    },
+)
+def list_eligible_colleagues(
+    shift_id: UUID,
+    counter_shift_id: UUID | None = None,
+    current_user: AuthenticatedUser = Depends(require_active_password),
+    service: SwapService = Depends(get_swap_service),
+) -> list[EligibleColleagueRead]:
+    items = service.get_eligible_colleagues(
+        current_user,
+        shift_id,
+        counter_shift_id=counter_shift_id,
+    )
+    return [
+        EligibleColleagueRead(
+            employee=EmployeeColleagueSummary(
+                id=item.employee.id,
+                full_name=item.employee.full_name,
+                role=RoleEnum(item.employee.role),
+                competencies=[CompetencyEnum(c) for c in item.employee.competencies],
+                is_active=item.employee.is_active,
+            ),
+            is_eligible=item.is_eligible,
+            ineligible_reasons_da=list(item.ineligible_reasons_da),
+        )
+        for item in items
+    ]
+
+
+@router.post(
+    "/{shift_id}/post-open",
+    response_model=ShiftRead,
+    summary="Post own upcoming published shift to 'Ledige vagter' (US-10)",
+    responses={
+        401: {"model": ErrorResponse, "description": "Unauthorized"},
+        403: {"model": ErrorResponse, "description": "Forbidden (not shift owner)"},
+        404: {"model": ErrorResponse, "description": "Shift not found"},
+        409: {"model": ErrorResponse, "description": "Shift cannot be posted open"},
+        422: {"model": ErrorResponse, "description": "Validation error"},
+    },
+)
+def post_shift_open(
+    shift_id: UUID,
+    current_user: AuthenticatedUser = Depends(require_active_password),
+    service: SwapService = Depends(get_swap_service),
+) -> ShiftRead:
+    updated = service.post_shift_open(current_user, shift_id)
+    return to_shift_dto(updated)
 
 
 @confirmations_router.get(

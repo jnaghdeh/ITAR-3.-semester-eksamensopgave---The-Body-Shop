@@ -17,6 +17,7 @@ from bodyshift.data.repositories.planning_repo import PlanningRepository
 from bodyshift.data.repositories.schedule_repo import ScheduleRepository
 from bodyshift.data.repositories.session_repo import SessionRepository
 from bodyshift.data.repositories.store_settings_repo import StoreSettingsRepository
+from bodyshift.data.repositories.swap_repo import SwapRepository
 
 
 class UnitOfWork:
@@ -34,6 +35,7 @@ class UnitOfWork:
         self._sessions: SessionRepository | None = None
         self._store_settings: StoreSettingsRepository | None = None
         self._notifications: NotificationRepository | None = None
+        self._swaps: SwapRepository | None = None
 
     @property
     def conn(self) -> psycopg.Connection[Any]:
@@ -77,6 +79,12 @@ class UnitOfWork:
             raise RuntimeError("UnitOfWork must be used as an active context manager.")
         return self._notifications
 
+    @property
+    def swaps(self) -> SwapRepository:
+        if self._swaps is None:
+            raise RuntimeError("UnitOfWork must be used as an active context manager.")
+        return self._swaps
+
     def __enter__(self) -> UnitOfWork:
         if self._stack is not None:
             raise RuntimeError("UnitOfWork is already active and cannot be re-entered.")
@@ -113,6 +121,7 @@ class UnitOfWork:
         self._sessions = SessionRepository(_bound_conn)
         self._store_settings = StoreSettingsRepository(_bound_conn)
         self._notifications = NotificationRepository(_bound_conn)
+        self._swaps = SwapRepository(_bound_conn)
         return self
 
     def __exit__(
@@ -131,6 +140,7 @@ class UnitOfWork:
         self._sessions = None
         self._store_settings = None
         self._notifications = None
+        self._swaps = None
         if stack is None:
             return False
         try:

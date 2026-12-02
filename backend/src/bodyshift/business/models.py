@@ -316,3 +316,41 @@ class CalendarTokenData:
     calendar_token: str
     subscription_path: str
     download_path: str
+
+
+@dataclass(frozen=True, slots=True)
+class EligibleColleagueItem:
+    """Pre-validated colleague suggestion with Danish eligibility reasons (US-10)."""
+
+    employee: ColleagueSummary
+    is_eligible: bool
+    ineligible_reasons_da: tuple[str, ...] = ()
+
+
+@dataclass(frozen=True, slots=True)
+class OpenShiftItem:
+    """Open shift marketplace entry with caller-specific eligibility status (US-10, US-13)."""
+
+    shift: ShiftDetail
+    is_eligible: bool
+    ineligible_reasons_da: tuple[str, ...] = ()
+
+
+@dataclass(frozen=True, slots=True)
+class SwapRequestItem:
+    """Domain representation of a shift swap, handover, or open/sick shift claim (US-10, US-11)."""
+
+    id: UUID
+    request_type: str
+    source_shift_id: UUID
+    counter_shift_id: UUID | None
+    requester_id: UUID
+    target_employee_id: UUID
+    status: str
+    note: str | None
+    expires_at: datetime
+    created_at: datetime
+    compliance_warnings: tuple[ComplianceWarningData, ...] = ()
+    colleague_responded_at: datetime | None = None
+    reviewed_by: UUID | None = None
+    reviewed_at: datetime | None = None

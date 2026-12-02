@@ -27,6 +27,7 @@ from bodyshift.business.services.notification_service import NotificationService
 from bodyshift.business.services.planning_service import PlanningService
 from bodyshift.business.services.schedule_service import ScheduleService
 from bodyshift.business.services.store_settings_service import StoreSettingsService
+from bodyshift.business.services.swap_service import SwapService
 from bodyshift.config import DEFAULT_SESSION_COOKIE_NAME, Settings
 from bodyshift.presentation.schemas.common import RoleEnum
 
@@ -78,6 +79,11 @@ def get_planning_service(request: Request) -> PlanningService:
 def get_schedule_service(request: Request) -> ScheduleService:
     """Return ScheduleService wired in the composition root."""
     return request.app.state.schedule_service  # type: ignore[no-any-return]
+
+
+def get_swap_service(request: Request) -> SwapService:
+    """Return SwapService wired in the composition root."""
+    return request.app.state.swap_service  # type: ignore[no-any-return]
 
 
 def get_session_validator(request: Request) -> SessionValidator:

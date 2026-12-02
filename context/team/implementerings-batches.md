@@ -47,7 +47,7 @@ Eks. `speckit-implement T039-T046 - Kør relevante tests til sidst og giv mig en
 
 ## Del 3: Wave 1B — Vagtbytte, akut sygdom, vagtchat & drift (Must Have)
 
-- [ ] **Batch 13 — `/speckit-implement T067-T072`**
+- [X] **Batch 13 — `/speckit-implement T067-T072`**
   - *Phase 10 (`US-10`):* Forhåndsvaliderede 1-til-1-bytter, overdragelser, *Ledige vagter*, smarte kollegaforslag, udløbstider og statussporing + tests.
 - [ ] **Batch 14 — `/speckit-implement T073-T076`**
   - *Phase 11 (`US-11`):* 1-kliks godkendelse/afvisning af vagtbytter for butikschef med atomisk vagtopdatering og `.ics`-tombstones + tests.

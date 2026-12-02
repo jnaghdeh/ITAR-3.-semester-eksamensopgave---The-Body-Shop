@@ -16,8 +16,10 @@
 import type {
   CalendarTokenResponse,
   ChangePasswordRequest,
+  ColleagueResponseRequest,
   ComplianceWarning,
   CurrentUser,
+  EligibleColleagueRead,
   EmployeeColleagueSummary,
   EmployeeCreateRequest,
   EmployeeCreateResponse,
@@ -27,6 +29,7 @@ import type {
   LoginRequest,
   NotificationListResponse,
   NotificationRead,
+  OpenShiftRead,
   PasswordResetResponse,
   PlanningPeriodCreate,
   PlanningPeriodRead,
@@ -41,6 +44,8 @@ import type {
   ShiftUpsertRequest,
   StoreSettingsRead,
   StoreSettingsUpdate,
+  SwapRequestCreate,
+  SwapRequestRead,
   UnavailabilityCreate,
   UnavailabilityRead,
   UnavailabilityUpdate,
@@ -655,4 +660,58 @@ export function fetchCalendarToken(
 
 export function rotateCalendarToken(): Promise<CalendarTokenResponse> {
   return apiPost<CalendarTokenResponse>("/calendar/token");
+}
+
+// =============================================================================
+// Shift swaps, handovers & Ledige vagter endpoints (US-10)
+// =============================================================================
+
+export function fetchOpenShifts(
+  signal?: AbortSignal
+): Promise<OpenShiftRead[]> {
+  return apiGet<OpenShiftRead[]>("/shifts/open", { signal });
+}
+
+export function fetchEligibleColleagues(
+  shiftId: string,
+  counterShiftId?: string | null,
+  signal?: AbortSignal
+): Promise<EligibleColleagueRead[]> {
+  return apiGet<EligibleColleagueRead[]>(
+    `/shifts/${shiftId}/eligible-colleagues`,
+    {
+      query: counterShiftId ? { counter_shift_id: counterShiftId } : undefined,
+      signal,
+    }
+  );
+}
+
+export function postShiftOpen(shiftId: string): Promise<ShiftRead> {
+  return apiPost<ShiftRead>(`/shifts/${shiftId}/post-open`);
+}
+
+export function fetchSwapRequests(
+  signal?: AbortSignal
+): Promise<SwapRequestRead[]> {
+  return apiGet<SwapRequestRead[]>("/swap-requests", { signal });
+}
+
+export function createSwapRequest(
+  payload: SwapRequestCreate
+): Promise<SwapRequestRead> {
+  return apiPost<SwapRequestRead>("/swap-requests", payload);
+}
+
+export function respondToSwapAsColleague(
+  swapId: string,
+  payload: ColleagueResponseRequest
+): Promise<SwapRequestRead> {
+  return apiPost<SwapRequestRead>(
+    `/swap-requests/${swapId}/colleague-response`,
+    payload
+  );
+}
+
+export function cancelSwapRequest(swapId: string): Promise<SwapRequestRead> {
+  return apiPost<SwapRequestRead>(`/swap-requests/${swapId}/cancel`);
 }
