@@ -51,7 +51,7 @@ Eks. `speckit-implement T039-T046 - Kør relevante tests til sidst og giv mig en
   - *Phase 10 (`US-10`):* Forhåndsvaliderede 1-til-1-bytter, overdragelser, *Ledige vagter*, smarte kollegaforslag, udløbstider og statussporing + tests.
 - [X] **Batch 14 — `/speckit-implement T073-T076`**
   - *Phase 11 (`US-11`):* 1-kliks godkendelse/afvisning af vagtbytter for butikschef med atomisk vagtopdatering og `.ics`-tombstones + tests.
-- [ ] **Batch 15 — `/speckit-implement T077-T082`**
+- [X] **Batch 15 — `/speckit-implement T077-T082`**
   - *Phase 12 (`US-12`):* Akut sygemelding (én/flere vagter), chef-godkendelse (`AFVENTER_CHEF`) og 15-minutters fortrydelsesfrist + tests.
 - [ ] **Batch 16 — `/speckit-implement T083-T086`**
   - *Phase 13 (`US-13`):* 1-kliks frigivelse af godkendt sygemeldt vagt som *"Ledig grundet Sygdom"* med målrettet haste-notifikation + tests.
