@@ -34,11 +34,14 @@ import type {
   HealthResponse,
   LoginRequest,
   NotificationListResponse,
+  NotificationPreferencesRead,
+  NotificationPreferencesUpdate,
   NotificationRead,
   OpenShiftRead,
   PasswordResetResponse,
   PlanningPeriodCreate,
   PlanningPeriodRead,
+  PushSubscriptionCreate,
   ScheduleCreate,
   ScheduleDetail,
   SchedulePublishRequest,
@@ -60,6 +63,7 @@ import type {
   UnavailabilityCreate,
   UnavailabilityRead,
   UnavailabilityUpdate,
+  VapidPublicKeyResponse,
 } from "./types";
 
 export const API_BASE_URL = "/api/v1";
@@ -490,6 +494,40 @@ export function markNotificationRead(
   notificationId: string
 ): Promise<NotificationRead> {
   return apiPost<NotificationRead>(`/notifications/${notificationId}/read`);
+}
+
+export function fetchNotificationPreferences(
+  signal?: AbortSignal
+): Promise<NotificationPreferencesRead> {
+  return apiGet<NotificationPreferencesRead>("/notifications/preferences", {
+    signal,
+  });
+}
+
+export function updateNotificationPreferences(
+  payload: NotificationPreferencesUpdate
+): Promise<NotificationPreferencesRead> {
+  return apiPut<NotificationPreferencesRead>(
+    "/notifications/preferences",
+    payload
+  );
+}
+
+export function fetchVapidPublicKey(
+  signal?: AbortSignal
+): Promise<VapidPublicKeyResponse> {
+  return apiGet<VapidPublicKeyResponse>("/notifications/vapid-public-key", {
+    signal,
+  });
+}
+
+export function registerPushSubscription(
+  payload: PushSubscriptionCreate
+): Promise<PushSubscriptionCreate> {
+  return apiPost<PushSubscriptionCreate>(
+    "/notifications/push-subscriptions",
+    payload
+  );
 }
 
 // =============================================================================

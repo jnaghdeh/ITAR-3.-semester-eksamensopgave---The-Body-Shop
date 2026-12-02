@@ -40,6 +40,8 @@ from bodyshift.business.models import (
     ChatShiftContextData,
     ChatThreadItem,
     ColleagueSummary,
+    NotificationInput,
+    NotificationItem,
     SwapRequestItem,
 )
 from bodyshift.business.services.notification_service import NotificationService
@@ -471,6 +473,8 @@ class ChatService:
             raise ValidationError("Beskeden må højst indeholde 2000 tegn.")
 
         ref_now = now_utc or datetime.now(UTC)
+        preview = cleaned if len(cleaned) <= 160 else f"{cleaned[:157]}…"
+        persisted_notifications: list[NotificationItem] = []
 
         try:
             with self._uow_factory() as uow:
@@ -480,6 +484,7 @@ class ChatService:
 
                 employees = {emp.id: emp for emp in uow.employees.list_all_with_competencies()}
                 ws_recipients: list[UUID]
+                notif_inputs: list[NotificationInput] = []
 
                 if thread.thread_type == "SHIFT":
                     if thread.shift_id is None:
@@ -537,6 +542,17 @@ class ChatService:
                         ),
                         key=str,
                     )
+                    notif_inputs = [
+                        NotificationInput(
+                            recipient_id=recipient_id,
+                            category="DIRECT_CHAT",
+                            title_da=f"Ny besked fra {caller.full_name}",
+                            body_da=preview,
+                            link_path=f"/chat?threadId={thread.id}",
+                        )
+                        for recipient_id in ws_recipients
+                        if recipient_id != caller.id
+                    ]
 
                 else:
                     # STORE_GROUP
@@ -552,6 +568,23 @@ class ChatService:
                         (emp.id for emp in employees.values() if emp.is_active),
                         key=str,
                     )
+                    notif_inputs = [
+                        NotificationInput(
+                            recipient_id=recipient_id,
+                            category="GROUP_CHAT",
+                            title_da=f"Butikschat · {caller.full_name}",
+                            body_da=preview,
+                            link_path=f"/chat?threadId={thread.id}",
+                        )
+                        for recipient_id in ws_recipients
+                        if recipient_id != caller.id
+                    ]
+
+                if notif_inputs and self._notification_service is not None:
+                    persisted_notifications = self._notification_service.persist_in_uow(
+                        uow,
+                        notif_inputs,
+                    )
 
                 item = _to_message_item(created, fallback_sender_name=caller.full_name)
                 ws_payload = self._chat_message_ws_payload(item, thread=thread)
@@ -563,6 +596,8 @@ class ChatService:
             raise BodyShiftError() from exc
 
         self._emit_ws_event("chat.message", ws_recipients, ws_payload)
+        if persisted_notifications and self._notification_service is not None:
+            self._notification_service.dispatch_notifications(persisted_notifications)
         return item
 
     def takeover_from_shift_thread(

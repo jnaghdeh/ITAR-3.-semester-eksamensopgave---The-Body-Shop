@@ -1,15 +1,33 @@
-"""Core notification service: in-app persistence and real-time event emission hook.
+"""Notification service: in-app persistence, WebSocket emission & quiet-mode W3C Web Push (T100).
 
 Layer 2 (business) ONLY: zero FastAPI, Pydantic, or psycopg imports.
-W3C Web Push (VAPID) quiet-mode delivery extends this service in Wave 1B (T100).
+Implements `FR-027` & `contracts/realtime-and-external-interfaces.md` Section 2:
+- All notifications are always stored in PostgreSQL and emitted to the user's in-app
+  notification centre over WebSocket (`notification.created`).
+- W3C Web Push (`pywebpush` + RFC 8292 VAPID) is gated server-side by user preferences:
+  1. `web_push_enabled == False` -> suppress all Web Push.
+  2. `category == 'GROUP_CHAT'` and `mute_group_chat == True` -> suppress Web Push.
+  3. `CRITICAL_SHIFT`, `SWAP_AND_SICK`, `ANNOUNCEMENT` -> delivered when
+     `receive_critical_shift_alerts == True` (bypasses `quiet_on_days_off`).
+  4. `GROUP_CHAT`, `DIRECT_CHAT`, `TIME_AND_PAYROLL` -> suppressed when
+     `quiet_on_days_off == True` and the employee has zero active, non-sick published
+     shifts on today's `Europe/Copenhagen` local date.
+  5. Browser push endpoints returning HTTP `404` or `410` are automatically deleted from
+     `push_subscriptions`.
 """
 
 from __future__ import annotations
 
+import json
 import logging
 from collections.abc import Callable, Sequence
+from datetime import date, datetime
 from typing import Any
 from uuid import UUID
+from zoneinfo import ZoneInfo
+
+import pywebpush
+from pywebpush import WebPushException
 
 from bodyshift.business.exceptions import (
     BodyShiftError,
@@ -22,6 +40,7 @@ from bodyshift.business.models import (
     NotificationInput,
     NotificationItem,
     NotificationPreferences,
+    PushSubscriptionItem,
 )
 from bodyshift.data.db import (
     CheckViolationError,
@@ -33,6 +52,7 @@ from bodyshift.data.records import (
     NewNotificationRecord,
     NotificationPreferencesRecord,
     NotificationRecord,
+    PushSubscriptionRecord,
 )
 from bodyshift.data.uow import UnitOfWork, UnitOfWorkFactory
 
@@ -49,7 +69,11 @@ VALID_NOTIFICATION_CATEGORIES = frozenset(
     }
 )
 
+CRITICAL_PUSH_CATEGORIES = frozenset({"CRITICAL_SHIFT", "SWAP_AND_SICK", "ANNOUNCEMENT"})
+NON_CRITICAL_PUSH_CATEGORIES = frozenset({"GROUP_CHAT", "DIRECT_CHAT", "TIME_AND_PAYROLL"})
+
 RealtimeEventEmitter = Callable[[str, Sequence[UUID] | None, dict[str, Any]], None]
+VapidCredentialsProvider = Callable[[], tuple[str, str, str]]
 
 
 def _to_notification_item(record: NotificationRecord) -> NotificationItem:
@@ -76,6 +100,17 @@ def _to_preferences(record: NotificationPreferencesRecord) -> NotificationPrefer
     )
 
 
+def _to_push_subscription(record: PushSubscriptionRecord) -> PushSubscriptionItem:
+    return PushSubscriptionItem(
+        id=record.id,
+        employee_id=record.employee_id,
+        endpoint=record.endpoint,
+        p256dh_key=record.p256dh_key,
+        auth_key=record.auth_key,
+        created_at=record.created_at,
+    )
+
+
 def _serialize_notification_payload(item: NotificationItem) -> dict[str, Any]:
     return {
         "id": str(item.id),
@@ -89,17 +124,40 @@ def _serialize_notification_payload(item: NotificationItem) -> dict[str, Any]:
     }
 
 
+def _build_web_push_payload(item: NotificationItem) -> str:
+    """Serialize push JSON matching `frontend/public/sw.js` and realtime contract."""
+    return json.dumps(
+        {
+            "title": item.title_da,
+            "body": item.body_da,
+            "tag": f"bodyshift-{item.category.lower()}-{item.id}",
+            "url": item.link_path or "/",
+        },
+        ensure_ascii=False,
+    )
+
+
+def _extract_webpush_status_code(exc: WebPushException) -> int | None:
+    response = getattr(exc, "response", None)
+    status_code = getattr(response, "status_code", None)
+    return int(status_code) if isinstance(status_code, int) else None
+
+
 class NotificationService:
-    """Persists Danish in-app notifications and dispatches real-time events via hook."""
+    """Persists Danish in-app notifications, emits WS events, and dispatches quiet Web Push."""
 
     def __init__(
         self,
         uow_factory: UnitOfWorkFactory,
         *,
         event_emitter: RealtimeEventEmitter | None = None,
+        vapid_credentials_provider: VapidCredentialsProvider | None = None,
+        store_timezone: str = "Europe/Copenhagen",
     ) -> None:
         self._uow_factory = uow_factory
         self._event_emitter = event_emitter
+        self._vapid_credentials_provider = vapid_credentials_provider
+        self._tz = ZoneInfo(store_timezone)
 
     def emit_realtime_event(
         self,
@@ -115,14 +173,147 @@ class NotificationService:
         except Exception:
             logger.exception("Failed to emit real-time event %s", event)
 
-    def dispatch_notifications(self, notifications: Sequence[NotificationItem]) -> None:
-        """Emit `notification.created` real-time events for already-committed notifications."""
+    def should_deliver_web_push(
+        self,
+        *,
+        category: str,
+        preferences: NotificationPreferences,
+        has_active_shift_today: bool,
+    ) -> bool:
+        """Evaluate server-side `FR-027` quiet-mode rules for W3C Web Push pop-ups."""
+        if not preferences.web_push_enabled:
+            return False
+        if category == "GROUP_CHAT" and preferences.mute_group_chat:
+            return False
+        if category in CRITICAL_PUSH_CATEGORIES:
+            return bool(preferences.receive_critical_shift_alerts)
+        if category in NON_CRITICAL_PUSH_CATEGORIES:
+            return not (preferences.quiet_on_days_off and not has_active_shift_today)
+        return False
+
+    def _deliver_web_push(
+        self,
+        notifications: Sequence[NotificationItem],
+        *,
+        today_local: date | None = None,
+    ) -> None:
+        """Dispatch W3C Web Push for committed notifications after server-side quiet filtering."""
+        if not notifications or self._vapid_credentials_provider is None:
+            return
+
+        ref_date = today_local or datetime.now(self._tz).date()
+        recipient_ids = list(dict.fromkeys(item.recipient_id for item in notifications))
+
+        prefs_by_emp: dict[UUID, NotificationPreferences] = {}
+        subs_by_emp: dict[UUID, list[PushSubscriptionRecord]] = {}
+        has_shift_by_emp: dict[UUID, bool] = {}
+
+        try:
+            with self._uow_factory() as uow:
+                if not hasattr(uow.notifications, "list_push_subscriptions"):
+                    return
+                for emp_id in recipient_ids:
+                    subs = uow.notifications.list_push_subscriptions(emp_id)
+                    if not subs:
+                        continue
+                    subs_by_emp[emp_id] = subs
+                    prefs_by_emp[emp_id] = _to_preferences(
+                        uow.notifications.get_or_create_preferences(emp_id)
+                    )
+                    if hasattr(uow.notifications, "has_active_published_shift_on_date"):
+                        has_shift_by_emp[emp_id] = (
+                            uow.notifications.has_active_published_shift_on_date(emp_id, ref_date)
+                        )
+                    else:
+                        has_shift_by_emp[emp_id] = True
+        except Exception:
+            logger.exception("Failed loading push subscriptions/preferences for Web Push dispatch")
+            return
+
+        if not subs_by_emp:
+            return
+
+        deliveries: list[tuple[NotificationItem, PushSubscriptionRecord]] = []
+        for item in notifications:
+            subs = subs_by_emp.get(item.recipient_id)
+            if not subs:
+                continue
+            prefs = prefs_by_emp[item.recipient_id]
+            has_shift = has_shift_by_emp.get(item.recipient_id, False)
+            if not self.should_deliver_web_push(
+                category=item.category,
+                preferences=prefs,
+                has_active_shift_today=has_shift,
+            ):
+                continue
+            for sub in subs:
+                deliveries.append((item, sub))
+
+        if not deliveries:
+            return
+
+        try:
+            _public_key, private_key, vapid_subject = self._vapid_credentials_provider()
+        except Exception:
+            logger.exception("Failed resolving VAPID credentials for Web Push dispatch")
+            return
+
+        expired_endpoints: list[tuple[str, UUID]] = []
+        for item, sub in deliveries:
+            payload = _build_web_push_payload(item)
+            try:
+                pywebpush.webpush(
+                    subscription_info={
+                        "endpoint": sub.endpoint,
+                        "keys": {
+                            "p256dh": sub.p256dh_key,
+                            "auth": sub.auth_key,
+                        },
+                    },
+                    data=payload,
+                    vapid_private_key=private_key,
+                    vapid_claims={"sub": vapid_subject},
+                    ttl=3600,
+                    timeout=5,
+                )
+            except WebPushException as exc:
+                status_code = _extract_webpush_status_code(exc)
+                if status_code in (404, 410):
+                    expired_endpoints.append((sub.endpoint, sub.employee_id))
+                else:
+                    logger.warning(
+                        "Web Push delivery failed for endpoint (status=%s): %s",
+                        status_code,
+                        exc,
+                    )
+            except Exception:
+                logger.exception("Unexpected error during Web Push delivery")
+
+        if expired_endpoints:
+            try:
+                with self._uow_factory() as uow:
+                    for endpoint, emp_id in expired_endpoints:
+                        uow.notifications.delete_push_subscription_by_endpoint(
+                            endpoint,
+                            employee_id=emp_id,
+                        )
+            except Exception:
+                logger.exception("Failed cleaning up expired Web Push subscriptions")
+
+    def dispatch_notifications(
+        self,
+        notifications: Sequence[NotificationItem],
+        *,
+        today_local: date | None = None,
+    ) -> None:
+        """Emit `notification.created` WS events and quiet-mode-filtered W3C Web Push."""
         for item in notifications:
             self.emit_realtime_event(
                 "notification.created",
                 [item.recipient_id],
                 _serialize_notification_payload(item),
             )
+        self._deliver_web_push(notifications, today_local=today_local)
 
     def persist_in_uow(
         self,
@@ -170,8 +361,10 @@ class NotificationService:
     def create_and_dispatch(
         self,
         items: Sequence[NotificationInput],
+        *,
+        today_local: date | None = None,
     ) -> list[NotificationItem]:
-        """Persist notifications in an ACID transaction and emit real-time events on commit."""
+        """Persist notifications in an ACID transaction and emit WS + Web Push on commit."""
         if not items:
             return []
 
@@ -183,7 +376,7 @@ class NotificationService:
         except DataError as exc:
             raise BodyShiftError() from exc
 
-        self.dispatch_notifications(created)
+        self.dispatch_notifications(created, today_local=today_local)
         return created
 
     def list_for_employee(
@@ -227,6 +420,8 @@ class NotificationService:
                 if updated is None:
                     raise NotFoundError("Notifikationen blev ikke fundet.")
                 return _to_notification_item(updated)
+        except (ForbiddenError, NotFoundError):
+            raise
         except DataUnavailableError as exc:
             raise DatabaseUnavailableError() from exc
         except DataError as exc:
@@ -267,6 +462,48 @@ class NotificationService:
                 return _to_preferences(row)
         except ForeignKeyViolationError as exc:
             raise NotFoundError("Medarbejderen blev ikke fundet.") from exc
+        except DataUnavailableError as exc:
+            raise DatabaseUnavailableError() from exc
+        except DataError as exc:
+            raise BodyShiftError() from exc
+
+    def get_vapid_public_key(self) -> str:
+        """Return the active VAPID public key for browser `PushManager.subscribe()`."""
+        if self._vapid_credentials_provider is None:
+            raise BodyShiftError("VAPID-nøgler er ikke konfigureret på serveren.")
+        public_key, _private_key, _subject = self._vapid_credentials_provider()
+        return public_key
+
+    def register_push_subscription(
+        self,
+        employee_id: UUID,
+        *,
+        endpoint: str,
+        p256dh_key: str,
+        auth_key: str,
+    ) -> PushSubscriptionItem:
+        """Validate and upsert a browser/PWA W3C Web Push subscription for `employee_id`."""
+        clean_endpoint = endpoint.strip()
+        clean_p256dh = p256dh_key.strip()
+        clean_auth = auth_key.strip()
+        if not clean_endpoint.startswith(("https://", "http://")):
+            raise ValidationError("Push-endpoint skal være en gyldig HTTP(S)-adresse.")
+        if not clean_p256dh or not clean_auth:
+            raise ValidationError("Push-abonnementet mangler krypteringsnøgler (p256dh/auth).")
+
+        try:
+            with self._uow_factory() as uow:
+                saved = uow.notifications.save_push_subscription(
+                    employee_id,
+                    clean_endpoint,
+                    clean_p256dh,
+                    clean_auth,
+                )
+                return _to_push_subscription(saved)
+        except ForeignKeyViolationError as exc:
+            raise NotFoundError("Medarbejderen blev ikke fundet.") from exc
+        except CheckViolationError as exc:
+            raise ValidationError("Ugyldigt push-abonnement.") from exc
         except DataUnavailableError as exc:
             raise DatabaseUnavailableError() from exc
         except DataError as exc:

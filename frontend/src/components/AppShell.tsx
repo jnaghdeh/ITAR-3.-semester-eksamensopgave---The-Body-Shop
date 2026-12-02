@@ -16,7 +16,6 @@ import {
   AlertCircle,
   AlertTriangle,
   ArrowLeftRight,
-  Bell,
   Calendar,
   CalendarClock,
   CalendarDays,
@@ -37,6 +36,7 @@ import {
 import { useAuth } from "../context/AuthContext";
 import { useNotifications, type ToastItem } from "../context/NotificationContext";
 import { ConnectionBanner } from "./ConnectionBanner";
+import { NotificationBell } from "./NotificationBell";
 
 interface NavItem {
   to: string;
@@ -88,20 +88,6 @@ export function matchesNavRoute(pathname: string, targetPath: string): boolean {
   return pathname === targetPath || pathname.startsWith(`${targetPath}/`);
 }
 
-function formatDanishTimestamp(iso: string): string {
-  try {
-    return new Intl.DateTimeFormat("da-DK", {
-      timeZone: "Europe/Copenhagen",
-      day: "2-digit",
-      month: "short",
-      hour: "2-digit",
-      minute: "2-digit",
-    }).format(new Date(iso));
-  } catch {
-    return "";
-  }
-}
-
 function roleLabelDa(role: string | undefined): string {
   return role === "BUTIKSCHEF" ? "Butikschef" : "Butiksmedarbejder";
 }
@@ -147,16 +133,12 @@ function toastPresentation(variant: ToastItem["variant"]): {
 
 export function AppShell() {
   const { user, isManager, signOut } = useAuth();
-  const { notifications, unreadCount, toasts, markAsRead, dismissToast } =
-    useNotifications();
+  const { toasts, dismissToast } = useNotifications();
   const location = useLocation();
   const navigate = useNavigate();
 
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
-  const [notifOpen, setNotifOpen] = useState(false);
 
-  const notifContainerRef = useRef<HTMLDivElement | null>(null);
-  const notifButtonRef = useRef<HTMLButtonElement | null>(null);
   const mobileMenuButtonRef = useRef<HTMLButtonElement | null>(null);
   const mobileDrawerRef = useRef<HTMLDivElement | null>(null);
   const mobileCloseButtonRef = useRef<HTMLButtonElement | null>(null);
@@ -165,34 +147,6 @@ export function AppShell() {
     matchesNavRoute(location.pathname, item.to)
   );
   const pageTitle = currentNav?.label ?? "BodyShift";
-
-  // Close notification popover on Escape or outside click; return focus on Escape.
-  useEffect(() => {
-    if (!notifOpen) {
-      return;
-    }
-    const handleMouseDown = (event: MouseEvent) => {
-      if (
-        notifContainerRef.current &&
-        !notifContainerRef.current.contains(event.target as Node)
-      ) {
-        setNotifOpen(false);
-      }
-    };
-    const handleKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape") {
-        event.preventDefault();
-        setNotifOpen(false);
-        notifButtonRef.current?.focus();
-      }
-    };
-    document.addEventListener("mousedown", handleMouseDown);
-    document.addEventListener("keydown", handleKeyDown);
-    return () => {
-      document.removeEventListener("mousedown", handleMouseDown);
-      document.removeEventListener("keydown", handleKeyDown);
-    };
-  }, [notifOpen]);
 
   // Modal drawer keyboard handling: move initial focus inside, trap Tab, close on Escape,
   // and restore focus to the menu button on close.
@@ -243,20 +197,8 @@ export function AppShell() {
 
   const handleSignOut = async () => {
     setMobileMenuOpen(false);
-    setNotifOpen(false);
     await signOut();
     navigate("/login", { replace: true });
-  };
-
-  const handleNotificationClick = async (
-    id: string,
-    linkPath: string | null
-  ) => {
-    await markAsRead(id);
-    setNotifOpen(false);
-    if (linkPath) {
-      navigate(linkPath);
-    }
   };
 
   const renderSidebarLinks = (items: NavItem[], onNavigate?: () => void) => (
@@ -373,97 +315,13 @@ export function AppShell() {
             </h1>
           </div>
 
-          <div ref={notifContainerRef} className="relative flex items-center gap-2">
-            {/* Notification Bell */}
-            <button
-              ref={notifButtonRef}
-              type="button"
-              onClick={() => setNotifOpen((prev) => !prev)}
-              aria-label={
-                unreadCount > 0
-                  ? `Notifikationer (${unreadCount} ulæste)`
-                  : "Notifikationer"
-              }
-              aria-haspopup="dialog"
-              aria-expanded={notifOpen}
-              className="relative inline-flex h-11 w-11 items-center justify-center rounded-xl text-stone-700 transition hover:bg-stone-100"
-            >
-              <Bell className="h-5 w-5" aria-hidden={true} />
-              {unreadCount > 0 && (
-                <span className="absolute right-1.5 top-1.5 flex h-5 min-w-[20px] items-center justify-center rounded-full bg-red-600 px-1 text-[11px] font-semibold text-white">
-                  {unreadCount > 99 ? "99+" : unreadCount}
-                </span>
-              )}
-            </button>
+          <div className="flex items-center gap-2">
+            {/* Notification Bell (T103) */}
+            <NotificationBell />
 
             <span className="hidden rounded-full bg-brand-50 px-3 py-1 text-xs font-medium text-brand-800 md:inline-flex">
               {roleLabelDa(user?.role)}
             </span>
-
-            {/* Notification Popover */}
-            {notifOpen && (
-              <div
-                role="dialog"
-                aria-label="Notifikationer"
-                className="absolute right-0 top-12 z-40 w-80 max-w-[calc(100vw-2rem)] rounded-2xl border border-stone-200 bg-white shadow-xl"
-              >
-                <div className="flex items-center justify-between border-b border-stone-100 px-4 py-3">
-                  <span className="text-sm font-semibold text-stone-900">
-                    Notifikationer
-                  </span>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setNotifOpen(false);
-                      notifButtonRef.current?.focus();
-                    }}
-                    aria-label="Luk notifikationer"
-                    className="inline-flex h-9 w-9 items-center justify-center rounded-lg text-stone-500 hover:bg-stone-100"
-                  >
-                    <X className="h-4 w-4" aria-hidden={true} />
-                  </button>
-                </div>
-                <div className="max-h-80 overflow-y-auto divide-y divide-stone-100">
-                  {notifications.length === 0 ? (
-                    <p className="px-4 py-6 text-center text-sm text-stone-500">
-                      Ingen notifikationer endnu.
-                    </p>
-                  ) : (
-                    notifications.slice(0, 15).map((item) => (
-                      <button
-                        key={item.id}
-                        type="button"
-                        onClick={() =>
-                          void handleNotificationClick(item.id, item.link_path)
-                        }
-                        className={[
-                          "block w-full px-4 py-3 text-left transition hover:bg-stone-50",
-                          item.is_read ? "bg-white" : "bg-brand-50/50",
-                        ].join(" ")}
-                      >
-                        <div className="flex items-start justify-between gap-2">
-                          <p className="text-sm font-medium text-stone-900">
-                            {item.title_da}
-                          </p>
-                          {!item.is_read && (
-                            <span
-                              aria-label="Ulæst"
-                              className="mt-1.5 h-2 w-2 shrink-0 rounded-full bg-brand-600"
-                            />
-                          )}
-                        </div>
-                        <p className="mt-0.5 text-xs text-stone-600">
-                          {item.body_da}
-                        </p>
-                        <p className="mt-1 text-[11px] text-stone-400">
-                          {formatDanishTimestamp(item.created_at)}
-                        </p>
-                      </button>
-                    ))
-                  )}
-                </div>
-              </div>
-            )}
           </div>
         </header>
 

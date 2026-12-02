@@ -123,6 +123,18 @@ class NotificationPreferences:
 
 
 @dataclass(frozen=True, slots=True)
+class PushSubscriptionItem:
+    """Persisted W3C Web Push subscription for an employee device (US-16)."""
+
+    id: UUID
+    employee_id: UUID
+    endpoint: str
+    p256dh_key: str
+    auth_key: str
+    created_at: datetime
+
+
+@dataclass(frozen=True, slots=True)
 class ComplianceWarningData:
     """Domain representation of a Danish labour-law or competency rule warning."""
 

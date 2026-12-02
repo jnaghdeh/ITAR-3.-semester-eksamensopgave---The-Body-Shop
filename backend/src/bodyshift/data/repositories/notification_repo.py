@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable, Sequence
+from datetime import date
 from typing import Any
 from uuid import UUID
 
@@ -411,5 +412,34 @@ class NotificationRepository:
                     (employee_id,),
                 )
                 return cur.rowcount
+
+        return run_db_operation(_exec)
+
+    def has_active_published_shift_on_date(
+        self,
+        employee_id: UUID,
+        local_date: date,
+    ) -> bool:
+        """Return True if employee has >= 1 active non-sick published shift on `local_date`.
+
+        Used by `NotificationService` to evaluate `quiet_on_days_off` (`FR-027`).
+        """
+
+        def _exec() -> bool:
+            with self._conn.cursor() as cur:
+                cur.execute(
+                    """
+                    SELECT 1
+                    FROM shifts s
+                    JOIN schedules sc ON sc.id = s.schedule_id
+                    WHERE s.employee_id = %s
+                      AND s.local_date = %s
+                      AND s.is_sick_reported = FALSE
+                      AND sc.status = 'UDGIVET'
+                    LIMIT 1
+                    """,
+                    (employee_id, local_date),
+                )
+                return cur.fetchone() is not None
 
         return run_db_operation(_exec)

@@ -15,14 +15,18 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from datetime import UTC, date, datetime, time, timedelta
+from types import SimpleNamespace
 from typing import Any
 from uuid import UUID
 from zoneinfo import ZoneInfo
 
 import httpx
 import pytest
+import pywebpush
 from fastapi.testclient import TestClient
+from pywebpush import WebPushException
 
+from bodyshift.business.models import NotificationInput
 from bodyshift.config import DEFAULT_SESSION_COOKIE_NAME, Settings
 from tests.conftest import DEMO_EMAILS
 from tests.conftest import TestDatabaseHandle as DbHandle
@@ -863,3 +867,528 @@ def test_us15_announcement_published_ws_audience_isolation(
         assert sofie_next["event"] == "pong", (
             f"Non-targeted employee unexpectedly received WS event: {sofie_next}"
         )
+
+
+# =============================================================================
+# Phase 16 (T104, US-16, FR-026 & FR-027): 1-to-1 Chat, Group Chat & Web Push
+# =============================================================================
+
+
+@pytest.mark.asyncio
+async def test_us16_direct_chat_privacy_403_and_notifications_rest_endpoints(
+    started_app: Any,
+    async_client: httpx.AsyncClient,
+    employee_client: httpx.AsyncClient,
+    db_schema: DbHandle,
+    test_settings: Settings,
+    create_employee_session: Callable[..., str],
+) -> None:
+    """US-16: 1-to-1 privacy (403 for 3rd party), notification REST endpoints & VAPID."""
+    dummy_id = "00000000-0000-0000-0000-000000000055"
+
+    # 1. All /notifications endpoints require authentication (401)
+    assert (await async_client.get("/api/v1/notifications")).status_code == 401
+    assert (await async_client.post(f"/api/v1/notifications/{dummy_id}/read")).status_code == 401
+    assert (await async_client.get("/api/v1/notifications/preferences")).status_code == 401
+    assert (
+        await async_client.put(
+            "/api/v1/notifications/preferences",
+            json={"mute_group_chat": True},
+        )
+    ).status_code == 401
+    assert (await async_client.get("/api/v1/notifications/vapid-public-key")).status_code == 401
+    assert (
+        await async_client.post(
+            "/api/v1/notifications/push-subscriptions",
+            json={
+                "endpoint": "https://push.example.invalid/sub/1",
+                "p256dh_key": "test-p256dh",
+                "auth_key": "test-auth",
+            },
+        )
+    ).status_code == 401
+
+    jasmina_id = _lookup_employee_id(db_schema, DEMO_EMAILS["jasmina"])
+    jasmina_token = create_employee_session(DEMO_EMAILS["jasmina"])
+    sofie_token = create_employee_session(DEMO_EMAILS["sofie"])
+
+    transport = httpx.ASGITransport(app=started_app)
+    async with (
+        httpx.AsyncClient(
+            transport=transport,
+            base_url="http://testserver",
+            cookies={test_settings.session_cookie_name: jasmina_token},
+        ) as jasmina_client,
+        httpx.AsyncClient(
+            transport=transport,
+            base_url="http://testserver",
+            cookies={test_settings.session_cookie_name: sofie_token},
+        ) as sofie_client,
+    ):
+        # 2. Freja opens a DIRECT_1_TO_1 thread with Jasmina; idempotent re-open returns same ID
+        dm_resp = await employee_client.post(
+            "/api/v1/chat/threads",
+            json={"thread_type": "DIRECT_1_TO_1", "other_employee_id": str(jasmina_id)},
+        )
+        assert dm_resp.status_code == 200, dm_resp.text
+        dm_thread = dm_resp.json()
+        dm_thread_id = dm_thread["id"]
+        assert dm_thread["thread_type"] == "DIRECT_1_TO_1"
+        assert len(dm_thread["members"]) == 2
+        for member in dm_thread["members"]:
+            assert "hourly_wage_dkk" not in member
+            assert "phone" not in member
+            assert "email" not in member
+
+        freja_id = _lookup_employee_id(db_schema, DEMO_EMAILS["freja"])
+        dm_reopen = await jasmina_client.post(
+            "/api/v1/chat/threads",
+            json={"thread_type": "DIRECT_1_TO_1", "other_employee_id": str(freja_id)},
+        )
+        assert dm_reopen.status_code == 200
+        assert dm_reopen.json()["id"] == dm_thread_id
+
+        # 3. Freja posts in 1-to-1 thread -> Jasmina reads it & receives DIRECT_CHAT notification
+        send_dm = await employee_client.post(
+            f"/api/v1/chat/threads/{dm_thread_id}/messages",
+            json={"body": "Hej Jasmina, vil du dele frokostpause på torsdag?"},
+        )
+        assert send_dm.status_code == 201, send_dm.text
+
+        j_msgs = await jasmina_client.get(f"/api/v1/chat/threads/{dm_thread_id}/messages")
+        assert j_msgs.status_code == 200
+        assert len(j_msgs.json()) == 1
+        assert j_msgs.json()[0]["sender_name"] == "Freja Lindholm"
+
+        # 4. Third party (Sofie) is strictly blocked (403) from reading or posting & hidden in list
+        assert (
+            await sofie_client.get(f"/api/v1/chat/threads/{dm_thread_id}/messages")
+        ).status_code == 403
+        assert (
+            await sofie_client.post(
+                f"/api/v1/chat/threads/{dm_thread_id}/messages",
+                json={"body": "Uautoriseret DM-besked"},
+            )
+        ).status_code == 403
+        sofie_threads = (await sofie_client.get("/api/v1/chat/threads")).json()
+        assert all(t["id"] != dm_thread_id for t in sofie_threads)
+
+        # 5. Jasmina sees DIRECT_CHAT notification via GET /notifications & marks it read
+        j_notifs_resp = await jasmina_client.get("/api/v1/notifications")
+        assert j_notifs_resp.status_code == 200, j_notifs_resp.text
+        j_notifs = j_notifs_resp.json()
+        dm_notif = next(
+            (n for n in j_notifs["items"] if n["category"] == "DIRECT_CHAT"),
+            None,
+        )
+        assert dm_notif is not None
+        assert "Freja Lindholm" in dm_notif["title_da"]
+        assert dm_notif["link_path"] == f"/chat?threadId={dm_thread_id}"
+        assert dm_notif["is_read"] is False
+
+        # Sofie cannot mark Jasmina's notification as read -> 403 FORBIDDEN_OWNERSHIP
+        forbidden_mark = await sofie_client.post(
+            f"/api/v1/notifications/{dm_notif['id']}/read"
+        )
+        assert forbidden_mark.status_code == 403
+        assert forbidden_mark.json()["code"] == "FORBIDDEN_OWNERSHIP"
+
+        # Missing notification -> 404
+        assert (
+            await jasmina_client.post(f"/api/v1/notifications/{dummy_id}/read")
+        ).status_code == 404
+
+        marked = await jasmina_client.post(f"/api/v1/notifications/{dm_notif['id']}/read")
+        assert marked.status_code == 200
+        assert marked.json()["is_read"] is True
+
+        # 6. Notification preferences GET/PUT, VAPID public key, and push subscription registration
+        prefs_get = await employee_client.get("/api/v1/notifications/preferences")
+        assert prefs_get.status_code == 200
+        prefs_body = prefs_get.json()
+        assert prefs_body["receive_critical_shift_alerts"] is True
+        assert prefs_body["quiet_on_days_off"] is True
+
+        prefs_put = await employee_client.put(
+            "/api/v1/notifications/preferences",
+            json={"mute_group_chat": True, "quiet_on_days_off": False},
+        )
+        assert prefs_put.status_code == 200
+        assert prefs_put.json()["mute_group_chat"] is True
+        assert prefs_put.json()["quiet_on_days_off"] is False
+
+        # Explicit null and extra fields rejected -> 422
+        assert (
+            await employee_client.put(
+                "/api/v1/notifications/preferences",
+                json={"mute_group_chat": None},
+            )
+        ).status_code == 422
+        assert (
+            await employee_client.put(
+                "/api/v1/notifications/preferences",
+                json={"unknown_flag": True},
+            )
+        ).status_code == 422
+
+        vapid_resp = await employee_client.get("/api/v1/notifications/vapid-public-key")
+        assert vapid_resp.status_code == 200
+        assert len(vapid_resp.json()["vapid_public_key"]) == 87
+
+        sub_resp = await employee_client.post(
+            "/api/v1/notifications/push-subscriptions",
+            json={
+                "endpoint": "https://push.example.invalid/devices/freja-1",
+                "p256dh_key": "BNcRdreALRFXTkOOUHK1EtK2wtaz5Ry4YfYCA_0QTpQ",
+                "auth_key": "tBHItJI5svbpez7KI4CCXg",
+            },
+        )
+        assert sub_resp.status_code == 201
+        assert sub_resp.json()["endpoint"] == "https://push.example.invalid/devices/freja-1"
+
+        bad_sub = await employee_client.post(
+            "/api/v1/notifications/push-subscriptions",
+            json={
+                "endpoint": "ftp://invalid-endpoint",
+                "p256dh_key": "abc",
+                "auth_key": "def",
+            },
+        )
+        assert bad_sub.status_code == 422
+
+
+def test_us16_realtime_group_and_direct_ws_delivery_and_isolation(
+    sync_client: TestClient,
+    db_schema: DbHandle,
+    create_employee_session: Callable[..., str],
+) -> None:
+    """US-16 WS routing: 1-to-1 chat isolated to participants; group chat reaches all staff."""
+    freja_token = create_employee_session(DEMO_EMAILS["freja"])
+    jasmina_token = create_employee_session(DEMO_EMAILS["jasmina"])
+    sofie_token = create_employee_session(DEMO_EMAILS["sofie"])
+    jasmina_id = _lookup_employee_id(db_schema, DEMO_EMAILS["jasmina"])
+
+    def _cookie_headers(token: str) -> dict[str, str]:
+        return {"cookie": f"{DEFAULT_SESSION_COOKIE_NAME}={token}"}
+
+    dm_resp = sync_client.post(
+        "/api/v1/chat/threads",
+        json={"thread_type": "DIRECT_1_TO_1", "other_employee_id": str(jasmina_id)},
+        headers=_cookie_headers(freja_token),
+    )
+    assert dm_resp.status_code == 200, dm_resp.text
+    dm_thread_id = dm_resp.json()["id"]
+
+    threads = sync_client.get(
+        "/api/v1/chat/threads",
+        headers=_cookie_headers(freja_token),
+    ).json()
+    group_thread_id = next(t["id"] for t in threads if t["thread_type"] == "STORE_GROUP")
+
+    with (
+        sync_client.websocket_connect("/ws", headers=_cookie_headers(jasmina_token)) as jasmina_ws,
+        sync_client.websocket_connect("/ws", headers=_cookie_headers(sofie_token)) as sofie_ws,
+    ):
+        # 1. Freja sends 1-to-1 message -> Jasmina gets chat.message + notification.created
+        post_dm = sync_client.post(
+            f"/api/v1/chat/threads/{dm_thread_id}/messages",
+            json={"body": "Privat 1-til-1 besked kun til Jasmina"},
+            headers=_cookie_headers(freja_token),
+        )
+        assert post_dm.status_code == 201, post_dm.text
+
+        j_dm_evt = _drain_until_event(jasmina_ws, "chat.message")
+        assert j_dm_evt["data"]["thread_id"] == dm_thread_id
+        assert j_dm_evt["data"]["body"] == "Privat 1-til-1 besked kun til Jasmina"
+
+        j_notif_evt = _drain_until_event(jasmina_ws, "notification.created")
+        assert j_notif_evt["data"]["category"] == "DIRECT_CHAT"
+
+        # Sofie MUST NOT receive any WS event for Freja <-> Jasmina's 1-to-1 chat
+        sofie_ws.send_text("ping")
+        sofie_next = sofie_ws.receive_json()
+        assert sofie_next["event"] == "pong", (
+            f"Uninvolved third party unexpectedly received 1-to-1 WS event: {sofie_next}"
+        )
+
+        # 2. Freja sends STORE_GROUP message -> both Jasmina and Sofie receive chat.message
+        post_grp = sync_client.post(
+            f"/api/v1/chat/threads/{group_thread_id}/messages",
+            json={"body": "Hej holdet, der er kommet nye julegavesæt til lageret!"},
+            headers=_cookie_headers(freja_token),
+        )
+        assert post_grp.status_code == 201, post_grp.text
+
+        j_grp_evt = _drain_until_event(jasmina_ws, "chat.message")
+        assert j_grp_evt["data"]["thread_id"] == group_thread_id
+        s_grp_evt = _drain_until_event(sofie_ws, "chat.message")
+        assert s_grp_evt["data"]["thread_id"] == group_thread_id
+        s_grp_notif = _drain_until_event(sofie_ws, "notification.created")
+        assert s_grp_notif["data"]["category"] == "GROUP_CHAT"
+
+
+@pytest.mark.asyncio
+async def test_us16_quiet_mode_web_push_suppression_critical_bypass_and_404_410_cleanup(
+    started_app: Any,
+    manager_client: httpx.AsyncClient,
+    employee_client: httpx.AsyncClient,
+    db_schema: DbHandle,
+    test_settings: Settings,
+    create_employee_session: Callable[..., str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """US-16 & FR-027: Quiet-mode Web Push filtering, CRITICAL bypass, & 404/410 cleanup."""
+    freja_id = _lookup_employee_id(db_schema, DEMO_EMAILS["freja"])
+    jasmina_token = create_employee_session(DEMO_EMAILS["jasmina"])
+    today_cph = datetime.now(CPH_TZ).date()
+
+    # Ensure deterministic day-off baseline for Freja on today's Europe/Copenhagen date
+    with db_schema.uow_factory() as uow, uow.conn.cursor() as cur:
+        cur.execute(
+            "UPDATE shifts SET employee_id = NULL WHERE employee_id = %s AND local_date = %s",
+            (freja_id, today_cph),
+        )
+
+    push_calls: list[dict[str, Any]] = []
+    failing_status_by_endpoint: dict[str, int] = {}
+
+    def _fake_webpush(**kwargs: Any) -> SimpleNamespace:
+        endpoint = kwargs["subscription_info"]["endpoint"]
+        push_calls.append(kwargs)
+        if endpoint in failing_status_by_endpoint:
+            status_code = failing_status_by_endpoint[endpoint]
+            raise WebPushException(
+                f"Push endpoint error {status_code}",
+                response=SimpleNamespace(status_code=status_code),
+            )
+        return SimpleNamespace(status_code=201)
+
+    monkeypatch.setattr(pywebpush, "webpush", _fake_webpush)
+
+    # Register two push subscriptions for Freja
+    ep_ok = "https://push.example.invalid/freja-active"
+    ep_gone = "https://push.example.invalid/freja-gone-410"
+    for ep in (ep_ok, ep_gone):
+        r = await employee_client.post(
+            "/api/v1/notifications/push-subscriptions",
+            json={
+                "endpoint": ep,
+                "p256dh_key": "BNcRdreALRFXTkOOUHK1EtK2wtaz5Ry4YfYCA_0QTpQ",
+                "auth_key": "tBHItJI5svbpez7KI4CCXg",
+            },
+        )
+        assert r.status_code == 201, r.text
+
+    transport = httpx.ASGITransport(app=started_app)
+    async with httpx.AsyncClient(
+        transport=transport,
+        base_url="http://testserver",
+        cookies={test_settings.session_cookie_name: jasmina_token},
+    ) as jasmina_client:
+        threads = (await jasmina_client.get("/api/v1/chat/threads")).json()
+        group_thread_id = next(t["id"] for t in threads if t["thread_type"] == "STORE_GROUP")
+        dm_thread_id = (
+            await jasmina_client.post(
+                "/api/v1/chat/threads",
+                json={"thread_type": "DIRECT_1_TO_1", "other_employee_id": str(freja_id)},
+            )
+        ).json()["id"]
+
+        # 1. mute_group_chat=True, quiet_on_days_off=False:
+        #    GROUP_CHAT push suppressed (stored in-app), DIRECT_CHAT push delivered
+        assert (
+            await employee_client.put(
+                "/api/v1/notifications/preferences",
+                json={
+                    "mute_group_chat": True,
+                    "quiet_on_days_off": False,
+                    "receive_critical_shift_alerts": True,
+                    "web_push_enabled": True,
+                },
+            )
+        ).status_code == 200
+
+        push_calls.clear()
+        assert (
+            await jasmina_client.post(
+                f"/api/v1/chat/threads/{group_thread_id}/messages",
+                json={"body": "Gruppebesked mens gruppechat er slået fra"},
+            )
+        ).status_code == 201
+        assert push_calls == []
+
+        # Verify suppressed GROUP_CHAT notification is still stored in-app
+        in_app_items = (await employee_client.get("/api/v1/notifications")).json()["items"]
+        assert any(
+            item["category"] == "GROUP_CHAT"
+            and "Gruppebesked mens gruppechat er slået fra" in item["body_da"]
+            for item in in_app_items
+        )
+
+        # DIRECT_CHAT still pushes when quiet_on_days_off=False
+        assert (
+            await jasmina_client.post(
+                f"/api/v1/chat/threads/{dm_thread_id}/messages",
+                json={"body": "Direkte besked skal give push"},
+            )
+        ).status_code == 201
+        assert len(push_calls) == 2  # delivered to both ep_ok and ep_gone
+        assert all("vapid_private_key" in call for call in push_calls)
+
+        # 2. quiet_on_days_off=True on Freja's day off:
+        #    GROUP_CHAT/DIRECT_CHAT/TIME_AND_PAYROLL suppressed; CRITICAL & ANNOUNCEMENT pass
+        assert (
+            await employee_client.put(
+                "/api/v1/notifications/preferences",
+                json={
+                    "mute_group_chat": False,
+                    "quiet_on_days_off": True,
+                    "receive_critical_shift_alerts": True,
+                    "web_push_enabled": True,
+                },
+            )
+        ).status_code == 200
+
+        push_calls.clear()
+        assert (
+            await jasmina_client.post(
+                f"/api/v1/chat/threads/{group_thread_id}/messages",
+                json={"body": "Gruppebesked på fridag"},
+            )
+        ).status_code == 201
+        assert (
+            await jasmina_client.post(
+                f"/api/v1/chat/threads/{dm_thread_id}/messages",
+                json={"body": "Direkte besked på fridag"},
+            )
+        ).status_code == 201
+        started_app.state.notification_service.create_and_dispatch(
+            [
+                NotificationInput(
+                    recipient_id=freja_id,
+                    category="TIME_AND_PAYROLL",
+                    title_da="Timeoversigt klar",
+                    body_da="Dine timer er opdateret.",
+                    link_path="/timer",
+                )
+            ]
+        )
+        assert push_calls == []
+
+        # CRITICAL_SHIFT & ANNOUNCEMENT MUST still deliver Web Push on day off
+        started_app.state.notification_service.create_and_dispatch(
+            [
+                NotificationInput(
+                    recipient_id=freja_id,
+                    category="CRITICAL_SHIFT",
+                    title_da="Akut vagtændring",
+                    body_da="Din vagt i morgen er ændret.",
+                    link_path="/min-vagtplan",
+                )
+            ]
+        )
+        assert len(push_calls) == 2
+
+        push_calls.clear()
+        assert (
+            await manager_client.post(
+                "/api/v1/announcements",
+                json={
+                    "title": "Vigtigt driftsopslag",
+                    "body": "Butikken åbner kl. 09:30 i morgen.",
+                    "target_audience": "ALL",
+                },
+            )
+        ).status_code == 201
+        assert len(push_calls) == 2
+
+        # 3. Once Freja has an active non-sick published shift today, DIRECT_CHAT push delivers
+        today_shifts = _create_published_day_with_shifts(
+            db_schema,
+            day=today_cph,
+            mid_email=DEMO_EMAILS["freja"],
+        )
+        freja_today_shift_id = today_shifts["mid_shift_id"]
+
+        push_calls.clear()
+        assert (
+            await jasmina_client.post(
+                f"/api/v1/chat/threads/{dm_thread_id}/messages",
+                json={"body": "Direkte besked på vagtdag"},
+            )
+        ).status_code == 201
+        assert len(push_calls) == 2
+
+        # If today's shift is sick-reported, Freja is considered off-duty again -> suppressed
+        with db_schema.uow_factory() as uow:
+            uow.schedules.update_shift(freja_today_shift_id, is_sick_reported=True)
+
+        push_calls.clear()
+        assert (
+            await jasmina_client.post(
+                f"/api/v1/chat/threads/{dm_thread_id}/messages",
+                json={"body": "Direkte besked efter sygemelding"},
+            )
+        ).status_code == 201
+        assert push_calls == []
+
+        # 4. web_push_enabled=False suppresses even CRITICAL_SHIFT push (still stored in-app)
+        assert (
+            await employee_client.put(
+                "/api/v1/notifications/preferences",
+                json={"web_push_enabled": False},
+            )
+        ).status_code == 200
+        push_calls.clear()
+        started_app.state.notification_service.create_and_dispatch(
+            [
+                NotificationInput(
+                    recipient_id=freja_id,
+                    category="CRITICAL_SHIFT",
+                    title_da="Test uden web push",
+                    body_da="Skal kun gemmes i appen.",
+                    link_path="/min-vagtplan",
+                )
+            ]
+        )
+        assert push_calls == []
+
+        # 5. HTTP 404 & 410 from push service automatically delete stale push_subscriptions
+        ep_not_found = "https://push.example.invalid/freja-404"
+        assert (
+            await employee_client.post(
+                "/api/v1/notifications/push-subscriptions",
+                json={
+                    "endpoint": ep_not_found,
+                    "p256dh_key": "BNcRdreALRFXTkOOUHK1EtK2wtaz5Ry4YfYCA_0QTpQ",
+                    "auth_key": "tBHItJI5svbpez7KI4CCXg",
+                },
+            )
+        ).status_code == 201
+        assert (
+            await employee_client.put(
+                "/api/v1/notifications/preferences",
+                json={"web_push_enabled": True},
+            )
+        ).status_code == 200
+
+        failing_status_by_endpoint[ep_gone] = 410
+        failing_status_by_endpoint[ep_not_found] = 404
+        push_calls.clear()
+
+        started_app.state.notification_service.create_and_dispatch(
+            [
+                NotificationInput(
+                    recipient_id=freja_id,
+                    category="CRITICAL_SHIFT",
+                    title_da="Oprydningstest",
+                    body_da="Fjerner udløbne endpoints ved 404/410.",
+                    link_path="/min-vagtplan",
+                )
+            ]
+        )
+        assert len(push_calls) == 3
+
+        with db_schema.uow_factory() as uow:
+            remaining = uow.notifications.list_push_subscriptions(freja_id)
+        assert [sub.endpoint for sub in remaining] == [ep_ok]

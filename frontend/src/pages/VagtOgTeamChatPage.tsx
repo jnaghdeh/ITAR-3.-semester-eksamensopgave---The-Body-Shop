@@ -34,17 +34,21 @@ import {
   Hand,
   Megaphone,
   MessageSquare,
+  MessageSquarePlus,
   Radio,
   RefreshCw,
+  Search,
   Send,
   ShieldCheck,
   User,
   Users,
+  X,
 } from "lucide-react";
 import {
   ApiError,
   fetchChatMessages,
   fetchChatThreads,
+  fetchColleagues,
   fetchOpenShifts,
   fetchSwapRequests,
   openOrCreateChatThread,
@@ -54,6 +58,8 @@ import {
 import type {
   ChatMessageRead,
   ChatThreadRead,
+  Competency,
+  EmployeeColleagueSummary,
   OpenShiftRead,
   SwapRequestRead,
 } from "../api/types";
@@ -61,7 +67,24 @@ import { formatShiftTimeDa } from "../components/ShiftCard";
 import { useAuth } from "../context/AuthContext";
 import { useNotifications } from "../context/NotificationContext";
 
-type ThreadFilter = "ALL" | "SHIFT";
+type ThreadFilter = "ALL" | "GROUP" | "DIRECT" | "SHIFT";
+
+function roleLabelDa(role: string): string {
+  return role === "BUTIKSCHEF" ? "Butikschef" : "Butiksmedarbejder";
+}
+
+function competencyLabelDa(comp: Competency): string {
+  switch (comp) {
+    case "AABNE_LUKKEANSVARLIG":
+      return "Åbne-/lukkeansvarlig";
+    case "ERFAREN":
+      return "Erfaren";
+    case "NYANSAT":
+      return "Nyansat";
+    default:
+      return comp;
+  }
+}
 
 function formatLongDateDa(localDate: string): string {
   try {
@@ -129,12 +152,16 @@ export function VagtOgTeamChatPage() {
   const threadIdParam = searchParams.get("threadId");
 
   const [threads, setThreads] = useState<ChatThreadRead[]>([]);
+  const [colleagues, setColleagues] = useState<EmployeeColleagueSummary[]>([]);
   const [openShifts, setOpenShifts] = useState<OpenShiftRead[]>([]);
   const [swapRequests, setSwapRequests] = useState<SwapRequestRead[]>([]);
   const [selectedThreadId, setSelectedThreadId] = useState<string | null>(
     threadIdParam
   );
   const [threadFilter, setThreadFilter] = useState<ThreadFilter>("ALL");
+  const [dmPickerOpen, setDmPickerOpen] = useState(false);
+  const [colleagueSearch, setColleagueSearch] = useState("");
+  const [isOpeningDirect, setIsOpeningDirect] = useState<string | null>(null);
 
   const [messages, setMessages] = useState<ChatMessageRead[]>([]);
   const [draftBody, setDraftBody] = useState("");
@@ -169,23 +196,29 @@ export function VagtOgTeamChatPage() {
       setPageErrorDa(null);
 
       try {
-        const [threadList, openList, swapList] = await Promise.all([
-          fetchChatThreads(),
-          fetchOpenShifts(),
-          fetchSwapRequests(),
-        ]);
+        const [threadList, openList, swapList, colleagueList] =
+          await Promise.all([
+            fetchChatThreads(),
+            fetchOpenShifts(),
+            fetchSwapRequests(),
+            fetchColleagues(),
+          ]);
         setThreads(threadList);
         setOpenShifts(openList);
         setSwapRequests(swapList);
+        setColleagues(colleagueList);
 
         setSelectedThreadId((prev) => {
           if (prev && threadList.some((t) => t.id === prev)) {
             return prev;
           }
+          const storeGroupThread = threadList.find(
+            (t) => t.thread_type === "STORE_GROUP"
+          );
           const firstShiftThread = threadList.find(
             (t) => t.thread_type === "SHIFT"
           );
-          return (firstShiftThread ?? threadList[0])?.id ?? null;
+          return (storeGroupThread ?? firstShiftThread ?? threadList[0])?.id ?? null;
         });
       } catch (err) {
         setPageErrorDa(
@@ -354,6 +387,12 @@ export function VagtOgTeamChatPage() {
     if (threadFilter === "SHIFT") {
       return threads.filter((t) => t.thread_type === "SHIFT");
     }
+    if (threadFilter === "GROUP") {
+      return threads.filter((t) => t.thread_type === "STORE_GROUP");
+    }
+    if (threadFilter === "DIRECT") {
+      return threads.filter((t) => t.thread_type === "DIRECT_1_TO_1");
+    }
     return threads;
   }, [threads, threadFilter]);
 
@@ -361,6 +400,60 @@ export function VagtOgTeamChatPage() {
     () => threads.filter((t) => t.thread_type === "SHIFT").length,
     [threads]
   );
+
+  const directThreadCount = useMemo(
+    () => threads.filter((t) => t.thread_type === "DIRECT_1_TO_1").length,
+    [threads]
+  );
+
+  const activeColleaguesForDm = useMemo(() => {
+    const query = colleagueSearch.trim().toLowerCase();
+    return colleagues
+      .filter((col) => col.is_active && (!user || col.id !== user.id))
+      .filter((col) =>
+        query
+          ? col.full_name.toLowerCase().includes(query) ||
+            roleLabelDa(col.role).toLowerCase().includes(query)
+          : true
+      )
+      .sort((a, b) => a.full_name.localeCompare(b.full_name, "da"));
+  }, [colleagues, colleagueSearch, user]);
+
+  const activeDirectPartner = useMemo(() => {
+    if (!activeThread || activeThread.thread_type !== "DIRECT_1_TO_1" || !user) {
+      return null;
+    }
+    return activeThread.members.find((m) => m.id !== user.id) ?? null;
+  }, [activeThread, user]);
+
+  const handleOpenDirectThread = async (colleagueId: string) => {
+    setIsOpeningDirect(colleagueId);
+    setPageErrorDa(null);
+    try {
+      const opened = await openOrCreateChatThread({
+        thread_type: "DIRECT_1_TO_1",
+        other_employee_id: colleagueId,
+      });
+      setThreads((prev) => {
+        const without = prev.filter((t) => t.id !== opened.id);
+        return [opened, ...without];
+      });
+      setSelectedThreadId(opened.id);
+      setThreadFilter("ALL");
+      setDmPickerOpen(false);
+      setColleagueSearch("");
+      setMobileShowDetail(true);
+      setSearchParams({ threadId: opened.id }, { replace: true });
+    } catch (err) {
+      setPageErrorDa(
+        err instanceof ApiError
+          ? err.detail
+          : "Kunne ikke starte direkte samtale med kollegaen."
+      );
+    } finally {
+      setIsOpeningDirect(null);
+    }
+  };
 
   const nowMs = Date.now();
 
@@ -492,13 +585,41 @@ export function VagtOgTeamChatPage() {
               aria-selected={threadFilter === "ALL"}
               onClick={() => setThreadFilter("ALL")}
               className={[
-                "min-h-[40px] rounded-lg px-3 py-1.5 text-xs font-semibold transition sm:text-sm",
+                "min-h-[40px] rounded-lg px-2.5 py-1.5 text-xs font-semibold transition sm:px-3 sm:text-sm",
                 threadFilter === "ALL"
                   ? "bg-brand-800 text-white shadow-sm"
                   : "text-stone-600 hover:bg-stone-100 hover:text-stone-900",
               ].join(" ")}
             >
-              Alle tråde ({threads.length})
+              Alle ({threads.length})
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={threadFilter === "GROUP"}
+              onClick={() => setThreadFilter("GROUP")}
+              className={[
+                "min-h-[40px] rounded-lg px-2.5 py-1.5 text-xs font-semibold transition sm:px-3 sm:text-sm",
+                threadFilter === "GROUP"
+                  ? "bg-brand-800 text-white shadow-sm"
+                  : "text-stone-600 hover:bg-stone-100 hover:text-stone-900",
+              ].join(" ")}
+            >
+              Butikschat
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={threadFilter === "DIRECT"}
+              onClick={() => setThreadFilter("DIRECT")}
+              className={[
+                "min-h-[40px] rounded-lg px-2.5 py-1.5 text-xs font-semibold transition sm:px-3 sm:text-sm",
+                threadFilter === "DIRECT"
+                  ? "bg-brand-800 text-white shadow-sm"
+                  : "text-stone-600 hover:bg-stone-100 hover:text-stone-900",
+              ].join(" ")}
+            >
+              Direkte ({directThreadCount})
             </button>
             <button
               type="button"
@@ -506,7 +627,7 @@ export function VagtOgTeamChatPage() {
               aria-selected={threadFilter === "SHIFT"}
               onClick={() => setThreadFilter("SHIFT")}
               className={[
-                "min-h-[40px] rounded-lg px-3 py-1.5 text-xs font-semibold transition sm:text-sm",
+                "min-h-[40px] rounded-lg px-2.5 py-1.5 text-xs font-semibold transition sm:px-3 sm:text-sm",
                 threadFilter === "SHIFT"
                   ? "bg-brand-800 text-white shadow-sm"
                   : "text-stone-600 hover:bg-stone-100 hover:text-stone-900",
@@ -515,6 +636,16 @@ export function VagtOgTeamChatPage() {
               Vagtchat ({shiftThreadCount})
             </button>
           </div>
+
+          <button
+            type="button"
+            onClick={() => setDmPickerOpen((prev) => !prev)}
+            aria-expanded={dmPickerOpen}
+            className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl bg-brand-800 px-3.5 py-2 text-xs font-semibold text-white shadow-sm transition hover:bg-brand-900 sm:text-sm"
+          >
+            <MessageSquarePlus className="h-4 w-4" aria-hidden={true} />
+            Ny direkte besked
+          </button>
         </div>
 
         <div className="flex items-center gap-2">
@@ -553,6 +684,80 @@ export function VagtOgTeamChatPage() {
           </button>
         </div>
       </div>
+
+      {/* 1-to-1 Colleague Picker (GDPR-safe: names & roles only, zero phone numbers, US-16) */}
+      {dmPickerOpen && (
+        <section
+          aria-label="Start ny direkte besked"
+          className="rounded-2xl border border-brand-200 bg-white p-4 shadow-sm"
+        >
+          <div className="flex items-start justify-between gap-3">
+            <div>
+              <h2 className="text-sm font-semibold text-stone-900">
+                Vælg kollega eller butikschef
+              </h2>
+              <p className="mt-0.5 text-xs text-stone-600">
+                Start en lukket 1-til-1-samtale internt i BodyShift – uden
+                deling af private telefonnumre.
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => setDmPickerOpen(false)}
+              aria-label="Luk kollegavælger"
+              className="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-xl text-stone-500 hover:bg-stone-100 hover:text-stone-800"
+            >
+              <X className="h-4 w-4" aria-hidden={true} />
+            </button>
+          </div>
+
+          <div className="relative mt-3">
+            <Search
+              className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-stone-400"
+              aria-hidden={true}
+            />
+            <input
+              type="search"
+              value={colleagueSearch}
+              onChange={(e) => setColleagueSearch(e.target.value)}
+              placeholder="Søg efter kollega eller rolle…"
+              aria-label="Søg efter kollega"
+              className="min-h-[44px] w-full rounded-xl border border-stone-300 bg-stone-50 pl-9 pr-3 text-sm text-stone-900 placeholder:text-stone-400 focus:border-brand-700 focus:bg-white focus:outline-none"
+            />
+          </div>
+
+          {activeColleaguesForDm.length === 0 ? (
+            <p className="mt-3 rounded-xl border border-dashed border-stone-200 p-4 text-center text-xs text-stone-500">
+              Ingen aktive kolleger matchede din søgning.
+            </p>
+          ) : (
+            <ul className="mt-3 grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-3">
+              {activeColleaguesForDm.map((col) => (
+                <li key={col.id}>
+                  <button
+                    type="button"
+                    disabled={isOpeningDirect === col.id}
+                    onClick={() => void handleOpenDirectThread(col.id)}
+                    className="flex min-h-[56px] w-full items-center justify-between gap-2 rounded-xl border border-stone-200 bg-stone-50/60 px-3 py-2.5 text-left transition hover:border-brand-400 hover:bg-brand-50/50 disabled:opacity-60"
+                  >
+                    <div className="min-w-0">
+                      <p className="truncate text-sm font-semibold text-stone-900">
+                        {col.full_name}
+                      </p>
+                      <p className="truncate text-xs text-stone-600">
+                        {roleLabelDa(col.role)}
+                      </p>
+                    </div>
+                    <span className="shrink-0 rounded-lg bg-brand-100 px-2.5 py-1 text-xs font-semibold text-brand-900">
+                      {isOpeningDirect === col.id ? "Åbner…" : "Skriv"}
+                    </span>
+                  </button>
+                </li>
+              ))}
+            </ul>
+          )}
+        </section>
+      )}
 
       {/* Global Page Error Banner */}
       {pageErrorDa && (
@@ -829,14 +1034,40 @@ export function VagtOgTeamChatPage() {
                       </>
                     ) : (
                       <>
-                        <h2 className="text-base font-bold text-stone-950">
-                          {getThreadDisplayTitle(activeThread)}
-                        </h2>
+                        <div className="flex flex-wrap items-center gap-2">
+                          <h2 className="text-base font-bold text-stone-950">
+                            {getThreadDisplayTitle(activeThread)}
+                          </h2>
+                          {activeThread.thread_type === "STORE_GROUP" ? (
+                            <span className="inline-flex items-center gap-1 rounded-full bg-brand-100 px-2.5 py-0.5 text-xs font-semibold text-brand-900">
+                              <Users className="h-3.5 w-3.5" aria-hidden={true} />
+                              Fælles gruppechat
+                            </span>
+                          ) : activeDirectPartner ? (
+                            <span className="inline-flex items-center gap-1 rounded-full bg-stone-200 px-2.5 py-0.5 text-xs font-semibold text-stone-800">
+                              <User className="h-3.5 w-3.5" aria-hidden={true} />
+                              {roleLabelDa(activeDirectPartner.role)}
+                            </span>
+                          ) : null}
+                        </div>
                         <p className="mt-0.5 text-xs text-stone-600">
                           {activeThread.thread_type === "STORE_GROUP"
                             ? "Intern butiksgruppechat – ingen private telefonnumre"
-                            : "Direkte besked mellem kolleger"}
+                            : "Direkte 1-til-1-samtale internt i BodyShift – kun synlig for jer to"}
                         </p>
+                        {activeDirectPartner &&
+                          activeDirectPartner.competencies.length > 0 && (
+                            <div className="mt-1.5 flex flex-wrap gap-1">
+                              {activeDirectPartner.competencies.map((comp) => (
+                                <span
+                                  key={comp}
+                                  className="rounded-full bg-white px-2 py-0.5 text-[11px] font-medium text-stone-700 ring-1 ring-stone-200"
+                                >
+                                  {competencyLabelDa(comp)}
+                                </span>
+                              ))}
+                            </div>
+                          )}
                       </>
                     )}
                   </div>

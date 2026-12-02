@@ -530,6 +530,16 @@ export interface NotificationPreferencesUpdate {
   web_push_enabled?: boolean;
 }
 
+export interface VapidPublicKeyResponse {
+  vapid_public_key: string;
+}
+
+export interface PushSubscriptionCreate {
+  endpoint: string;
+  p256dh_key: string;
+  auth_key: string;
+}
+
 export type WebSocketEventName =
   | "chat.message"
   | "notification.created"

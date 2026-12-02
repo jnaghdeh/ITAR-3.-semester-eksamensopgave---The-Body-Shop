@@ -36,6 +36,7 @@ from bodyshift.presentation.api.routes import calendar as calendar_routes
 from bodyshift.presentation.api.routes import chat as chat_routes
 from bodyshift.presentation.api.routes import employees as employees_routes
 from bodyshift.presentation.api.routes import health as health_routes
+from bodyshift.presentation.api.routes import notifications as notifications_routes
 from bodyshift.presentation.api.routes import planning_periods as planning_periods_routes
 from bodyshift.presentation.api.routes import schedules as schedules_routes
 from bodyshift.presentation.api.routes import shifts as shifts_routes
@@ -76,15 +77,21 @@ def wire_application_services(
         uow_factory,
         session_revoker=ws_manager.schedule_revoke_employee,
     )
-    app.state.store_settings_service = StoreSettingsService(
+    store_settings_service = StoreSettingsService(
         uow_factory,
         vapid_public_key=settings.vapid_public_key,
         vapid_private_key=settings.vapid_private_key,
         vapid_subject=settings.vapid_subject,
     )
+    app.state.store_settings_service = store_settings_service
     notification_service = NotificationService(
         uow_factory,
         event_emitter=ws_manager.schedule_broadcast,
+        vapid_credentials_provider=lambda: (
+            *store_settings_service.ensure_vapid_keys(),
+            store_settings_service.vapid_subject,
+        ),
+        store_timezone=settings.store_timezone,
     )
     app.state.notification_service = notification_service
     app.state.planning_service = PlanningService(
@@ -212,6 +219,7 @@ def create_app(
     application.include_router(sick_reports_routes.router, prefix=API_V1_PREFIX)
     application.include_router(chat_routes.router, prefix=API_V1_PREFIX)
     application.include_router(announcements_routes.router, prefix=API_V1_PREFIX)
+    application.include_router(notifications_routes.router, prefix=API_V1_PREFIX)
     application.include_router(calendar_routes.router, prefix=API_V1_PREFIX)
 
     # Real-time WebSocket router (/ws)
