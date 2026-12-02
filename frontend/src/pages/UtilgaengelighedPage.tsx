@@ -22,28 +22,43 @@ import {
   Pencil,
   Plus,
   RefreshCw,
+  RotateCcw,
+  Thermometer,
   Trash2,
   UserCheck,
   X,
+  XCircle,
 } from "lucide-react";
 import {
   ApiError,
   createPlanningPeriod,
+  createSickReport,
   createUnavailability,
   deleteUnavailability,
   fetchEmployees,
+  fetchMyShifts,
   fetchPlanningPeriods,
+  fetchScheduleDetail,
+  fetchSchedules,
+  fetchSickReports,
   fetchUnavailability,
+  reviewSickReport,
   updateUnavailability,
 } from "../api/client";
 import type {
   EmployeeManagerDetail,
   PlanningPeriodRead,
+  ShiftRead,
+  SickReportRead,
+  SickReportReviewDecision,
+  SickReportStatus,
   UnavailabilityRead,
   UnavailabilityStatus,
   UnavailabilityType,
 } from "../api/types";
+import { formatShiftTimeDa } from "../components/ShiftCard";
 import { useAuth } from "../context/AuthContext";
+import { useNotifications } from "../context/NotificationContext";
 
 interface WishFormState {
   employee_id: string;
@@ -223,17 +238,78 @@ function RecordStatusBadge({ status }: { status: UnavailabilityStatus }) {
   }
 }
 
+const SICK_REVERSAL_WINDOW_MS = 15 * 60 * 1000;
+
+function getSickReversalRemainingMinutes(
+  report: SickReportRead,
+  nowMs: number
+): number {
+  if (
+    (report.status !== "GODKENDT" && report.status !== "AFVIST") ||
+    !report.reviewed_at
+  ) {
+    return 0;
+  }
+  const elapsed = nowMs - new Date(report.reviewed_at).getTime();
+  const remaining = SICK_REVERSAL_WINDOW_MS - elapsed;
+  if (remaining <= 0) {
+    return 0;
+  }
+  return Math.max(1, Math.ceil(remaining / 60000));
+}
+
+function SickStatusBadge({ status }: { status: SickReportStatus }) {
+  switch (status) {
+    case "GODKENDT":
+      return (
+        <span className="inline-flex items-center gap-1 rounded-full border border-purple-300 bg-purple-100 px-2.5 py-0.5 text-xs font-semibold text-purple-950">
+          <CheckCircle2 className="h-3 w-3 shrink-0" aria-hidden={true} />
+          Godkendt sygdom (fravær)
+        </span>
+      );
+    case "AFVIST":
+      return (
+        <span className="inline-flex items-center gap-1 rounded-full border border-red-200 bg-red-50 px-2.5 py-0.5 text-xs font-semibold text-red-900">
+          <XCircle className="h-3 w-3 shrink-0" aria-hidden={true} />
+          Afvist
+        </span>
+      );
+    case "AFVENTER_CHEF":
+    default:
+      return (
+        <span className="inline-flex items-center gap-1 rounded-full border border-amber-300 bg-amber-50 px-2.5 py-0.5 text-xs font-semibold text-amber-950">
+          <Clock className="h-3 w-3 shrink-0" aria-hidden={true} />
+          Afventer chefens godkendelse
+        </span>
+      );
+  }
+}
+
 export function UtilgaengelighedPage() {
   const { user, isManager } = useAuth();
+  const { subscribeWsEvent } = useNotifications();
 
   const [periods, setPeriods] = useState<PlanningPeriodRead[]>([]);
   const [records, setRecords] = useState<UnavailabilityRead[]>([]);
+  const [sickReports, setSickReports] = useState<SickReportRead[]>([]);
+  const [publishedShifts, setPublishedShifts] = useState<ShiftRead[]>([]);
   const [staff, setStaff] = useState<EmployeeManagerDetail[]>([]);
   const [selectedPeriodId, setSelectedPeriodId] = useState<string>("ALL");
+  const [nowMs, setNowMs] = useState<number>(() => Date.now());
 
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [feedbackBanner, setFeedbackBanner] = useState<string | null>(null);
+
+  // Sick report manager review & direct-register state (US-12, FR-022)
+  const [reviewingSickId, setReviewingSickId] = useState<string | null>(null);
+  const [sickActionError, setSickActionError] = useState<string | null>(null);
+  const [directSickModalOpen, setDirectSickModalOpen] = useState(false);
+  const [directSickEmployeeId, setDirectSickEmployeeId] = useState<string>("");
+  const [directSickShiftIds, setDirectSickShiftIds] = useState<string[]>([]);
+  const [directSickNote, setDirectSickNote] = useState<string>("");
+  const [directSickError, setDirectSickError] = useState<string | null>(null);
+  const [directSickSubmitting, setDirectSickSubmitting] = useState(false);
 
   // Create / Edit unavailability modal
   const [wishModalOpen, setWishModalOpen] = useState(false);
@@ -281,14 +357,30 @@ export function UtilgaengelighedPage() {
       setLoading(true);
       setLoadError(null);
       try {
-        const [periodsData, recordsData, staffData] = await Promise.all([
-          fetchPlanningPeriods(signal),
-          fetchUnavailability(undefined, signal),
-          isManager ? fetchEmployees(signal) : Promise.resolve([]),
-        ]);
+        const [periodsData, recordsData, sickData, staffData, shiftsData] =
+          await Promise.all([
+            fetchPlanningPeriods(signal),
+            fetchUnavailability(undefined, signal),
+            fetchSickReports(signal),
+            isManager ? fetchEmployees(signal) : Promise.resolve([]),
+            isManager
+              ? fetchSchedules(signal).then(async (scheds) => {
+                  const published = scheds.filter(
+                    (s) => s.status === "UDGIVET"
+                  );
+                  const details = await Promise.all(
+                    published.map((s) => fetchScheduleDetail(s.id, signal))
+                  );
+                  return details.flatMap((d) => d.shifts);
+                })
+              : fetchMyShifts(signal),
+          ]);
         setPeriods(periodsData);
         setRecords(recordsData);
+        setSickReports(sickData);
         setStaff(staffData.filter((emp) => emp.is_active));
+        setPublishedShifts(shiftsData);
+        setNowMs(Date.now());
       } catch (err) {
         if (err instanceof DOMException && err.name === "AbortError") {
           return;
@@ -296,7 +388,7 @@ export function UtilgaengelighedPage() {
         setLoadError(
           err instanceof ApiError
             ? err.detail
-            : "Kunne ikke indlæse planlægningsperioder og utilgængelighed."
+            : "Kunne ikke indlæse planlægningsperioder, utilgængelighed og sygemeldinger."
         );
       } finally {
         setLoading(false);
@@ -311,13 +403,35 @@ export function UtilgaengelighedPage() {
     return () => controller.abort();
   }, [loadData]);
 
+  // Keep 15-minute reversal grace window countdown fresh
+  useEffect(() => {
+    const timer = window.setInterval(() => setNowMs(Date.now()), 30000);
+    return () => window.clearInterval(timer);
+  }, []);
+
+  // Real-time refresh on shift/sick updates
+  useEffect(() => {
+    return subscribeWsEvent((envelope) => {
+      if (
+        envelope.event === "shift.updated" ||
+        envelope.event === "schedule.published" ||
+        envelope.event === "notification.created"
+      ) {
+        void loadData();
+      }
+    });
+  }, [subscribeWsEvent, loadData]);
+
   // Escape dismissal for open modals
   useEffect(() => {
     const handleKeyDown = (event: KeyboardEvent) => {
       if (event.key !== "Escape") {
         return;
       }
-      if (deleteTarget && !deleteSubmitting) {
+      if (directSickModalOpen && !directSickSubmitting) {
+        setDirectSickModalOpen(false);
+        setDirectSickError(null);
+      } else if (deleteTarget && !deleteSubmitting) {
         setDeleteTarget(null);
         setDeleteError(null);
       } else if (periodModalOpen && !periodSubmitting) {
@@ -333,6 +447,8 @@ export function UtilgaengelighedPage() {
   }, [
     deleteSubmitting,
     deleteTarget,
+    directSickModalOpen,
+    directSickSubmitting,
     periodModalOpen,
     periodSubmitting,
     wishModalOpen,
@@ -358,6 +474,142 @@ export function UtilgaengelighedPage() {
     }
     return records.filter((rec) => rec.planning_period_id === selectedPeriodId);
   }, [records, selectedPeriodId]);
+
+  const shiftsById = useMemo(
+    () => new Map(publishedShifts.map((s) => [s.id, s])),
+    [publishedShifts]
+  );
+
+  const activeSickShiftIds = useMemo(() => {
+    const ids = new Set<string>();
+    for (const r of sickReports) {
+      if (r.status === "AFVENTER_CHEF" || r.status === "GODKENDT") {
+        ids.add(r.shift_id);
+      }
+    }
+    return ids;
+  }, [sickReports]);
+
+  const sortedSickReports = useMemo(() => {
+    const rank = (status: SickReportStatus) =>
+      status === "AFVENTER_CHEF" ? 0 : status === "GODKENDT" ? 1 : 2;
+    return [...sickReports].sort((a, b) => {
+      const rDiff = rank(a.status) - rank(b.status);
+      if (rDiff !== 0) {
+        return rDiff;
+      }
+      return (
+        new Date(b.reported_at).getTime() - new Date(a.reported_at).getTime()
+      );
+    });
+  }, [sickReports]);
+
+  const directSickCandidateShifts = useMemo(() => {
+    if (!directSickEmployeeId) {
+      return [];
+    }
+    return publishedShifts
+      .filter(
+        (s) =>
+          s.employee?.id === directSickEmployeeId &&
+          new Date(s.ends_at).getTime() > nowMs &&
+          !s.is_sick_reported &&
+          !activeSickShiftIds.has(s.id)
+      )
+      .sort(
+        (a, b) =>
+          new Date(a.starts_at).getTime() - new Date(b.starts_at).getTime()
+      );
+  }, [publishedShifts, directSickEmployeeId, nowMs, activeSickShiftIds]);
+
+  const openDirectSickModal = () => {
+    const defaultEmp = staff[0]?.id ?? "";
+    setDirectSickEmployeeId(defaultEmp);
+    setDirectSickShiftIds([]);
+    setDirectSickNote("");
+    setDirectSickError(null);
+    setDirectSickModalOpen(true);
+  };
+
+  const toggleDirectSickShift = (shiftId: string) => {
+    setDirectSickError(null);
+    setDirectSickShiftIds((prev) =>
+      prev.includes(shiftId)
+        ? prev.filter((id) => id !== shiftId)
+        : [...prev, shiftId]
+    );
+  };
+
+  const handleReviewSickReport = async (
+    report: SickReportRead,
+    decision: SickReportReviewDecision,
+    isUndo: boolean
+  ) => {
+    setReviewingSickId(report.id);
+    setSickActionError(null);
+    try {
+      const updated = await reviewSickReport(report.id, { decision });
+      setSickReports((prev) =>
+        prev.map((item) => (item.id === updated.id ? updated : item))
+      );
+      setNowMs(Date.now());
+      setFeedbackBanner(
+        decision === "GODKEND"
+          ? isUndo
+            ? "Beslutningen er ændret til godkendt sygemelding, og vagten er markeret sygemeldt."
+            : "Sygemeldingen er godkendt, og vagten er nu markeret som sygemeldt i vagtplanen."
+          : isUndo
+            ? "Godkendelsen er fortrudt inden for 15-minutters fristen, og vagten er igen aktiv."
+            : "Sygemeldingen er afvist, og medarbejderen har fået besked."
+      );
+      await loadData();
+    } catch (err) {
+      setSickActionError(
+        err instanceof ApiError
+          ? err.detail
+          : "Kunne ikke opdatere sygemeldingen. Prøv igen."
+      );
+    } finally {
+      setReviewingSickId(null);
+    }
+  };
+
+  const handleDirectSickSubmit = async (event: FormEvent) => {
+    event.preventDefault();
+    setDirectSickError(null);
+    if (!directSickEmployeeId) {
+      setDirectSickError("Vælg en medarbejder.");
+      return;
+    }
+    if (directSickShiftIds.length === 0) {
+      setDirectSickError("Vælg mindst én kommende eller igangværende vagt.");
+      return;
+    }
+
+    setDirectSickSubmitting(true);
+    try {
+      const created = await createSickReport({
+        employee_id: directSickEmployeeId,
+        shift_ids: directSickShiftIds,
+        note: directSickNote.trim() ? directSickNote.trim() : null,
+      });
+      setDirectSickModalOpen(false);
+      setDirectSickShiftIds([]);
+      setDirectSickNote("");
+      setFeedbackBanner(
+        `Sygemelding er registreret og godkendt direkte for ${created.length} vagt${created.length === 1 ? "" : "er"}.`
+      );
+      await loadData();
+    } catch (err) {
+      setDirectSickError(
+        err instanceof ApiError
+          ? err.detail
+          : "Kunne ikke registrere sygemeldingen. Prøv igen."
+      );
+    } finally {
+      setDirectSickSubmitting(false);
+    }
+  };
 
   const openCreateWishModal = () => {
     const defaultPeriod =
@@ -551,17 +803,27 @@ export function UtilgaengelighedPage() {
 
         <div className="flex flex-wrap gap-2">
           {isManager && (
-            <button
-              type="button"
-              onClick={() => {
-                setPeriodError(null);
-                setPeriodModalOpen(true);
-              }}
-              className="inline-flex min-h-[44px] items-center justify-center gap-2 rounded-xl border border-brand-800 bg-white px-4 py-2 text-sm font-semibold text-brand-900 transition hover:bg-brand-50"
-            >
-              <CalendarClock className="h-4 w-4 shrink-0" aria-hidden={true} />
-              Åbn planlægningsperiode
-            </button>
+            <>
+              <button
+                type="button"
+                onClick={openDirectSickModal}
+                className="inline-flex min-h-[44px] items-center justify-center gap-2 rounded-xl border border-purple-300 bg-purple-50 px-4 py-2 text-sm font-semibold text-purple-950 transition hover:bg-purple-100"
+              >
+                <Thermometer className="h-4 w-4 shrink-0" aria-hidden={true} />
+                Registrér sygdom direkte
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setPeriodError(null);
+                  setPeriodModalOpen(true);
+                }}
+                className="inline-flex min-h-[44px] items-center justify-center gap-2 rounded-xl border border-brand-800 bg-white px-4 py-2 text-sm font-semibold text-brand-900 transition hover:bg-brand-50"
+              >
+                <CalendarClock className="h-4 w-4 shrink-0" aria-hidden={true} />
+                Åbn planlægningsperiode
+              </button>
+            </>
           )}
           <button
             type="button"
@@ -841,6 +1103,247 @@ export function UtilgaengelighedPage() {
                           </>
                         )}
                       </div>
+                    </div>
+                  </article>
+                );
+              })}
+            </div>
+          )}
+        </section>
+      )}
+
+      {/* Acute Sickness & Manager Review / 15-min Undo Section (US-12, FR-022) */}
+      {!loading && !loadError && (
+        <section
+          aria-labelledby="sick-reports-heading"
+          className="space-y-3 border-t border-stone-200 pt-6"
+        >
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h3
+                id="sick-reports-heading"
+                className="flex items-center gap-2 text-sm font-semibold uppercase tracking-wide text-stone-700"
+              >
+                <Thermometer
+                  className="h-4 w-4 text-purple-800"
+                  aria-hidden={true}
+                />
+                {isManager
+                  ? `Akut sygdom & godkendelser (${sortedSickReports.length})`
+                  : `Mine registrerede sygemeldinger (${sortedSickReports.length})`}
+              </h3>
+              <p className="mt-0.5 text-xs text-stone-600">
+                {isManager
+                  ? "Godkend eller afvis medarbejdernes sygemeldinger. Beslutninger kan fortrydes inden for 15 minutter, så længe vagten ikke er overtaget."
+                  : "Her fremgår dine sygemeldinger og deres godkendelsesstatus. Eventuelle helbredsnotater er kun synlige for dig og butikschefen."}
+              </p>
+            </div>
+          </div>
+
+          {sickActionError && (
+            <div
+              role="alert"
+              className="flex items-start gap-2 rounded-xl border border-red-200 bg-red-50 px-3.5 py-3 text-sm text-red-900"
+            >
+              <AlertCircle
+                className="mt-0.5 h-4 w-4 shrink-0"
+                aria-hidden={true}
+              />
+              <span>{sickActionError}</span>
+            </div>
+          )}
+
+          {sortedSickReports.length === 0 ? (
+            <div className="rounded-2xl border border-dashed border-stone-300 bg-white p-6 text-center">
+              <Thermometer
+                className="mx-auto h-7 w-7 text-stone-400"
+                aria-hidden={true}
+              />
+              <p className="mt-2 text-sm font-semibold text-stone-900">
+                Ingen sygemeldinger registreret
+              </p>
+              <p className="mt-1 text-xs text-stone-600">
+                {isManager
+                  ? 'Når en medarbejder melder akut sygdom, eller du bruger "Registrér sygdom direkte", vises sygemeldingerne her.'
+                  : 'Du kan melde akut sygdom på kommende vagter direkte fra "Min vagtplan".'}
+              </p>
+            </div>
+          ) : (
+            <div className="space-y-3">
+              {sortedSickReports.map((report) => {
+                const linkedShift = shiftsById.get(report.shift_id);
+                const remainingMins = getSickReversalRemainingMinutes(
+                  report,
+                  nowMs
+                );
+                const isClaimedByOther =
+                  linkedShift !== undefined &&
+                  linkedShift.employee !== null &&
+                  linkedShift.employee.id !== report.employee_id;
+                const canUndo =
+                  isManager &&
+                  (report.status === "GODKENDT" || report.status === "AFVIST") &&
+                  remainingMins > 0 &&
+                  !isClaimedByOther;
+                const isBusy = reviewingSickId === report.id;
+
+                return (
+                  <article
+                    key={report.id}
+                    className={[
+                      "rounded-2xl border p-4 shadow-sm",
+                      report.status === "AFVENTER_CHEF"
+                        ? "border-amber-300 bg-amber-50/40"
+                        : report.status === "GODKENDT"
+                          ? "border-purple-200 bg-purple-50/30"
+                          : "border-stone-200 bg-white",
+                    ].join(" ")}
+                  >
+                    <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
+                      <div className="min-w-0 space-y-1.5">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <SickStatusBadge status={report.status} />
+                          {isManager && report.employee_name && (
+                            <span className="text-sm font-semibold text-stone-900">
+                              {report.employee_name}
+                            </span>
+                          )}
+                          {canUndo && (
+                            <span className="inline-flex items-center gap-1 rounded-full bg-stone-100 px-2.5 py-0.5 text-[11px] font-medium text-stone-700">
+                              <Clock className="h-3 w-3" aria-hidden={true} />
+                              Kan fortrydes i endnu {remainingMins} min.
+                            </span>
+                          )}
+                          {isManager &&
+                            (report.status === "GODKENDT" ||
+                              report.status === "AFVIST") &&
+                            !canUndo && (
+                              <span className="inline-flex items-center gap-1 rounded-full bg-stone-100 px-2.5 py-0.5 text-[11px] font-medium text-stone-500">
+                                <Lock className="h-3 w-3" aria-hidden={true} />
+                                {isClaimedByOther
+                                  ? "Vagt overtaget – låst"
+                                  : "Beslutning endelig (15 min. udløbet)"}
+                              </span>
+                            )}
+                        </div>
+
+                        {linkedShift ? (
+                          <p className="text-sm font-medium text-stone-900">
+                            {formatDateDa(linkedShift.local_date)} ·{" "}
+                            {formatShiftTimeDa(linkedShift.starts_at)}–
+                            {formatShiftTimeDa(linkedShift.ends_at)} ·{" "}
+                            {linkedShift.shift_type_name_da}
+                          </p>
+                        ) : (
+                          <p className="text-xs font-medium text-stone-600">
+                            Vagt-ID: {report.shift_id.slice(0, 8)}…
+                          </p>
+                        )}
+
+                        <p className="text-xs text-stone-500">
+                          Indmeldt: {formatDateTimeDa(report.reported_at)}
+                          {report.reviewed_at
+                            ? ` · Behandlet: ${formatDateTimeDa(report.reviewed_at)}`
+                            : ""}
+                        </p>
+
+                        {report.note && (
+                          <p className="mt-1 rounded-xl border border-stone-200 bg-white/80 px-3 py-2 text-xs text-stone-700">
+                            <span className="inline-flex items-center gap-1 font-semibold text-stone-900">
+                              <Lock className="h-3 w-3" aria-hidden={true} />
+                              Privat bemærkning:{" "}
+                            </span>
+                            {report.note}
+                          </p>
+                        )}
+                      </div>
+
+                      {isManager && (
+                        <div className="flex shrink-0 flex-wrap items-center gap-2">
+                          {report.status === "AFVENTER_CHEF" && (
+                            <>
+                              <button
+                                type="button"
+                                disabled={isBusy}
+                                onClick={() =>
+                                  void handleReviewSickReport(
+                                    report,
+                                    "GODKEND",
+                                    false
+                                  )
+                                }
+                                className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl bg-emerald-700 px-3.5 py-2 text-xs font-semibold text-white transition hover:bg-emerald-800 disabled:opacity-60"
+                              >
+                                <CheckCircle2
+                                  className="h-3.5 w-3.5"
+                                  aria-hidden={true}
+                                />
+                                Godkend
+                              </button>
+                              <button
+                                type="button"
+                                disabled={isBusy}
+                                onClick={() =>
+                                  void handleReviewSickReport(
+                                    report,
+                                    "AFVIS",
+                                    false
+                                  )
+                                }
+                                className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl border border-red-300 bg-white px-3.5 py-2 text-xs font-semibold text-red-800 transition hover:bg-red-50 disabled:opacity-60"
+                              >
+                                <XCircle
+                                  className="h-3.5 w-3.5"
+                                  aria-hidden={true}
+                                />
+                                Afvis
+                              </button>
+                            </>
+                          )}
+
+                          {canUndo && report.status === "GODKENDT" && (
+                            <button
+                              type="button"
+                              disabled={isBusy}
+                              onClick={() =>
+                                void handleReviewSickReport(
+                                  report,
+                                  "AFVIS",
+                                  true
+                                )
+                              }
+                              className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl border border-amber-300 bg-amber-50 px-3.5 py-2 text-xs font-semibold text-amber-950 transition hover:bg-amber-100 disabled:opacity-60"
+                            >
+                              <RotateCcw
+                                className="h-3.5 w-3.5"
+                                aria-hidden={true}
+                              />
+                              Fortryd (afvis)
+                            </button>
+                          )}
+
+                          {canUndo && report.status === "AFVIST" && (
+                            <button
+                              type="button"
+                              disabled={isBusy}
+                              onClick={() =>
+                                void handleReviewSickReport(
+                                  report,
+                                  "GODKEND",
+                                  true
+                                )
+                              }
+                              className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl border border-emerald-300 bg-emerald-50 px-3.5 py-2 text-xs font-semibold text-emerald-950 transition hover:bg-emerald-100 disabled:opacity-60"
+                            >
+                              <RotateCcw
+                                className="h-3.5 w-3.5"
+                                aria-hidden={true}
+                              />
+                              Fortryd (godkend)
+                            </button>
+                          )}
+                        </div>
+                      )}
                     </div>
                   </article>
                 );
@@ -1413,6 +1916,192 @@ export function UtilgaengelighedPage() {
                 {deleteSubmitting ? "Fjerner…" : "Træk tilbage"}
               </button>
             </div>
+          </div>
+        </div>
+      )}
+
+      {/* Manager Direct Sick Registration Modal (US-12, FR-022) */}
+      {directSickModalOpen && isManager && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="direct-sick-modal-title"
+          className="fixed inset-0 z-50 flex items-center justify-center p-4"
+        >
+          <div
+            className="fixed inset-0 bg-stone-950/50"
+            onClick={() => {
+              if (!directSickSubmitting) {
+                setDirectSickModalOpen(false);
+                setDirectSickError(null);
+              }
+            }}
+          />
+          <div className="relative max-h-[90vh] w-full max-w-lg overflow-y-auto rounded-2xl bg-white p-6 shadow-2xl">
+            <div className="flex items-start justify-between gap-3">
+              <div>
+                <h3
+                  id="direct-sick-modal-title"
+                  className="text-lg font-semibold text-stone-900"
+                >
+                  Registrér godkendt sygdom direkte
+                </h3>
+                <p className="mt-1 text-xs text-stone-600">
+                  Brug denne formular, hvis en medarbejder har ringet sig syg.
+                  Vagterne markeres straks som godkendt sygemeldt (med 15 min.
+                  fortrydelsesfrist).
+                </p>
+              </div>
+              <button
+                type="button"
+                disabled={directSickSubmitting}
+                onClick={() => {
+                  setDirectSickModalOpen(false);
+                  setDirectSickError(null);
+                }}
+                aria-label="Luk"
+                className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-xl text-stone-500 hover:bg-stone-100"
+              >
+                <X className="h-5 w-5" aria-hidden={true} />
+              </button>
+            </div>
+
+            {directSickError && (
+              <div
+                role="alert"
+                className="mt-4 flex items-start gap-2 rounded-xl border border-red-200 bg-red-50 px-3.5 py-3 text-sm text-red-900"
+              >
+                <AlertCircle
+                  className="mt-0.5 h-4 w-4 shrink-0"
+                  aria-hidden={true}
+                />
+                <span>{directSickError}</span>
+              </div>
+            )}
+
+            <form
+              onSubmit={handleDirectSickSubmit}
+              className="mt-5 space-y-4"
+            >
+              <div>
+                <label
+                  htmlFor="direct-sick-employee"
+                  className="block text-sm font-medium text-stone-800"
+                >
+                  Medarbejder
+                </label>
+                <select
+                  id="direct-sick-employee"
+                  value={directSickEmployeeId}
+                  onChange={(e) => {
+                    setDirectSickEmployeeId(e.target.value);
+                    setDirectSickShiftIds([]);
+                    setDirectSickError(null);
+                  }}
+                  className="mt-1 min-h-[44px] w-full rounded-xl border border-stone-300 bg-white px-3.5 text-sm text-stone-900 focus:border-brand-700 focus:outline-none focus:ring-2 focus:ring-brand-200"
+                >
+                  {staff.map((emp) => (
+                    <option key={emp.id} value={emp.id}>
+                      {emp.full_name}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div>
+                <p className="text-sm font-medium text-stone-800">
+                  Vælg kommende/igangværende udgivne vagter
+                </p>
+                {directSickCandidateShifts.length === 0 ? (
+                  <p className="mt-2 rounded-xl border border-dashed border-stone-300 bg-stone-50 p-4 text-center text-xs text-stone-600">
+                    Medarbejderen har ingen kommende udgivne vagter, der kan
+                    sygemeldes.
+                  </p>
+                ) : (
+                  <div className="mt-2 max-h-52 space-y-2 overflow-y-auto pr-1">
+                    {directSickCandidateShifts.map((shift) => {
+                      const checked = directSickShiftIds.includes(shift.id);
+                      return (
+                        <label
+                          key={shift.id}
+                          className={[
+                            "flex min-h-[48px] cursor-pointer items-center gap-3 rounded-xl border p-3 transition",
+                            checked
+                              ? "border-purple-500 bg-purple-50/70 ring-1 ring-purple-300"
+                              : "border-stone-200 bg-white hover:bg-stone-50",
+                          ].join(" ")}
+                        >
+                          <input
+                            type="checkbox"
+                            checked={checked}
+                            onChange={() => toggleDirectSickShift(shift.id)}
+                            className="h-5 w-5 shrink-0 rounded border-stone-300 text-purple-700 focus:ring-purple-500"
+                          />
+                          <div className="min-w-0 flex-1">
+                            <p className="truncate text-sm font-semibold text-stone-900">
+                              {formatDateDa(shift.local_date)}
+                            </p>
+                            <p className="text-xs text-stone-600">
+                              {formatShiftTimeDa(shift.starts_at)}–
+                              {formatShiftTimeDa(shift.ends_at)} ·{" "}
+                              {shift.shift_type_name_da}
+                            </p>
+                          </div>
+                        </label>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+
+              <div>
+                <label
+                  htmlFor="direct-sick-note"
+                  className="block text-sm font-medium text-stone-800"
+                >
+                  Privat bemærkning (valgfri)
+                </label>
+                <textarea
+                  id="direct-sick-note"
+                  rows={2}
+                  maxLength={500}
+                  value={directSickNote}
+                  onChange={(e) => setDirectSickNote(e.target.value)}
+                  placeholder="Fx Ringede ind kl. 08:15 med influenza."
+                  className="mt-1 w-full rounded-xl border border-stone-300 px-3.5 py-2 text-sm text-stone-900 focus:border-brand-700 focus:outline-none focus:ring-2 focus:ring-brand-200"
+                />
+                <p className="mt-1 flex items-center gap-1 text-[11px] text-stone-500">
+                  <Lock className="h-3 w-3 shrink-0" aria-hidden={true} />
+                  Kun synlig for butikschef og den berørte medarbejder.
+                </p>
+              </div>
+
+              <div className="flex flex-col-reverse gap-2 pt-2 sm:flex-row sm:justify-end">
+                <button
+                  type="button"
+                  disabled={directSickSubmitting}
+                  onClick={() => {
+                    setDirectSickModalOpen(false);
+                    setDirectSickError(null);
+                  }}
+                  className="min-h-[44px] rounded-xl border border-stone-300 bg-white px-4 py-2 text-sm font-medium text-stone-700 hover:bg-stone-50"
+                >
+                  Annullér
+                </button>
+                <button
+                  type="submit"
+                  disabled={
+                    directSickSubmitting || directSickShiftIds.length === 0
+                  }
+                  className="inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-xl bg-purple-800 px-4 py-2 text-sm font-semibold text-white hover:bg-purple-900 disabled:opacity-50"
+                >
+                  <Thermometer className="h-4 w-4" aria-hidden={true} />
+                  {directSickSubmitting
+                    ? "Registrerer…"
+                    : "Registrér godkendt sygdom"}
+                </button>
+              </div>
+            </form>
           </div>
         </div>
       )}

@@ -354,3 +354,24 @@ class SwapRequestItem:
     colleague_responded_at: datetime | None = None
     reviewed_by: UUID | None = None
     reviewed_at: datetime | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class SickReportItem:
+    """Domain representation of an acute sick-leave report (US-12, US-13).
+
+    `note` is GDPR-private and MUST only be populated when viewed by the
+    reporting employee or a Butikschef.
+    """
+
+    id: UUID
+    shift_id: UUID
+    employee_id: UUID
+    employee_name: str | None
+    status: str
+    note: str | None
+    reviewed_by: UUID | None
+    reviewed_at: datetime | None
+    released_as_open_at: datetime | None
+    released_by: UUID | None
+    reported_at: datetime

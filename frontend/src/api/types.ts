@@ -384,6 +384,34 @@ export interface SwapRequestRead {
   created_at: string;
 }
 
+export type SickReportStatus = "AFVENTER_CHEF" | "GODKENDT" | "AFVIST";
+
+export type SickReportReviewDecision = "GODKEND" | "AFVIS";
+
+export interface SickReportCreate {
+  shift_ids: string[];
+  employee_id?: string | null;
+  note?: string | null;
+}
+
+export interface SickReportReviewRequest {
+  decision: SickReportReviewDecision;
+}
+
+export interface SickReportRead {
+  id: string;
+  shift_id: string;
+  employee_id: string;
+  employee_name: string | null;
+  status: SickReportStatus;
+  note: string | null;
+  reviewed_by: string | null;
+  reviewed_at: string | null;
+  released_as_open_at: string | null;
+  released_by: string | null;
+  reported_at: string;
+}
+
 export type NotificationCategory =
   | "CRITICAL_SHIFT"
   | "SWAP_AND_SICK"

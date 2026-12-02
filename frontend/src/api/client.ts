@@ -42,6 +42,9 @@ import type {
   ShiftChangeConfirmationRespondRequest,
   ShiftRead,
   ShiftUpsertRequest,
+  SickReportCreate,
+  SickReportRead,
+  SickReportReviewRequest,
   StoreSettingsRead,
   StoreSettingsUpdate,
   SwapDecisionRequest,
@@ -723,6 +726,32 @@ export function decideSwapAsManager(
 ): Promise<SwapRequestRead> {
   return apiPost<SwapRequestRead>(
     `/swap-requests/${swapId}/manager-decision`,
+    payload
+  );
+}
+
+// =============================================================================
+// Acute sickness reporting & manager review endpoints (US-12)
+// =============================================================================
+
+export function fetchSickReports(
+  signal?: AbortSignal
+): Promise<SickReportRead[]> {
+  return apiGet<SickReportRead[]>("/sick-reports", { signal });
+}
+
+export function createSickReport(
+  payload: SickReportCreate
+): Promise<SickReportRead[]> {
+  return apiPost<SickReportRead[]>("/sick-reports", payload);
+}
+
+export function reviewSickReport(
+  sickReportId: string,
+  payload: SickReportReviewRequest
+): Promise<SickReportRead> {
+  return apiPost<SickReportRead>(
+    `/sick-reports/${sickReportId}/review`,
     payload
   );
 }

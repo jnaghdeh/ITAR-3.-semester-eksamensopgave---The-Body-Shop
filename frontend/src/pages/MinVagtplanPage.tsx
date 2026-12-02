@@ -17,6 +17,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import {
   AlertTriangle,
+  ArrowLeft,
   Calendar,
   CalendarCheck2,
   CalendarPlus,
@@ -28,6 +29,7 @@ import {
   Download,
   Hourglass,
   KeyRound,
+  Lock,
   Moon,
   Package,
   RefreshCw,
@@ -37,15 +39,18 @@ import {
   Sprout,
   Sun,
   Sunrise,
+  Thermometer,
   Users,
   X,
   XCircle,
 } from "lucide-react";
 import {
   ApiError,
+  createSickReport,
   fetchCalendarToken,
   fetchMyShifts,
   fetchShiftChangeConfirmations,
+  fetchSickReports,
   respondToShiftChangeConfirmation,
   rotateCalendarToken,
 } from "../api/client";
@@ -55,6 +60,7 @@ import type {
   ShiftChangeConfirmationRead,
   ShiftChangeDecision,
   ShiftRead,
+  SickReportRead,
 } from "../api/types";
 import { formatShiftTimeDa } from "../components/ShiftCard";
 import { useAuth } from "../context/AuthContext";
@@ -159,6 +165,7 @@ export function MinVagtplanPage() {
   const [confirmations, setConfirmations] = useState<
     ShiftChangeConfirmationRead[]
   >([]);
+  const [sickReports, setSickReports] = useState<SickReportRead[]>([]);
   const [isLoading, setIsLoading] = useState(true);
   const [isRefreshing, setIsRefreshing] = useState(false);
   const [errorDa, setErrorDa] = useState<string | null>(null);
@@ -167,6 +174,18 @@ export function MinVagtplanPage() {
   // Pending shift-change confirmation response state
   const [noteByConfId, setNoteByConfId] = useState<Record<string, string>>({});
   const [submittingConfId, setSubmittingConfId] = useState<string | null>(null);
+
+  // Acute sickness reporting modal state (US-12, FR-022)
+  const [sickModalOpen, setSickModalOpen] = useState(false);
+  const [sickModalStep, setSickModalStep] = useState<"SELECT" | "CONFIRM">(
+    "SELECT"
+  );
+  const [selectedSickShiftIds, setSelectedSickShiftIds] = useState<string[]>(
+    []
+  );
+  const [sickNote, setSickNote] = useState("");
+  const [sickErrorDa, setSickErrorDa] = useState<string | null>(null);
+  const [sickSubmitting, setSickSubmitting] = useState(false);
 
   // Calendar-sync modal state
   const [calendarModalOpen, setCalendarModalOpen] = useState(false);
@@ -189,12 +208,14 @@ export function MinVagtplanPage() {
     setErrorDa(null);
 
     try {
-      const [myShifts, myConfs] = await Promise.all([
+      const [myShifts, myConfs, mySickReports] = await Promise.all([
         fetchMyShifts(),
         fetchShiftChangeConfirmations(),
+        fetchSickReports(),
       ]);
       setShifts(myShifts);
       setConfirmations(myConfs);
+      setSickReports(mySickReports);
     } catch (err) {
       if (err instanceof ApiError) {
         setErrorDa(err.detail);
@@ -224,23 +245,29 @@ export function MinVagtplanPage() {
     });
   }, [subscribeWsEvent, loadData]);
 
-  // Escape dismissal for calendar modal
+  // Escape dismissal for open modals
   useEffect(() => {
-    if (!calendarModalOpen) {
+    if (!calendarModalOpen && !sickModalOpen) {
       return;
     }
     const handleKeyDown = (event: KeyboardEvent) => {
       if (event.key === "Escape") {
         event.preventDefault();
-        setCalendarModalOpen(false);
-        setConfirmRotate(false);
+        if (sickModalOpen && !sickSubmitting) {
+          setSickModalOpen(false);
+          setSickModalStep("SELECT");
+          setSickErrorDa(null);
+        } else if (calendarModalOpen) {
+          setCalendarModalOpen(false);
+          setConfirmRotate(false);
+        }
       }
     };
     document.addEventListener("keydown", handleKeyDown);
     return () => {
       document.removeEventListener("keydown", handleKeyDown);
     };
-  }, [calendarModalOpen]);
+  }, [calendarModalOpen, sickModalOpen, sickSubmitting]);
 
   const openCalendarModal = async () => {
     setCalendarModalOpen(true);
@@ -379,6 +406,107 @@ export function MinVagtplanPage() {
     [shifts]
   );
 
+  // Active (`AFVENTER_CHEF` or `GODKENDT`) own sick reports keyed by shift_id
+  const activeSickReportByShiftId = useMemo(() => {
+    const map = new Map<string, SickReportRead>();
+    for (const report of sickReports) {
+      if (user && report.employee_id !== user.id) {
+        continue;
+      }
+      if (
+        (report.status === "AFVENTER_CHEF" || report.status === "GODKENDT") &&
+        !map.has(report.shift_id)
+      ) {
+        map.set(report.shift_id, report);
+      }
+    }
+    return map;
+  }, [sickReports, user]);
+
+  const upcomingShifts = useMemo(
+    () => shifts.filter((s) => new Date(s.ends_at).getTime() >= nowMs),
+    [shifts, nowMs]
+  );
+
+  const reportableShifts = useMemo(
+    () =>
+      upcomingShifts.filter(
+        (s) => !s.is_sick_reported && !activeSickReportByShiftId.has(s.id)
+      ),
+    [upcomingShifts, activeSickReportByShiftId]
+  );
+
+  const selectedSickShifts = useMemo(
+    () =>
+      selectedSickShiftIds
+        .map((id) => shiftsById.get(id))
+        .filter((s): s is ShiftRead => Boolean(s)),
+    [selectedSickShiftIds, shiftsById]
+  );
+
+  const openSickModal = (preselectShiftId?: string) => {
+    setSickErrorDa(null);
+    setSickModalStep("SELECT");
+    setSickNote("");
+    if (preselectShiftId) {
+      setSelectedSickShiftIds([preselectShiftId]);
+    } else if (reportableShifts.length > 0) {
+      setSelectedSickShiftIds([reportableShifts[0].id]);
+    } else {
+      setSelectedSickShiftIds([]);
+    }
+    setSickModalOpen(true);
+  };
+
+  const toggleSickShiftSelection = (shiftId: string) => {
+    setSickErrorDa(null);
+    setSelectedSickShiftIds((prev) =>
+      prev.includes(shiftId)
+        ? prev.filter((id) => id !== shiftId)
+        : [...prev, shiftId]
+    );
+  };
+
+  const handleConfirmSickSubmit = async () => {
+    if (selectedSickShiftIds.length === 0) {
+      setSickErrorDa("Vælg mindst én vagt til sygemelding.");
+      setSickModalStep("SELECT");
+      return;
+    }
+    setSickSubmitting(true);
+    setSickErrorDa(null);
+    try {
+      const created = await createSickReport({
+        shift_ids: selectedSickShiftIds,
+        note: sickNote.trim() ? sickNote.trim() : null,
+      });
+      setSickModalOpen(false);
+      setSickModalStep("SELECT");
+      setSelectedSickShiftIds([]);
+      setSickNote("");
+      const isDirectApproved = created.every((r) => r.status === "GODKENDT");
+      pushToast({
+        titleDa: isDirectApproved
+          ? "Sygemelding registreret"
+          : "Sygemelding sendt til butikschefen",
+        bodyDa: isDirectApproved
+          ? `${created.length} vagt${created.length === 1 ? "" : "er"} er markeret som sygemeldt.`
+          : "Din sygemelding har status 'Afventer chefens godkendelse'. Butikschefen har straks modtaget besked.",
+        linkPath: "/utilgaengelighed",
+        variant: "success",
+      });
+      await loadData({ silent: true });
+    } catch (err) {
+      setSickErrorDa(
+        err instanceof ApiError
+          ? err.detail
+          : "Kunne ikke indsende sygemeldingen. Dine indtastninger er bevaret – prøv igen."
+      );
+    } finally {
+      setSickSubmitting(false);
+    }
+  };
+
   const pendingConfirmations = useMemo(
     () =>
       confirmations.filter(
@@ -387,11 +515,6 @@ export function MinVagtplanPage() {
           (user ? c.employee_id === user.id : true)
       ),
     [confirmations, user]
-  );
-
-  const upcomingShifts = useMemo(
-    () => shifts.filter((s) => new Date(s.ends_at).getTime() >= nowMs),
-    [shifts, nowMs]
   );
 
   const pastShifts = useMemo(
@@ -451,6 +574,15 @@ export function MinVagtplanPage() {
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={() => openSickModal()}
+            disabled={isLoading || reportableShifts.length === 0}
+            className="inline-flex min-h-[44px] flex-1 items-center justify-center gap-2 rounded-xl border border-purple-300 bg-purple-50 px-4 py-2 text-sm font-semibold text-purple-950 shadow-sm transition hover:bg-purple-100 disabled:cursor-not-allowed disabled:opacity-50 sm:flex-none"
+          >
+            <Thermometer className="h-4 w-4 shrink-0" aria-hidden={true} />
+            Meld akut sygdom
+          </button>
           <button
             type="button"
             onClick={() => void openCalendarModal()}
@@ -801,25 +933,65 @@ export function MinVagtplanPage() {
                 </div>
 
                 {/* Status Badges */}
-                {(shift.pending_confirmation_id || shift.is_sick_reported) && (
-                  <div className="mt-2.5 flex flex-wrap gap-2">
-                    {shift.pending_confirmation_id && (
-                      <span className="inline-flex items-center gap-1 rounded-full border border-amber-300 bg-amber-50 px-2.5 py-0.5 text-xs font-semibold text-amber-950">
-                        <Hourglass className="h-3 w-3" aria-hidden={true} />
-                        Afventer din accept (se banner øverst)
-                      </span>
-                    )}
-                    {shift.is_sick_reported && (
-                      <span className="inline-flex items-center gap-1 rounded-full border border-purple-300 bg-purple-100 px-2.5 py-0.5 text-xs font-semibold text-purple-900">
-                        <AlertTriangle
-                          className="h-3 w-3"
-                          aria-hidden={true}
-                        />
-                        Sygemeldt
-                      </span>
-                    )}
-                  </div>
-                )}
+                {(() => {
+                  const activeSick = activeSickReportByShiftId.get(shift.id);
+                  const isPendingSick = activeSick?.status === "AFVENTER_CHEF";
+                  const isReportable =
+                    new Date(shift.ends_at).getTime() >= nowMs &&
+                    !shift.is_sick_reported &&
+                    !activeSick;
+                  if (
+                    !shift.pending_confirmation_id &&
+                    !shift.is_sick_reported &&
+                    !isPendingSick &&
+                    !isReportable
+                  ) {
+                    return null;
+                  }
+                  return (
+                    <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2">
+                      <div className="flex flex-wrap gap-2">
+                        {shift.pending_confirmation_id && (
+                          <span className="inline-flex items-center gap-1 rounded-full border border-amber-300 bg-amber-50 px-2.5 py-0.5 text-xs font-semibold text-amber-950">
+                            <Hourglass className="h-3 w-3" aria-hidden={true} />
+                            Afventer din accept (se banner øverst)
+                          </span>
+                        )}
+                        {isPendingSick && !shift.is_sick_reported && (
+                          <span className="inline-flex items-center gap-1 rounded-full border border-amber-300 bg-amber-50 px-2.5 py-0.5 text-xs font-semibold text-amber-950">
+                            <Thermometer
+                              className="h-3 w-3"
+                              aria-hidden={true}
+                            />
+                            Sygemelding afventer chefens godkendelse
+                          </span>
+                        )}
+                        {shift.is_sick_reported && (
+                          <span className="inline-flex items-center gap-1 rounded-full border border-purple-300 bg-purple-100 px-2.5 py-0.5 text-xs font-semibold text-purple-900">
+                            <AlertTriangle
+                              className="h-3 w-3"
+                              aria-hidden={true}
+                            />
+                            Sygemeldt (godkendt fravær)
+                          </span>
+                        )}
+                      </div>
+                      {isReportable && (
+                        <button
+                          type="button"
+                          onClick={() => openSickModal(shift.id)}
+                          className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl border border-purple-200 bg-purple-50/80 px-3 py-1.5 text-xs font-semibold text-purple-950 transition hover:bg-purple-100"
+                        >
+                          <Thermometer
+                            className="h-3.5 w-3.5"
+                            aria-hidden={true}
+                          />
+                          Meld syg
+                        </button>
+                      )}
+                    </div>
+                  );
+                })()}
 
                 {/* Overlapping Co-Workers (GDPR-safe: name + competencies ONLY) */}
                 <div className="mt-3 border-t border-stone-100 pt-3">
@@ -1059,6 +1231,233 @@ export function MinVagtplanPage() {
                 </div>
               </div>
             ) : null}
+          </div>
+        </div>
+      )}
+
+      {/* Acute Sickness Reporting & Mandatory Confirmation Modal (US-12, FR-022) */}
+      {sickModalOpen && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="sick-report-modal-title"
+          className="fixed inset-0 z-50 flex items-end justify-center p-0 sm:items-center sm:p-4"
+        >
+          <div
+            className="fixed inset-0 bg-stone-950/50"
+            onClick={() => {
+              if (!sickSubmitting) {
+                setSickModalOpen(false);
+                setSickModalStep("SELECT");
+                setSickErrorDa(null);
+              }
+            }}
+          />
+
+          <div className="relative z-10 max-h-[90vh] w-full max-w-lg overflow-y-auto rounded-t-3xl bg-white p-5 shadow-2xl sm:rounded-3xl sm:p-6">
+            <div className="flex items-start justify-between gap-3">
+              <div className="flex items-start gap-2.5">
+                <div className="mt-0.5 inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-purple-100 text-purple-900">
+                  <Thermometer className="h-5 w-5" aria-hidden={true} />
+                </div>
+                <div>
+                  <h2
+                    id="sick-report-modal-title"
+                    className="text-lg font-semibold text-stone-900"
+                  >
+                    {sickModalStep === "SELECT"
+                      ? "Meld akut sygdom"
+                      : "Bekræft sygemelding"}
+                  </h2>
+                  <p className="mt-0.5 text-xs text-stone-600">
+                    {sickModalStep === "SELECT"
+                      ? "Vælg én eller flere kommende/igangværende vagter og tilføj evt. en kort privat besked til butikschefen."
+                      : "Gennemgå de valgte vagter, før sygemeldingen sendes til butikschefen."}
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                disabled={sickSubmitting}
+                onClick={() => {
+                  setSickModalOpen(false);
+                  setSickModalStep("SELECT");
+                  setSickErrorDa(null);
+                }}
+                aria-label="Luk sygemelding"
+                className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-xl text-stone-500 hover:bg-stone-100"
+              >
+                <X className="h-5 w-5" aria-hidden={true} />
+              </button>
+            </div>
+
+            {sickErrorDa && (
+              <div
+                role="alert"
+                className="mt-4 flex items-start gap-2 rounded-xl border border-red-200 bg-red-50 p-3.5 text-xs text-red-900"
+              >
+                <AlertTriangle
+                  className="mt-0.5 h-4 w-4 shrink-0 text-red-700"
+                  aria-hidden={true}
+                />
+                <span>{sickErrorDa}</span>
+              </div>
+            )}
+
+            {sickModalStep === "SELECT" ? (
+              <div className="mt-4 space-y-4">
+                <div>
+                  <p className="text-xs font-semibold text-stone-700">
+                    Vælg vagt(er) (du kan markere flere ved flerdages sygdom)
+                  </p>
+                  {reportableShifts.length === 0 ? (
+                    <p className="mt-2 rounded-xl border border-dashed border-stone-300 bg-stone-50 p-4 text-center text-xs text-stone-600">
+                      Du har ingen kommende eller igangværende vagter, der kan
+                      sygemeldes.
+                    </p>
+                  ) : (
+                    <div className="mt-2 max-h-60 space-y-2 overflow-y-auto pr-1">
+                      {reportableShifts.map((shift) => {
+                        const checked = selectedSickShiftIds.includes(shift.id);
+                        return (
+                          <label
+                            key={shift.id}
+                            className={[
+                              "flex min-h-[52px] cursor-pointer items-center gap-3 rounded-xl border p-3 transition",
+                              checked
+                                ? "border-purple-500 bg-purple-50/70 ring-1 ring-purple-300"
+                                : "border-stone-200 bg-white hover:bg-stone-50",
+                            ].join(" ")}
+                          >
+                            <input
+                              type="checkbox"
+                              checked={checked}
+                              onChange={() =>
+                                toggleSickShiftSelection(shift.id)
+                              }
+                              className="h-5 w-5 shrink-0 rounded border-stone-300 text-purple-700 focus:ring-purple-500"
+                            />
+                            <div className="min-w-0 flex-1">
+                              <p className="truncate text-sm font-semibold text-stone-900">
+                                {formatLongDateDa(shift.local_date)}
+                              </p>
+                              <p className="text-xs text-stone-600">
+                                {formatShiftTimeDa(shift.starts_at)}–
+                                {formatShiftTimeDa(shift.ends_at)} ·{" "}
+                                {shift.shift_type_name_da}
+                              </p>
+                            </div>
+                          </label>
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
+
+                <div>
+                  <label
+                    htmlFor="sick-report-note"
+                    className="block text-xs font-semibold text-stone-700"
+                  >
+                    Valgfri kort bemærkning til butikschefen
+                  </label>
+                  <textarea
+                    id="sick-report-note"
+                    rows={3}
+                    maxLength={500}
+                    value={sickNote}
+                    onChange={(e) => setSickNote(e.target.value)}
+                    placeholder="Fx Feber – forventer at være tilbage torsdag."
+                    className="mt-1.5 w-full rounded-xl border border-stone-300 bg-white px-3 py-2.5 text-sm text-stone-900 placeholder:text-stone-400 focus:border-brand-700 focus:outline-none focus:ring-2 focus:ring-brand-200"
+                  />
+                  <p className="mt-1 flex items-center gap-1 text-[11px] text-stone-500">
+                    <Lock className="h-3 w-3 shrink-0" aria-hidden={true} />
+                    Privat helbredsnotat: kun synligt for dig og butikschefen
+                    (aldrig for kolleger).
+                  </p>
+                </div>
+
+                <div className="flex flex-col-reverse gap-2 pt-2 sm:flex-row sm:justify-end">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSickModalOpen(false);
+                      setSickErrorDa(null);
+                    }}
+                    className="inline-flex min-h-[44px] items-center justify-center rounded-xl border border-stone-300 bg-white px-4 py-2 text-sm font-semibold text-stone-700 hover:bg-stone-50"
+                  >
+                    Annuller
+                  </button>
+                  <button
+                    type="button"
+                    disabled={selectedSickShiftIds.length === 0}
+                    onClick={() => {
+                      setSickErrorDa(null);
+                      setSickModalStep("CONFIRM");
+                    }}
+                    className="inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-xl bg-purple-800 px-4 py-2 text-sm font-semibold text-white shadow-sm transition hover:bg-purple-900 disabled:opacity-50"
+                  >
+                    Fortsæt til bekræftelse ({selectedSickShiftIds.length})
+                  </button>
+                </div>
+              </div>
+            ) : (
+              <div className="mt-4 space-y-4">
+                <div className="rounded-2xl border border-purple-200 bg-purple-50/70 p-4">
+                  <p className="text-sm font-semibold text-purple-950">
+                    {selectedSickShifts.length === 1
+                      ? "Er du sikker på, at du vil sygemelde dig denne vagt?"
+                      : `Er du sikker på, at du vil sygemelde dig disse ${selectedSickShifts.length} vagter?`}
+                  </p>
+                  <ul className="mt-2.5 space-y-1.5">
+                    {selectedSickShifts.map((shift) => (
+                      <li
+                        key={shift.id}
+                        className="rounded-xl border border-purple-200 bg-white px-3 py-2 text-xs text-stone-800"
+                      >
+                        <span className="font-semibold text-stone-950">
+                          {formatLongDateDa(shift.local_date)}
+                        </span>{" "}
+                        · {formatShiftTimeDa(shift.starts_at)}–
+                        {formatShiftTimeDa(shift.ends_at)} (
+                        {shift.shift_type_name_da})
+                      </li>
+                    ))}
+                  </ul>
+                  {sickNote.trim() && (
+                    <p className="mt-2.5 text-xs text-purple-950">
+                      <span className="font-semibold">Din bemærkning: </span>
+                      {sickNote.trim()}
+                    </p>
+                  )}
+                  <p className="mt-2.5 text-xs text-purple-900">
+                    Sygemeldingen sendes straks til butikschefen med status{" "}
+                    <strong>Afventer chefens godkendelse</strong>.
+                  </p>
+                </div>
+
+                <div className="flex flex-col-reverse gap-2 pt-1 sm:flex-row sm:justify-between">
+                  <button
+                    type="button"
+                    disabled={sickSubmitting}
+                    onClick={() => setSickModalStep("SELECT")}
+                    className="inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-xl border border-stone-300 bg-white px-4 py-2 text-sm font-semibold text-stone-700 hover:bg-stone-50 disabled:opacity-60"
+                  >
+                    <ArrowLeft className="h-4 w-4" aria-hidden={true} />
+                    Tilbage
+                  </button>
+                  <button
+                    type="button"
+                    disabled={sickSubmitting}
+                    onClick={() => void handleConfirmSickSubmit()}
+                    className="inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-xl bg-purple-800 px-5 py-2 text-sm font-semibold text-white shadow-sm transition hover:bg-purple-900 disabled:opacity-60"
+                  >
+                    <Thermometer className="h-4 w-4" aria-hidden={true} />
+                    {sickSubmitting ? "Sender…" : "Bekræft sygemelding"}
+                  </button>
+                </div>
+              </div>
+            )}
           </div>
         </div>
       )}

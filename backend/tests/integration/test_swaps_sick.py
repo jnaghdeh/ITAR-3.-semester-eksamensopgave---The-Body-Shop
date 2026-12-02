@@ -1,4 +1,4 @@
-"""Integration tests for US-10 & US-11 shift swaps, handovers & manager approval (T072, T076).
+"""Integration tests for US-10, US-11 & US-12 swaps, approvals & acute sickness (T072, T076, T082).
 
 Verifies:
 - US-10: Smart colleague filtering (`REST_11H`, `KEYHOLDER_COVERAGE`, `NYANSAT_SUPERVISION`,
@@ -11,6 +11,11 @@ Verifies:
   notifying both employees, live re-validation blocking interim violations (`409`),
   manager emergency override audit logging (`compliance_overrides` with `SWAP_APPROVAL`),
   and `401`/`403` RBAC protection on `/manager-decision`.
+- US-12: Multi-shift acute sick-report creation in `AFVENTER_CHEF` (upcoming + in-progress),
+  past-shift `409` rejection, ownership `403` denial, urgent manager `SWAP_AND_SICK` alert,
+  manager `/review` approval setting `is_sick_reported=true` & FR-010/FR-011 gap/rule
+  re-evaluation, 15-minute reversal grace window vs. `409` expiry & colleague-takeover lock,
+  direct Butikschef registration (`GODKENDT`), and GDPR privacy of `sick_reports.note`.
 """
 
 from __future__ import annotations
@@ -1211,3 +1216,418 @@ async def test_us11_manager_revalidation_blocks_interim_violation_and_logs_overr
             and ov.manager_id == anna_id
             for ov in swap_overrides
         )
+
+
+@pytest.mark.asyncio
+async def test_us12_multishift_acute_sick_report_pending_alert_past_ownership_and_gdpr_privacy(
+    started_app: object,
+    async_client: httpx.AsyncClient,
+    manager_client: httpx.AsyncClient,
+    employee_client: httpx.AsyncClient,
+    db_schema: DbHandle,
+    test_settings: Settings,
+) -> None:
+    """US-12: Multi-shift creation, past 409, ownership 403, manager alert & GDPR privacy."""
+    # 1. Unauthenticated endpoints -> 401
+    assert (await async_client.get("/api/v1/sick-reports")).status_code == 401
+    assert (
+        await async_client.post(
+            "/api/v1/sick-reports",
+            json={"shift_ids": ["00000000-0000-0000-0000-000000000001"]},
+        )
+    ).status_code == 401
+    assert (
+        await async_client.post(
+            "/api/v1/sick-reports/00000000-0000-0000-0000-000000000001/review",
+            json={"decision": "GODKEND"},
+        )
+    ).status_code == 401
+
+    anna_id = _lookup_employee_id(db_schema, DEMO_EMAILS["anna"])
+    jasmina_id = _lookup_employee_id(db_schema, DEMO_EMAILS["jasmina"])
+    freja_id = _lookup_employee_id(db_schema, DEMO_EMAILS["freja"])
+
+    settings_res = await manager_client.get("/api/v1/store-settings")
+    shift_types = {st["code"]: st["id"] for st in settings_res.json()["shift_types"]}
+
+    # Build a published schedule with a past shift, an in-progress shift, and two future shifts
+    now_utc = datetime.now(UTC)
+    past_start = now_utc - timedelta(days=2, hours=5)
+    past_end = now_utc - timedelta(days=2, hours=1)
+    in_progress_start = now_utc - timedelta(hours=1)
+    in_progress_end = now_utc + timedelta(hours=3)
+    future_day = _next_open_weekday(140)
+
+    sched = (
+        await manager_client.post(
+            "/api/v1/schedules",
+            json={
+                "name": "US12 Acute Sickness Test",
+                "start_date": past_start.astimezone(CPH).date().isoformat(),
+                "end_date": future_day.isoformat(),
+            },
+        )
+    ).json()
+    sched_id = sched["id"]
+
+    # Insert past, in-progress, and future shifts directly into the schedule, then mark published
+    with db_schema.uow_factory() as uow:
+        past_shift = uow.schedules.create_shift(
+            schedule_id=UUID(sched_id),
+            shift_type_id=UUID(shift_types["MELLEMVAGT"]),
+            employee_id=freja_id,
+            local_date=past_start.astimezone(CPH).date(),
+            starts_at=past_start,
+            ends_at=past_end,
+            break_minutes=0,
+        )
+        in_progress_shift = uow.schedules.create_shift(
+            schedule_id=UUID(sched_id),
+            shift_type_id=UUID(shift_types["MELLEMVAGT"]),
+            employee_id=freja_id,
+            local_date=in_progress_start.astimezone(CPH).date(),
+            starts_at=in_progress_start,
+            ends_at=in_progress_end,
+            break_minutes=0,
+        )
+        freja_future = uow.schedules.create_shift(
+            schedule_id=UUID(sched_id),
+            shift_type_id=UUID(shift_types["MELLEMVAGT"]),
+            employee_id=freja_id,
+            local_date=future_day,
+            starts_at=datetime(
+                future_day.year, future_day.month, future_day.day, 10, 0, tzinfo=CPH
+            ),
+            ends_at=datetime(
+                future_day.year, future_day.month, future_day.day, 15, 0, tzinfo=CPH
+            ),
+            break_minutes=0,
+        )
+        jasmina_future = uow.schedules.create_shift(
+            schedule_id=UUID(sched_id),
+            shift_type_id=UUID(shift_types["AABNEVAGT"]),
+            employee_id=jasmina_id,
+            local_date=future_day,
+            starts_at=datetime(
+                future_day.year, future_day.month, future_day.day, 10, 0, tzinfo=CPH
+            ),
+            ends_at=datetime(
+                future_day.year, future_day.month, future_day.day, 19, 0, tzinfo=CPH
+            ),
+            break_minutes=30,
+        )
+        uow.schedules.update_schedule_status(
+            UUID(sched_id),
+            status="UDGIVET",
+            published_by=anna_id,
+            published_at=now_utc,
+        )
+
+    # 2. Past shift -> 409 Conflict (SHIFT_ALREADY_ENDED)
+    past_res = await employee_client.post(
+        "/api/v1/sick-reports",
+        json={"shift_ids": [str(past_shift.id)], "note": "Var syg"},
+    )
+    assert past_res.status_code == 409
+    assert past_res.json()["code"] == "SHIFT_ALREADY_ENDED"
+
+    # 3. Ownership check: Freja attempting to report Jasmina's shift -> 403 Forbidden
+    other_emp_res = await employee_client.post(
+        "/api/v1/sick-reports",
+        json={
+            "shift_ids": [str(jasmina_future.id)],
+            "employee_id": str(jasmina_id),
+            "note": "Forsøg på fremmed vagt",
+        },
+    )
+    assert other_emp_res.status_code == 403
+    assert other_emp_res.json()["code"] == "FORBIDDEN_OWNERSHIP"
+
+    # 4. Multi-shift acute sick report by Freja (in-progress + upcoming) -> 201 AFVENTER_CHEF
+    private_health_note = "Kraftig migræne og feber – bliver hjemme i 2 dage"
+    created_res = await employee_client.post(
+        "/api/v1/sick-reports",
+        json={
+            "shift_ids": [str(in_progress_shift.id), str(freja_future.id)],
+            "note": private_health_note,
+        },
+    )
+    assert created_res.status_code == 201
+    created_reports = created_res.json()
+    assert len(created_reports) == 2
+    for rep in created_reports:
+        assert rep["employee_id"] == str(freja_id)
+        assert rep["status"] == "AFVENTER_CHEF"
+        assert rep["note"] == private_health_note
+        assert rep["reviewed_by"] is None
+        assert rep["reviewed_at"] is None
+
+    # Shifts MUST NOT yet be marked is_sick_reported=True prior to manager approval
+    with db_schema.uow_factory() as uow:
+        s1 = uow.schedules.get_shift(in_progress_shift.id)
+        s2 = uow.schedules.get_shift(freja_future.id)
+        assert s1 is not None and s1.is_sick_reported is False
+        assert s2 is not None and s2.is_sick_reported is False
+
+        # Urgent SWAP_AND_SICK notification MUST be delivered to Butikschef (Anna)
+        anna_notifs = uow.notifications.list_for_employee(anna_id, limit=20)
+        assert any(
+            n.category == "SWAP_AND_SICK"
+            and "akut sygdom" in n.body_da.lower()
+            and "freja" in n.body_da.lower()
+            for n in anna_notifs
+        )
+
+    # Duplicate active sick report on same shift -> 409 Conflict
+    dup_res = await employee_client.post(
+        "/api/v1/sick-reports",
+        json={"shift_ids": [str(freja_future.id)], "note": "Igen"},
+    )
+    assert dup_res.status_code == 409
+    assert dup_res.json()["code"] == "SICK_REPORT_ALREADY_EXISTS"
+
+    # 5. Non-manager calling /review -> 403 Forbidden
+    emp_review_res = await employee_client.post(
+        f"/api/v1/sick-reports/{created_reports[0]['id']}/review",
+        json={"decision": "GODKEND"},
+    )
+    assert emp_review_res.status_code == 403
+
+    # 6. GDPR privacy of sick_reports.note across owner, Butikschef, and unrelated colleague
+    freja_list = await employee_client.get("/api/v1/sick-reports")
+    assert freja_list.status_code == 200
+    freja_ids = {r["id"] for r in freja_list.json()}
+    assert {r["id"] for r in created_reports}.issubset(freja_ids)
+    assert all(
+        r["note"] == private_health_note
+        for r in freja_list.json()
+        if r["id"] in {c["id"] for c in created_reports}
+    )
+
+    anna_list = await manager_client.get("/api/v1/sick-reports")
+    assert anna_list.status_code == 200
+    anna_matching = [
+        r for r in anna_list.json() if r["id"] in {c["id"] for c in created_reports}
+    ]
+    assert len(anna_matching) == 2
+    assert all(r["note"] == private_health_note for r in anna_matching)
+
+    async with _make_client_for(
+        started_app, db_schema, test_settings, DEMO_EMAILS["jasmina"]
+    ) as jasmina_client:
+        jasmina_list = await jasmina_client.get("/api/v1/sick-reports")
+        assert jasmina_list.status_code == 200
+        # Jasmina MUST NOT see Freja's sick reports or private health note anywhere
+        assert all(r["employee_id"] == str(jasmina_id) for r in jasmina_list.json())
+        assert private_health_note not in jasmina_list.text
+
+        # Published schedule detail visible to Jasmina MUST NOT leak private_health_note
+        sched_for_jasmina = await jasmina_client.get(f"/api/v1/schedules/{sched_id}")
+        assert sched_for_jasmina.status_code == 200
+        assert private_health_note not in sched_for_jasmina.text
+
+
+@pytest.mark.asyncio
+async def test_us12_manager_review_15min_grace_window_claim_lock_and_direct_registration(
+    manager_client: httpx.AsyncClient,
+    employee_client: httpx.AsyncClient,
+    db_schema: DbHandle,
+) -> None:
+    """US-12: Manager review, 15m undo vs. 409 expiry, claim lock & direct registration."""
+    anna_id = _lookup_employee_id(db_schema, DEMO_EMAILS["anna"])
+    jasmina_id = _lookup_employee_id(db_schema, DEMO_EMAILS["jasmina"])
+    freja_id = _lookup_employee_id(db_schema, DEMO_EMAILS["freja"])
+    sofie_id = _lookup_employee_id(db_schema, DEMO_EMAILS["sofie"])
+
+    settings_res = await manager_client.get("/api/v1/store-settings")
+    shift_types = {st["code"]: st["id"] for st in settings_res.json()["shift_types"]}
+
+    day = _next_open_weekday(155)
+    sched = (
+        await manager_client.post(
+            "/api/v1/schedules",
+            json={
+                "name": "US12 Review & Grace Window Test",
+                "start_date": day.isoformat(),
+                "end_date": day.isoformat(),
+            },
+        )
+    ).json()
+    sched_id = sched["id"]
+
+    # Jasmina: sole opening+closing keyholder (10-19)
+    # Freja: ERFAREN (10-15)
+    # Sofie: NYANSAT (10-15, supervised by Jasmina & Freja)
+    jasmina_shift = (
+        await manager_client.post(
+            f"/api/v1/schedules/{sched_id}/shifts",
+            json={
+                "shift_type_id": shift_types["AABNEVAGT"],
+                "employee_id": str(jasmina_id),
+                "starts_at": _cph_iso(day, 10, 0),
+                "ends_at": _cph_iso(day, 19, 0),
+                "break_minutes": 30,
+            },
+        )
+    ).json()
+    freja_shift = (
+        await manager_client.post(
+            f"/api/v1/schedules/{sched_id}/shifts",
+            json={
+                "shift_type_id": shift_types["MELLEMVAGT"],
+                "employee_id": str(freja_id),
+                "starts_at": _cph_iso(day, 10, 0),
+                "ends_at": _cph_iso(day, 15, 0),
+                "break_minutes": 0,
+            },
+        )
+    ).json()
+    assert (
+        await manager_client.post(
+            f"/api/v1/schedules/{sched_id}/shifts",
+            json={
+                "shift_type_id": shift_types["MELLEMVAGT"],
+                "employee_id": str(sofie_id),
+                "starts_at": _cph_iso(day, 10, 0),
+                "ends_at": _cph_iso(day, 15, 0),
+                "break_minutes": 0,
+            },
+        )
+    ).status_code == 201
+    assert (
+        await manager_client.post(f"/api/v1/schedules/{sched_id}/publish")
+    ).status_code == 200
+
+    # 1. Freja submits sick report -> AFVENTER_CHEF
+    rep_res = await employee_client.post(
+        "/api/v1/sick-reports",
+        json={"shift_ids": [freja_shift["id"]], "note": "Maveonde"},
+    )
+    assert rep_res.status_code == 201
+    report_id = rep_res.json()[0]["id"]
+
+    # 2. Anna approves -> GODKENDT, is_sick_reported=True, SICK_UNCOVERED gap, employee notified
+    approve_res = await manager_client.post(
+        f"/api/v1/sick-reports/{report_id}/review",
+        json={"decision": "GODKEND"},
+    )
+    assert approve_res.status_code == 200
+    approved = approve_res.json()
+    assert approved["status"] == "GODKENDT"
+    assert approved["reviewed_by"] == str(anna_id)
+    assert approved["reviewed_at"] is not None
+
+    with db_schema.uow_factory() as uow:
+        s_approved = uow.schedules.get_shift(UUID(freja_shift["id"]))
+        assert s_approved is not None and s_approved.is_sick_reported is True
+        freja_notifs = uow.notifications.list_for_employee(freja_id, limit=10)
+        assert any(
+            n.category == "SWAP_AND_SICK" and "godkendt" in n.title_da.lower()
+            for n in freja_notifs
+        )
+
+    sched_detail = (await manager_client.get(f"/api/v1/schedules/{sched_id}")).json()
+    assert any(
+        g["gap_type"] == "SICK_UNCOVERED" for g in sched_detail["coverage_gaps"]
+    )
+
+    # 3. Within 15m grace window: Anna reverses approval -> AFVIST & is_sick_reported=False
+    undo_res = await manager_client.post(
+        f"/api/v1/sick-reports/{report_id}/review",
+        json={"decision": "AFVIS"},
+    )
+    assert undo_res.status_code == 200
+    assert undo_res.json()["status"] == "AFVIST"
+
+    with db_schema.uow_factory() as uow:
+        s_reverted = uow.schedules.get_shift(UUID(freja_shift["id"]))
+        assert s_reverted is not None and s_reverted.is_sick_reported is False
+
+    # Flip back to GODKENDT still within 15 minutes
+    reapprove_res = await manager_client.post(
+        f"/api/v1/sick-reports/{report_id}/review",
+        json={"decision": "GODKEND"},
+    )
+    assert reapprove_res.status_code == 200
+    assert reapprove_res.json()["status"] == "GODKENDT"
+    with db_schema.uow_factory() as uow:
+        s_reapproved = uow.schedules.get_shift(UUID(freja_shift["id"]))
+        assert s_reapproved is not None and s_reapproved.is_sick_reported is True
+
+    # 4. After 15-minute grace window expires -> 409 Conflict (REVERSAL_WINDOW_EXPIRED)
+    with db_schema.uow_factory() as uow, uow.conn.cursor() as cur:
+        cur.execute(
+            "UPDATE sick_reports SET reviewed_at = NOW() - INTERVAL '16 minutes' "
+            "WHERE id = %s",
+            (UUID(report_id),),
+        )
+
+    expired_undo_res = await manager_client.post(
+        f"/api/v1/sick-reports/{report_id}/review",
+        json={"decision": "AFVIS"},
+    )
+    assert expired_undo_res.status_code == 409
+    assert expired_undo_res.json()["code"] == "REVERSAL_WINDOW_EXPIRED"
+
+    with db_schema.uow_factory() as uow:
+        s_still_sick = uow.schedules.get_shift(UUID(freja_shift["id"]))
+        assert s_still_sick is not None and s_still_sick.is_sick_reported is True
+
+    # 5. Direct Butikschef registration on mismatched employee_id -> 409 Conflict
+    mismatch_res = await manager_client.post(
+        "/api/v1/sick-reports",
+        json={
+            "shift_ids": [jasmina_shift["id"]],
+            "employee_id": str(freja_id),
+            "note": "Forkert medarbejder",
+        },
+    )
+    assert mismatch_res.status_code == 409
+    assert mismatch_res.json()["code"] == "SHIFT_EMPLOYEE_MISMATCH"
+
+    # 6. Direct Butikschef registration for Jasmina (sole keyholder) -> immediately GODKENDT
+    #    and triggers MISSING_KEYHOLDER + NYANSAT_SUPERVISION / KEYHOLDER_COVERAGE re-evaluation
+    direct_res = await manager_client.post(
+        "/api/v1/sick-reports",
+        json={
+            "shift_ids": [jasmina_shift["id"]],
+            "employee_id": str(jasmina_id),
+            "note": "Ringede ind med influenza kl. 07:45",
+        },
+    )
+    assert direct_res.status_code == 201
+    direct_report = direct_res.json()[0]
+    assert direct_report["status"] == "GODKENDT"
+    assert direct_report["employee_id"] == str(jasmina_id)
+    assert direct_report["reviewed_by"] == str(anna_id)
+    assert direct_report["reviewed_at"] is not None
+
+    with db_schema.uow_factory() as uow:
+        s_jas = uow.schedules.get_shift(UUID(jasmina_shift["id"]))
+        assert s_jas is not None and s_jas.is_sick_reported is True
+
+    detail_after_direct = (
+        await manager_client.get(f"/api/v1/schedules/{sched_id}")
+    ).json()
+    gap_types = {g["gap_type"] for g in detail_after_direct["coverage_gaps"]}
+    assert "SICK_UNCOVERED" in gap_types
+    assert "MISSING_KEYHOLDER" in gap_types
+    warning_codes = {w["rule_code"] for w in detail_after_direct["warnings"]}
+    assert "KEYHOLDER_COVERAGE" in warning_codes
+    assert "NYANSAT_SUPERVISION" in warning_codes
+
+    # 7. Once shift is taken over by another colleague, manager undo within 15m is blocked (409)
+    with db_schema.uow_factory() as uow:
+        uow.schedules.update_shift(
+            UUID(jasmina_shift["id"]),
+            employee_id=anna_id,
+            is_sick_reported=False,
+            increment_version=True,
+        )
+
+    claimed_undo_res = await manager_client.post(
+        f"/api/v1/sick-reports/{direct_report['id']}/review",
+        json={"decision": "AFVIS"},
+    )
+    assert claimed_undo_res.status_code == 409
+    assert claimed_undo_res.json()["code"] == "SICK_REPORT_SHIFT_CLAIMED"
