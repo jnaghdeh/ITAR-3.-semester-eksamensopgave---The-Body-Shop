@@ -85,6 +85,7 @@ def wire_application_services(
     )
     app.state.schedule_service = ScheduleService(
         uow_factory,
+        notification_service=notification_service,
         store_timezone=settings.store_timezone,
     )
 

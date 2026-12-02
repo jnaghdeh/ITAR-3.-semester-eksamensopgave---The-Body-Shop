@@ -270,3 +270,21 @@ class ScheduleDetailData:
     coverage_gaps: tuple[CoverageGap, ...]
     warnings: tuple[ComplianceWarningData, ...]
     unavailability: tuple[UnavailabilityItem, ...] = ()
+
+
+@dataclass(frozen=True, slots=True)
+class OverrideRequestData:
+    """Manager-only emergency compliance override payload (FR-012)."""
+
+    override_confirmed: bool
+    justification: str
+
+
+@dataclass(frozen=True, slots=True)
+class ScheduleValidationResult:
+    """Real-time schedule compliance and coverage-gap validation report (US-05)."""
+
+    schedule_id: UUID
+    is_valid: bool
+    warnings: tuple[ComplianceWarningData, ...]
+    coverage_gaps: tuple[CoverageGap, ...]

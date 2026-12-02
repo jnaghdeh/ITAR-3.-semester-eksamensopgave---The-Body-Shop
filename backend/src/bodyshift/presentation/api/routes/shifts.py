@@ -9,7 +9,7 @@ from uuid import UUID
 
 from fastapi import APIRouter, Depends, Response, status
 
-from bodyshift.business.models import AuthenticatedUser
+from bodyshift.business.models import AuthenticatedUser, OverrideRequestData
 from bodyshift.business.services.schedule_service import ScheduleService
 from bodyshift.presentation.api.routes.schedules import to_shift_dto
 from bodyshift.presentation.deps import get_schedule_service, require_manager
@@ -34,9 +34,17 @@ router = APIRouter(prefix="/shifts", tags=["shifts"])
 def update_shift(
     shift_id: UUID,
     payload: ShiftUpsertRequest,
-    _manager: AuthenticatedUser = Depends(require_manager),
+    manager: AuthenticatedUser = Depends(require_manager),
     service: ScheduleService = Depends(get_schedule_service),
 ) -> ShiftRead:
+    override_data = (
+        OverrideRequestData(
+            override_confirmed=payload.override.override_confirmed,
+            justification=payload.override.justification,
+        )
+        if payload.override is not None
+        else None
+    )
     updated = service.update_shift(
         shift_id,
         shift_type_id=payload.shift_type_id,
@@ -45,6 +53,9 @@ def update_shift(
         ends_at=payload.ends_at,
         break_minutes=payload.break_minutes,
         notes=payload.notes,
+        manager_id=manager.id,
+        actor_role=manager.role,
+        override=override_data,
     )
     return to_shift_dto(updated)
 

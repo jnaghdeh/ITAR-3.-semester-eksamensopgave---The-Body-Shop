@@ -14,6 +14,7 @@ from bodyshift.business.models import (
     ColleagueSummary,
     ComplianceWarningData,
     CoverageGap,
+    OverrideRequestData,
     ScheduleDetailData,
     ScheduleSummaryItem,
     ShiftDetail,
@@ -245,9 +246,17 @@ def get_schedule_detail(
 def create_shift(
     schedule_id: UUID,
     payload: ShiftUpsertRequest,
-    _manager: AuthenticatedUser = Depends(require_manager),
+    manager: AuthenticatedUser = Depends(require_manager),
     service: ScheduleService = Depends(get_schedule_service),
 ) -> ShiftRead:
+    override_data = (
+        OverrideRequestData(
+            override_confirmed=payload.override.override_confirmed,
+            justification=payload.override.justification,
+        )
+        if payload.override is not None
+        else None
+    )
     created = service.create_shift(
         schedule_id,
         shift_type_id=payload.shift_type_id,
@@ -256,5 +265,8 @@ def create_shift(
         ends_at=payload.ends_at,
         break_minutes=payload.break_minutes,
         notes=payload.notes,
+        manager_id=manager.id,
+        actor_role=manager.role,
+        override=override_data,
     )
     return to_shift_dto(created)

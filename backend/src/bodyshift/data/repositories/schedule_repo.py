@@ -20,6 +20,7 @@ from bodyshift.data.records import (
     ShiftAssignmentTombstoneRecord,
     ShiftChangeConfirmationRecord,
     ShiftRecord,
+    TimeEntryRecord,
 )
 
 ConnectionSource = psycopg.Connection[Any] | Callable[[], psycopg.Connection[Any]]
@@ -109,6 +110,28 @@ def _row_to_confirmation(row: dict[str, Any]) -> ShiftChangeConfirmationRecord:
         employee_note=row["employee_note"],
         responded_at=row["responded_at"],
         created_at=row["created_at"],
+    )
+
+
+def _row_to_time_entry(row: dict[str, Any]) -> TimeEntryRecord:
+    return TimeEntryRecord(
+        id=row["id"],
+        employee_id=row["employee_id"],
+        shift_id=row["shift_id"],
+        pay_period=row["pay_period"],
+        clock_in_at=row["clock_in_at"],
+        clock_out_at=row["clock_out_at"],
+        break_minutes=row["break_minutes"],
+        requested_clock_in_at=row["requested_clock_in_at"],
+        requested_clock_out_at=row["requested_clock_out_at"],
+        deviation_comment=row["deviation_comment"],
+        manager_note=row["manager_note"],
+        status=row["status"],
+        approved_by=row["approved_by"],
+        approval_source=row["approval_source"],
+        approved_at=row["approved_at"],
+        created_at=row["created_at"],
+        updated_at=row["updated_at"],
     )
 
 
@@ -302,6 +325,43 @@ class ScheduleRepository:
                     tuple(params),
                 )
                 return [_row_to_shift(row) for row in cur.fetchall()]
+
+        return run_db_operation(_exec)
+
+    def list_closed_time_entries_in_window(
+        self,
+        window_start: datetime,
+        window_end: datetime,
+        *,
+        employee_id: UUID | None = None,
+    ) -> list[TimeEntryRecord]:
+        """Return closed `time_entries` (`clock_out_at IS NOT NULL`) overlapping window."""
+        clauses = [
+            "clock_out_at IS NOT NULL",
+            "clock_in_at < %s",
+            "clock_out_at > %s",
+        ]
+        params: list[Any] = [window_end, window_start]
+        if employee_id is not None:
+            clauses.append("employee_id = %s")
+            params.append(employee_id)
+
+        def _exec() -> list[TimeEntryRecord]:
+            with self._conn.cursor() as cur:
+                cur.execute(
+                    f"""
+                    SELECT
+                        id, employee_id, shift_id, pay_period, clock_in_at, clock_out_at,
+                        break_minutes, requested_clock_in_at, requested_clock_out_at,
+                        deviation_comment, manager_note, status, approved_by,
+                        approval_source, approved_at, created_at, updated_at
+                    FROM time_entries
+                    WHERE {' AND '.join(clauses)}
+                    ORDER BY clock_in_at ASC, id ASC
+                    """,
+                    tuple(params),
+                )
+                return [_row_to_time_entry(row) for row in cur.fetchall()]
 
         return run_db_operation(_exec)
 
