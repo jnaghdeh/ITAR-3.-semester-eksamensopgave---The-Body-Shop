@@ -1,11 +1,14 @@
 /**
- * Manager draft shift planner (`US-04`, T044; extended with compliance & publish in US-05/US-06).
+ * Manager draft shift planner (`US-04`, T044; compliance & override in `US-05`, T052; publish in `US-06`).
  *
- * Implements FR-009, FR-010, and CHK016:
+ * Implements FR-009, FR-010, FR-011, FR-012, and CHK016:
  * - Day / Week / Month views for remote draft scheduling (`KLADDE` emits zero staff notifications).
  * - Visually differentiated staffing-gap indicators pairing distinct colour + icon + Danish text
  *   for `ZERO_COVERAGE` ("Ikke dækket"), `MISSING_KEYHOLDER` ("Mangler nøglebærer"), and
  *   `SICK_UNCOVERED` ("Sygemeldt – ikke dækket") across all three views.
+ * - Real-time 7-rule Danish compliance banner + live `POST /schedules/{id}/validate` check.
+ * - Reusable `ComplianceWarningModal` on HTTP `409 ComplianceConflictError` with manager-only
+ *   emergency override (logged immutably to `compliance_overrides`).
  * - Employee unavailability overlays directly visible on each day and inside the shift drawer.
  * - Create, edit, and delete colour-coded shifts + create new `KLADDE` schedules.
  */
@@ -18,13 +21,17 @@ import {
   CalendarDays,
   CalendarOff,
   CheckCircle2,
+  ChevronDown,
   ChevronLeft,
   ChevronRight,
+  ChevronUp,
   FileEdit,
   KeyRound,
   Plus,
   RefreshCw,
   Settings,
+  ShieldAlert,
+  ShieldCheck,
   Trash2,
   X,
 } from "lucide-react";
@@ -39,18 +46,26 @@ import {
   fetchSchedules,
   fetchStoreSettings,
   updateShift,
+  validateSchedule,
 } from "../api/client";
 import type {
+  ComplianceWarning,
   CoverageGapRead,
   CoverageGapType,
   EmployeeManagerDetail,
+  OverrideInput,
   PlanningPeriodRead,
   ScheduleDetail,
   ScheduleSummary,
   ShiftRead,
   ShiftTypeRead,
+  ShiftUpsertRequest,
   UnavailabilityRead,
 } from "../api/types";
+import {
+  ComplianceWarningModal,
+  getComplianceRuleMeta,
+} from "../components/ComplianceWarningModal";
 import { ShiftCard, formatShiftTimeDa } from "../components/ShiftCard";
 
 type ViewMode = "DAY" | "WEEK" | "MONTH";
@@ -241,6 +256,20 @@ export function PlanlaeggerPage() {
   const [shiftSubmitting, setShiftSubmitting] = useState(false);
   const [confirmDeleteShift, setConfirmDeleteShift] = useState(false);
 
+  // Real-time compliance validation & manager emergency-override flow (US-05, T052)
+  const [validating, setValidating] = useState(false);
+  const [complianceExpanded, setComplianceExpanded] = useState(false);
+  const [draftSaveWarnings, setDraftSaveWarnings] = useState<
+    ComplianceWarning[]
+  >([]);
+  const [pendingComplianceOverride, setPendingComplianceOverride] = useState<{
+    payload: ShiftUpsertRequest;
+    editingShiftId: string | null;
+    warnings: ComplianceWarning[];
+  } | null>(null);
+  const [overrideSubmitting, setOverrideSubmitting] = useState(false);
+  const [overrideError, setOverrideError] = useState<string | null>(null);
+
   const loadBootstrap = useCallback(async (signal?: AbortSignal) => {
     setLoading(true);
     setErrorMsg(null);
@@ -289,6 +318,8 @@ export function PlanlaeggerPage() {
         const data = await fetchScheduleDetail(scheduleId, signal);
         setDetail(data);
         if (syncFocus) {
+          setDraftSaveWarnings([]);
+          setComplianceExpanded(false);
           const today = toIsoDate(new Date());
           if (today >= data.start_date && today <= data.end_date) {
             setFocusDate(today);
@@ -332,6 +363,10 @@ export function PlanlaeggerPage() {
       if (event.key !== "Escape") {
         return;
       }
+      if (pendingComplianceOverride) {
+        // ComplianceWarningModal handles its own Escape dismissal.
+        return;
+      }
       if (drawerOpen && !shiftSubmitting) {
         setDrawerOpen(false);
         setShiftFormError(null);
@@ -343,7 +378,13 @@ export function PlanlaeggerPage() {
     };
     document.addEventListener("keydown", handleKeyDown);
     return () => document.removeEventListener("keydown", handleKeyDown);
-  }, [drawerOpen, scheduleModalOpen, scheduleSubmitting, shiftSubmitting]);
+  }, [
+    drawerOpen,
+    pendingComplianceOverride,
+    scheduleModalOpen,
+    scheduleSubmitting,
+    shiftSubmitting,
+  ]);
 
   const shiftsByDate = useMemo(() => {
     const map = new Map<string, ShiftRead[]>();
@@ -381,6 +422,16 @@ export function PlanlaeggerPage() {
     }
     return counts;
   }, [detail]);
+
+  const blockingWarnings = useMemo(
+    () => (detail?.warnings ?? []).filter((w) => w.severity === "BLOCKING"),
+    [detail]
+  );
+
+  const advisoryWarnings = useMemo(
+    () => (detail?.warnings ?? []).filter((w) => w.severity !== "BLOCKING"),
+    [detail]
+  );
 
   const weekDates = useMemo(() => {
     const monday = mondayOfWeek(focusDate);
@@ -499,7 +550,7 @@ export function PlanlaeggerPage() {
 
     setShiftSubmitting(true);
     try {
-      const payload = {
+      const payload: ShiftUpsertRequest = {
         shift_type_id: shiftForm.shift_type_id,
         employee_id: shiftForm.employee_id || null,
         starts_at: startsAtIso,
@@ -507,32 +558,143 @@ export function PlanlaeggerPage() {
         break_minutes: breakMins,
         notes: shiftForm.notes.trim() ? shiftForm.notes.trim() : null,
       };
+      let savedShift: ShiftRead;
       if (editingShift) {
-        await updateShift(editingShift.id, payload);
+        savedShift = await updateShift(editingShift.id, payload);
         setFeedbackBanner(
           detail.status === "KLADDE"
             ? "Vagten er opdateret i kladden (ingen medarbejdernotifikationer sendt)."
             : "Vagten er opdateret."
         );
       } else {
-        await createShift(detail.id, payload);
+        savedShift = await createShift(detail.id, payload);
         setFeedbackBanner(
           detail.status === "KLADDE"
             ? "Vagten er gemt i kladden (ingen medarbejdernotifikationer sendt)."
             : "Vagten er oprettet."
         );
       }
+      setDraftSaveWarnings(savedShift.warnings ?? []);
       setDrawerOpen(false);
       setEditingShift(null);
       await loadDetail(detail.id, undefined, false);
     } catch (err) {
-      setShiftFormError(
-        err instanceof ApiError
-          ? err.detail
-          : "Kunne ikke gemme vagten. Prøv igen."
-      );
+      if (
+        err instanceof ApiError &&
+        err.status === 409 &&
+        err.warnings.length > 0
+      ) {
+        const retryPayload: ShiftUpsertRequest = {
+          shift_type_id: shiftForm.shift_type_id,
+          employee_id: shiftForm.employee_id || null,
+          starts_at: startsAtIso,
+          ends_at: endsAtIso,
+          break_minutes: breakMins,
+          notes: shiftForm.notes.trim() ? shiftForm.notes.trim() : null,
+        };
+        setOverrideError(null);
+        setPendingComplianceOverride({
+          payload: retryPayload,
+          editingShiftId: editingShift?.id ?? null,
+          warnings: err.warnings,
+        });
+      } else {
+        setShiftFormError(
+          err instanceof ApiError
+            ? err.detail
+            : "Kunne ikke gemme vagten. Prøv igen."
+        );
+      }
     } finally {
       setShiftSubmitting(false);
+    }
+  };
+
+  const handleConfirmShiftOverride = async (override: OverrideInput) => {
+    if (!detail || !pendingComplianceOverride) {
+      return;
+    }
+    setOverrideSubmitting(true);
+    setOverrideError(null);
+    try {
+      const payloadWithOverride: ShiftUpsertRequest = {
+        ...pendingComplianceOverride.payload,
+        override,
+      };
+      const savedShift = pendingComplianceOverride.editingShiftId
+        ? await updateShift(
+            pendingComplianceOverride.editingShiftId,
+            payloadWithOverride
+          )
+        : await createShift(detail.id, payloadWithOverride);
+
+      setPendingComplianceOverride(null);
+      setDrawerOpen(false);
+      setEditingShift(null);
+      setDraftSaveWarnings(savedShift.warnings ?? []);
+      setFeedbackBanner(
+        savedShift.employee
+          ? "Vagten er gemt med logget nød-override. Den berørte medarbejder har fået besked om at acceptere eller afvise vagten."
+          : "Vagten er gemt med logget nød-override i revisionsloggen."
+      );
+      await loadDetail(detail.id, undefined, false);
+    } catch (err) {
+      if (err instanceof ApiError) {
+        if (err.status === 409 && err.warnings.length > 0) {
+          setPendingComplianceOverride((prev) =>
+            prev ? { ...prev, warnings: err.warnings } : null
+          );
+        }
+        setOverrideError(err.detail);
+      } else {
+        setOverrideError("Kunne ikke gennemføre nød-override. Prøv igen.");
+      }
+    } finally {
+      setOverrideSubmitting(false);
+    }
+  };
+
+  const handleValidateSchedule = async () => {
+    if (!detail) {
+      return;
+    }
+    setValidating(true);
+    setErrorMsg(null);
+    try {
+      const report = await validateSchedule(detail.id);
+      setDetail((prev) =>
+        prev && prev.id === report.schedule_id
+          ? {
+              ...prev,
+              warnings: report.warnings,
+              coverage_gaps: report.coverage_gaps,
+            }
+          : prev
+      );
+      if (report.is_valid && report.warnings.length === 0) {
+        setComplianceExpanded(false);
+        setFeedbackBanner(
+          "Regelkontrol bestået: Alle arbejdstids- og kompetenceregler er overholdt for hele vagtplanen."
+        );
+      } else {
+        setComplianceExpanded(true);
+        const blockCount = report.warnings.filter(
+          (w) => w.severity === "BLOCKING"
+        ).length;
+        setFeedbackBanner(
+          blockCount > 0
+            ? `Regelkontrol fandt ${blockCount} blokerende regelbrud, som skal løses eller godkendes før udgivelse.`
+            : `Regelkontrol fandt ${report.warnings.length} bemærkning(er) i vagtplanen.`
+        );
+      }
+    } catch (err) {
+      setErrorMsg(
+        err instanceof ApiError
+          ? err.detail
+          : "Kunne ikke køre regelkontrol på vagtplanen."
+      );
+    } finally {
+      setValidating(false);
     }
   };
 
@@ -643,6 +805,33 @@ export function PlanlaeggerPage() {
             onClick={() => setFeedbackBanner(null)}
             aria-label="Luk bekræftelse"
             className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-emerald-800 hover:bg-emerald-100"
+          >
+            <X className="h-4 w-4" aria-hidden={true} />
+          </button>
+        </div>
+      )}
+
+      {draftSaveWarnings.length > 0 && (
+        <div
+          role="status"
+          className="flex items-start justify-between gap-3 rounded-2xl border border-amber-300 bg-amber-50 px-4 py-3 text-sm text-amber-950"
+        >
+          <div className="space-y-1">
+            <p className="flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wide text-amber-900">
+              <AlertTriangle className="h-4 w-4 shrink-0" aria-hidden={true} />
+              Kladde-advarsler (skal være dækket inden udgivelse)
+            </p>
+            <ul className="space-y-0.5 text-xs leading-relaxed">
+              {draftSaveWarnings.map((w, idx) => (
+                <li key={`${w.rule_code}-${idx}`}>• {w.message_da}</li>
+              ))}
+            </ul>
+          </div>
+          <button
+            type="button"
+            onClick={() => setDraftSaveWarnings([])}
+            aria-label="Luk kladde-advarsler"
+            className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-amber-900 hover:bg-amber-100"
           >
             <X className="h-4 w-4" aria-hidden={true} />
           </button>
@@ -814,6 +1003,164 @@ export function PlanlaeggerPage() {
                 <AlertTriangle className="h-3.5 w-3.5" aria-hidden={true} />
                 Sygemeldt – ikke dækket: {gapCounts.SICK_UNCOVERED}
               </span>
+            </div>
+          )}
+
+          {/* Real-Time Labour-Law & Competency Validation Banner (US-05, FR-011) */}
+          {detail && (
+            <div
+              className={[
+                "rounded-2xl border px-4 py-3 shadow-sm",
+                blockingWarnings.length > 0
+                  ? "border-red-200 bg-red-50/70"
+                  : advisoryWarnings.length > 0
+                    ? "border-amber-200 bg-amber-50/70"
+                    : "border-emerald-200 bg-emerald-50/70",
+              ].join(" ")}
+            >
+              <div className="flex flex-wrap items-center justify-between gap-2.5">
+                <div className="flex flex-wrap items-center gap-2 text-xs">
+                  {blockingWarnings.length > 0 ? (
+                    <>
+                      <ShieldAlert
+                        className="h-4 w-4 shrink-0 text-red-800"
+                        aria-hidden={true}
+                      />
+                      <span className="font-semibold text-red-950">
+                        Regelkontrol: {blockingWarnings.length} blokerende{" "}
+                        {blockingWarnings.length === 1
+                          ? "regelbrud"
+                          : "regelbrud"}
+                      </span>
+                      {advisoryWarnings.length > 0 && (
+                        <span className="rounded-full bg-amber-100 px-2 py-0.5 font-semibold text-amber-950">
+                          + {advisoryWarnings.length}{" "}
+                          {advisoryWarnings.length === 1
+                            ? "advarsel"
+                            : "advarsler"}
+                        </span>
+                      )}
+                    </>
+                  ) : advisoryWarnings.length > 0 ? (
+                    <>
+                      <AlertTriangle
+                        className="h-4 w-4 shrink-0 text-amber-800"
+                        aria-hidden={true}
+                      />
+                      <span className="font-semibold text-amber-950">
+                        Regelkontrol: {advisoryWarnings.length}{" "}
+                        {advisoryWarnings.length === 1
+                          ? "bemærkning"
+                          : "bemærkninger"}
+                      </span>
+                    </>
+                  ) : (
+                    <>
+                      <ShieldCheck
+                        className="h-4 w-4 shrink-0 text-emerald-700"
+                        aria-hidden={true}
+                      />
+                      <span className="font-semibold text-emerald-950">
+                        Regelkontrol: Alle arbejdstids- og kompetenceregler er
+                        overholdt
+                      </span>
+                    </>
+                  )}
+                </div>
+
+                <div className="flex flex-wrap items-center gap-2">
+                  {detail.warnings.length > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => setComplianceExpanded((prev) => !prev)}
+                      aria-expanded={complianceExpanded}
+                      className="inline-flex min-h-[36px] items-center gap-1 rounded-xl border border-stone-300 bg-white px-3 text-xs font-semibold text-stone-800 hover:bg-stone-50"
+                    >
+                      {complianceExpanded ? (
+                        <>
+                          Skjul detaljer
+                          <ChevronUp className="h-3.5 w-3.5" aria-hidden={true} />
+                        </>
+                      ) : (
+                        <>
+                          Vis detaljer ({detail.warnings.length})
+                          <ChevronDown
+                            className="h-3.5 w-3.5"
+                            aria-hidden={true}
+                          />
+                        </>
+                      )}
+                    </button>
+                  )}
+
+                  <button
+                    type="button"
+                    disabled={validating}
+                    onClick={() => void handleValidateSchedule()}
+                    className="inline-flex min-h-[36px] items-center gap-1.5 rounded-xl border border-brand-800 bg-white px-3 text-xs font-semibold text-brand-900 hover:bg-brand-50 disabled:opacity-60"
+                  >
+                    <ShieldCheck className="h-3.5 w-3.5" aria-hidden={true} />
+                    {validating ? "Kontrollerer…" : "Kontrollér regler"}
+                  </button>
+                </div>
+              </div>
+
+              {complianceExpanded && detail.warnings.length > 0 && (
+                <ul className="mt-3 space-y-2 border-t border-stone-200/80 pt-3">
+                  {detail.warnings.map((warn, idx) => {
+                    const { labelDa, Icon } = getComplianceRuleMeta(
+                      warn.rule_code
+                    );
+                    const isBlocking = warn.severity === "BLOCKING";
+                    return (
+                      <li
+                        key={`${warn.rule_code}-${warn.local_date ?? "none"}-${idx}`}
+                        className={[
+                          "flex flex-col justify-between gap-2 rounded-xl border bg-white px-3 py-2.5 text-xs sm:flex-row sm:items-center",
+                          isBlocking ? "border-red-200" : "border-amber-200",
+                        ].join(" ")}
+                      >
+                        <div className="space-y-0.5">
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <span
+                              className={[
+                                "inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-semibold",
+                                isBlocking
+                                  ? "bg-red-100 text-red-900"
+                                  : "bg-amber-100 text-amber-950",
+                              ].join(" ")}
+                            >
+                              <Icon className="h-3 w-3" aria-hidden={true} />
+                              {labelDa}
+                            </span>
+                            <span className="text-[11px] font-medium text-stone-500">
+                              {isBlocking
+                                ? warn.can_override
+                                  ? "Blokerende"
+                                  : "Blokerende · Kan ikke tilsidesættes"
+                                : "Advarsel"}
+                            </span>
+                          </div>
+                          <p className="text-stone-800">{warn.message_da}</p>
+                        </div>
+
+                        {warn.local_date && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setFocusDate(warn.local_date as string);
+                              setViewMode("DAY");
+                            }}
+                            className="inline-flex min-h-[36px] shrink-0 items-center justify-center rounded-lg border border-stone-300 bg-stone-50 px-2.5 text-[11px] font-semibold text-stone-800 hover:bg-stone-100"
+                          >
+                            Gå til {formatShortDateDa(warn.local_date)}
+                          </button>
+                        )}
+                      </li>
+                    );
+                  })}
+                </ul>
+              )}
             </div>
           )}
 
@@ -1574,6 +1921,24 @@ export function PlanlaeggerPage() {
           </div>
         </div>
       )}
+      {/* Reusable Danish Compliance Warning & Emergency-Override Modal (T052, US-05) */}
+      <ComplianceWarningModal
+        isOpen={pendingComplianceOverride !== null}
+        title="Vagten bryder arbejdstids- eller kompetenceregler"
+        subtitle="Gennemgå regelbruddene nedenfor. Ret vagten, eller gennemfør en logget nød-override som butikschef."
+        warnings={pendingComplianceOverride?.warnings ?? []}
+        canManagerOverride={true}
+        submitting={overrideSubmitting}
+        errorMessage={overrideError}
+        confirmLabel="Gem vagt med nød-override"
+        onCancel={() => {
+          if (!overrideSubmitting) {
+            setPendingComplianceOverride(null);
+            setOverrideError(null);
+          }
+        }}
+        onConfirmOverride={handleConfirmShiftOverride}
+      />
     </div>
   );
 }

@@ -13,7 +13,7 @@ Verifies:
 from __future__ import annotations
 
 from datetime import UTC, datetime, timedelta
-from uuid import UUID
+from uuid import UUID, uuid4
 
 import httpx
 import pytest
@@ -498,4 +498,373 @@ async def test_delete_shift_with_linked_time_entry_returns_409_conflict(
     assert res.status_code == 409
     assert res.json()["code"] == "SHIFT_DELETE_RESTRICTED"
     assert "timeregistreringer" in res.json()["detail"].lower()
+
+
+# =============================================================================
+# US-05 Real-Time Compliance Validation, 409 Blocking & Emergency Overrides (T055)
+# =============================================================================
+
+
+@pytest.mark.asyncio
+async def test_us05_validate_endpoint_rbac_and_kladde_warning_vs_blocking_escalation(
+    async_client: httpx.AsyncClient,
+    manager_client: httpx.AsyncClient,
+    employee_client: httpx.AsyncClient,
+    db_schema: DbHandle,
+) -> None:
+    """T055: Incremental KLADDE save returns non-blocking WARNING; /validate flags BLOCKING."""
+    anna_id = _lookup_employee_id(db_schema, DEMO_EMAILS["anna"])
+    freja_id = _lookup_employee_id(db_schema, DEMO_EMAILS["freja"])
+
+    settings_res = await manager_client.get("/api/v1/store-settings")
+    assert settings_res.status_code == 200
+    shift_types = {st["code"]: st["id"] for st in settings_res.json()["shift_types"]}
+
+    # Create a 1-day KLADDE schedule (Mon 2027-08-02, open 10:00-19:00)
+    sched_res = await manager_client.post(
+        "/api/v1/schedules",
+        json={
+            "name": "Regelkontrol Test Aug 2027",
+            "start_date": "2027-08-02",
+            "end_date": "2027-08-02",
+        },
+    )
+    assert sched_res.status_code == 201
+    schedule_id = sched_res.json()["id"]
+
+    # RBAC & 404 checks on POST /api/v1/schedules/{schedule_id}/validate
+    assert (await async_client.post(f"/api/v1/schedules/{schedule_id}/validate")).status_code == 401
+    emp_val = await employee_client.post(f"/api/v1/schedules/{schedule_id}/validate")
+    assert emp_val.status_code == 403
+    assert emp_val.json()["code"] == "FORBIDDEN_ROLE"
+    assert (await manager_client.post(f"/api/v1/schedules/{uuid4()}/validate")).status_code == 404
+
+    # 1. Incremental KLADDE shift for Freja (non-keyholder) -> 201 with non-blocking WARNING
+    create_res = await manager_client.post(
+        f"/api/v1/schedules/{schedule_id}/shifts",
+        json={
+            "shift_type_id": shift_types["AABNEVAGT"],
+            "employee_id": str(freja_id),
+            "starts_at": "2027-08-02T10:00:00+02:00",
+            "ends_at": "2027-08-02T19:00:00+02:00",
+            "break_minutes": 30,
+        },
+    )
+    assert create_res.status_code == 201
+    shift = create_res.json()
+    assert len(shift["warnings"]) == 2
+    assert all(w["rule_code"] == "KEYHOLDER_COVERAGE" for w in shift["warnings"])
+    assert all(w["severity"] == "WARNING" for w in shift["warnings"])
+
+    # 2. Full schedule validation escalates missing keyholder to BLOCKING (is_valid=False)
+    val_fail = await manager_client.post(f"/api/v1/schedules/{schedule_id}/validate")
+    assert val_fail.status_code == 200
+    report_fail = val_fail.json()
+    assert report_fail["schedule_id"] == schedule_id
+    assert report_fail["is_valid"] is False
+    kh_blocks = [
+        w
+        for w in report_fail["warnings"]
+        if w["rule_code"] == "KEYHOLDER_COVERAGE" and w["severity"] == "BLOCKING"
+    ]
+    assert len(kh_blocks) == 2
+    assert [g["gap_type"] for g in report_fail["coverage_gaps"]] == [
+        "MISSING_KEYHOLDER",
+        "MISSING_KEYHOLDER",
+    ]
+
+    # 3. Assign keyholder (Anna) -> shift saves cleanly & /validate returns is_valid=True
+    patch_res = await manager_client.patch(
+        f"/api/v1/shifts/{shift['id']}",
+        json={
+            "shift_type_id": shift_types["AABNEVAGT"],
+            "employee_id": str(anna_id),
+            "starts_at": "2027-08-02T10:00:00+02:00",
+            "ends_at": "2027-08-02T19:00:00+02:00",
+            "break_minutes": 30,
+        },
+    )
+    assert patch_res.status_code == 200
+    assert patch_res.json()["warnings"] == []
+
+    val_ok = await manager_client.post(f"/api/v1/schedules/{schedule_id}/validate")
+    assert val_ok.status_code == 200
+    report_ok = val_ok.json()
+    assert report_ok["is_valid"] is True
+    assert report_ok["warnings"] == []
+    assert report_ok["coverage_gaps"] == []
+
+
+@pytest.mark.asyncio
+async def test_us05_409_compliance_conflict_blocking_and_non_overridable_double_booking(
+    manager_client: httpx.AsyncClient,
+    db_schema: DbHandle,
+) -> None:
+    """T055: POST/PATCH return 409 ComplianceConflictError; double-booking is non-overridable."""
+    anna_id = _lookup_employee_id(db_schema, DEMO_EMAILS["anna"])
+    freja_id = _lookup_employee_id(db_schema, DEMO_EMAILS["freja"])
+    sofie_id = _lookup_employee_id(db_schema, DEMO_EMAILS["sofie"])
+
+    settings_res = await manager_client.get("/api/v1/store-settings")
+    shift_types = {st["code"]: st["id"] for st in settings_res.json()["shift_types"]}
+
+    sched_res = await manager_client.post(
+        "/api/v1/schedules",
+        json={
+            "name": "Compliance 409 Test",
+            "start_date": "2027-08-09",
+            "end_date": "2027-08-11",
+        },
+    )
+    assert sched_res.status_code == 201
+    schedule_id = sched_res.json()["id"]
+
+    # 1. MANDATORY_BREAK_6H: 6h00m shift with 20m break -> 409 ComplianceConflictError
+    break_res = await manager_client.post(
+        f"/api/v1/schedules/{schedule_id}/shifts",
+        json={
+            "shift_type_id": shift_types["AABNEVAGT"],
+            "employee_id": str(anna_id),
+            "starts_at": "2027-08-09T10:00:00+02:00",
+            "ends_at": "2027-08-09T16:00:00+02:00",
+            "break_minutes": 20,
+        },
+    )
+    assert break_res.status_code == 409
+    break_body = break_res.json()
+    assert break_body["code"] == "COMPLIANCE_VIOLATION"
+    assert any(w["rule_code"] == "MANDATORY_BREAK_6H" for w in break_body["warnings"])
+
+    # 2. VAREOPFYLDNING by non-keyholder (Freja) -> 409 KEYHOLDER_COVERAGE BLOCKING
+    vare_res = await manager_client.post(
+        f"/api/v1/schedules/{schedule_id}/shifts",
+        json={
+            "shift_type_id": shift_types["VAREOPFYLDNING"],
+            "employee_id": str(freja_id),
+            "starts_at": "2027-08-09T07:00:00+02:00",
+            "ends_at": "2027-08-09T10:00:00+02:00",
+            "break_minutes": 0,
+        },
+    )
+    assert vare_res.status_code == 409
+    assert any(
+        w["rule_code"] == "KEYHOLDER_COVERAGE" and w["severity"] == "BLOCKING"
+        for w in vare_res.json()["warnings"]
+    )
+
+    # 3. Solo NYANSAT (Sofie) -> 409 NYANSAT_SUPERVISION
+    ny_res = await manager_client.post(
+        f"/api/v1/schedules/{schedule_id}/shifts",
+        json={
+            "shift_type_id": shift_types["MELLEMVAGT"],
+            "employee_id": str(sofie_id),
+            "starts_at": "2027-08-09T11:00:00+02:00",
+            "ends_at": "2027-08-09T15:00:00+02:00",
+            "break_minutes": 0,
+        },
+    )
+    assert ny_res.status_code == 409
+    assert any(w["rule_code"] == "NYANSAT_SUPERVISION" for w in ny_res.json()["warnings"])
+
+    # 4. Create valid late shift for Freja (14:00-22:00, 30m break) -> 201
+    late_res = await manager_client.post(
+        f"/api/v1/schedules/{schedule_id}/shifts",
+        json={
+            "shift_type_id": shift_types["LUKKEVAGT"],
+            "employee_id": str(freja_id),
+            "starts_at": "2027-08-09T14:00:00+02:00",
+            "ends_at": "2027-08-09T22:00:00+02:00",
+            "break_minutes": 30,
+        },
+    )
+    assert late_res.status_code == 201
+    late_shift_id = late_res.json()["id"]
+
+    # 5. REST_11H violation on next morning (08:30 = 10.5h rest) -> 409
+    rest_res = await manager_client.post(
+        f"/api/v1/schedules/{schedule_id}/shifts",
+        json={
+            "shift_type_id": shift_types["AABNEVAGT"],
+            "employee_id": str(freja_id),
+            "starts_at": "2027-08-10T08:30:00+02:00",
+            "ends_at": "2027-08-10T14:00:00+02:00",
+            "break_minutes": 0,
+        },
+    )
+    assert rest_res.status_code == 409
+    assert any(w["rule_code"] == "REST_11H" for w in rest_res.json()["warnings"])
+
+    # 6. Double-booking (overlapping Freja's 14-22 shift) -> 409 with can_override=False,
+    #    AND remains 409 even when Butikschef supplies a valid OverrideInput!
+    double_book_payload = {
+        "shift_type_id": shift_types["MELLEMVAGT"],
+        "employee_id": str(freja_id),
+        "starts_at": "2027-08-09T15:00:00+02:00",
+        "ends_at": "2027-08-09T18:00:00+02:00",
+        "break_minutes": 0,
+        "override": {
+            "override_confirmed": True,
+            "justification": "Forsøg på at tilsidesætte dobbeltbooking",
+        },
+    }
+    db_res = await manager_client.post(
+        f"/api/v1/schedules/{schedule_id}/shifts",
+        json=double_book_payload,
+    )
+    assert db_res.status_code == 409
+    db_warnings = db_res.json()["warnings"]
+    assert any(
+        w["rule_code"] == "SHIFT_CONFLICT" and w["can_override"] is False
+        for w in db_warnings
+    )
+
+    # 7. PATCH /shifts/{id} returning 409 when break is reduced below 30m on >=6h shift
+    patch_fail = await manager_client.patch(
+        f"/api/v1/shifts/{late_shift_id}",
+        json={
+            "shift_type_id": shift_types["LUKKEVAGT"],
+            "employee_id": str(freja_id),
+            "starts_at": "2027-08-09T14:00:00+02:00",
+            "ends_at": "2027-08-09T22:00:00+02:00",
+            "break_minutes": 15,
+        },
+    )
+    assert patch_fail.status_code == 409
+    assert patch_fail.json()["code"] == "COMPLIANCE_VIOLATION"
+    assert any(w["rule_code"] == "MANDATORY_BREAK_6H" for w in patch_fail.json()["warnings"])
+
+
+@pytest.mark.asyncio
+async def test_us05_override_validation_immutable_audit_log_and_confirmation_notification(
+    manager_client: httpx.AsyncClient,
+    db_schema: DbHandle,
+) -> None:
+    """T055: Short/blank override justifications fail (422); valid override logs & notifies."""
+    anna_id = _lookup_employee_id(db_schema, DEMO_EMAILS["anna"])
+    freja_id = _lookup_employee_id(db_schema, DEMO_EMAILS["freja"])
+
+    settings_res = await manager_client.get("/api/v1/store-settings")
+    shift_types = {st["code"]: st["id"] for st in settings_res.json()["shift_types"]}
+
+    sched_res = await manager_client.post(
+        "/api/v1/schedules",
+        json={
+            "name": "Override Audit Test",
+            "start_date": "2027-08-16",
+            "end_date": "2027-08-16",
+        },
+    )
+    assert sched_res.status_code == 201
+    schedule_id = UUID(sched_res.json()["id"])
+
+    base_shift = {
+        "shift_type_id": shift_types["AABNEVAGT"],
+        "employee_id": str(freja_id),
+        "starts_at": "2027-08-16T10:00:00+02:00",
+        "ends_at": "2027-08-16T16:00:00+02:00",
+        "break_minutes": 15,  # Violates MANDATORY_BREAK_6H
+    }
+
+    # 1. Blank justification -> 422 VALIDATION_ERROR
+    blank_res = await manager_client.post(
+        f"/api/v1/schedules/{schedule_id}/shifts",
+        json={
+            **base_shift,
+            "override": {"override_confirmed": True, "justification": "     "},
+        },
+    )
+    assert blank_res.status_code == 422
+    assert blank_res.json()["code"] == "VALIDATION_ERROR"
+
+    # 2. Short justification (< 5 non-whitespace chars) -> 422 VALIDATION_ERROR
+    short_res = await manager_client.post(
+        f"/api/v1/schedules/{schedule_id}/shifts",
+        json={
+            **base_shift,
+            "override": {"override_confirmed": True, "justification": "kort"},
+        },
+    )
+    assert short_res.status_code == 422
+    assert short_res.json()["code"] == "VALIDATION_ERROR"
+
+    # 3. Unconfirmed override (`override_confirmed=False`) -> 409 COMPLIANCE_VIOLATION
+    unconfirmed_res = await manager_client.post(
+        f"/api/v1/schedules/{schedule_id}/shifts",
+        json={
+            **base_shift,
+            "override": {
+                "override_confirmed": False,
+                "justification": "Gyldig tekst men ikke bekræftet",
+            },
+        },
+    )
+    assert unconfirmed_res.status_code == 409
+    assert unconfirmed_res.json()["code"] == "COMPLIANCE_VIOLATION"
+
+    # 4. Valid manager override on POST -> 201 + immutable audit row + confirmation + notif
+    justification_1 = "Akut nødbemanding ved sygdom aftalt med Freja."
+    override_create = await manager_client.post(
+        f"/api/v1/schedules/{schedule_id}/shifts",
+        json={
+            **base_shift,
+            "override": {
+                "override_confirmed": True,
+                "justification": justification_1,
+            },
+        },
+    )
+    assert override_create.status_code == 201
+    saved = override_create.json()
+    shift_id = UUID(saved["id"])
+    assert saved["pending_confirmation_id"] is not None
+
+    with db_schema.uow_factory() as uow:
+        overrides = uow.schedules.list_overrides_for_schedule(schedule_id)
+        assert len(overrides) == 1
+        ov = overrides[0]
+        assert ov.context_type == "SHIFT_SAVE"
+        assert ov.schedule_id == schedule_id
+        assert ov.shift_id == shift_id
+        assert ov.rule_code == "MANDATORY_BREAK_6H"
+        assert ov.justification == justification_1
+        assert ov.manager_id == anna_id
+
+        confirmations = uow.schedules.list_change_confirmations(
+            employee_id=freja_id,
+            status="AFVENTER_MEDARBEJDER",
+            shift_ids=[shift_id],
+        )
+        assert len(confirmations) == 1
+        assert confirmations[0].reason_type == "EMERGENCY_OVERRIDE"
+        assert confirmations[0].override_id == ov.id
+        assert str(confirmations[0].id) == saved["pending_confirmation_id"]
+
+        freja_notifs = uow.notifications.list_for_employee(freja_id, limit=10)
+        assert any(
+            n.category == "CRITICAL_SHIFT"
+            and "nød-override" in n.body_da.lower()
+            and n.link_path == "/min-vagtplan"
+            for n in freja_notifs
+        )
+
+    # 5. Valid manager override on PATCH appends a second immutable row without altering the first
+    justification_2 = "Forlænget akut vagt efter aftale med Freja."
+    override_patch = await manager_client.patch(
+        f"/api/v1/shifts/{shift_id}",
+        json={
+            **base_shift,
+            "ends_at": "2027-08-16T17:00:00+02:00",
+            "break_minutes": 10,
+            "override": {
+                "override_confirmed": True,
+                "justification": justification_2,
+            },
+        },
+    )
+    assert override_patch.status_code == 200
+    with db_schema.uow_factory() as uow:
+        overrides_after = uow.schedules.list_overrides_for_schedule(schedule_id)
+        assert len(overrides_after) == 2
+        assert {o.justification for o in overrides_after} == {justification_1, justification_2}
+
 

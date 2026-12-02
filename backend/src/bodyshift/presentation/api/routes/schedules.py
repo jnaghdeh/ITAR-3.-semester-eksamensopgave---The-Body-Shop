@@ -1,6 +1,7 @@
-"""Schedule REST routes (`/api/v1/schedules`, T043, US-04).
+"""Schedule REST routes (`/api/v1/schedules`, T043, T051, US-04, US-05).
 
-Layer 1 (presentation) ONLY: delegates draft visibility, gap evaluation & CRUD to ScheduleService.
+Layer 1 (presentation) ONLY: delegates draft visibility, gap evaluation, validation & CRUD
+to ScheduleService.
 """
 
 from __future__ import annotations
@@ -48,6 +49,7 @@ from bodyshift.presentation.schemas.schedules import (
     ScheduleDetail,
     ScheduleStatusEnum,
     ScheduleSummary,
+    ScheduleValidateResponse,
     ShiftOpenStatusEnum,
     ShiftRead,
     ShiftUpsertRequest,
@@ -227,6 +229,34 @@ def get_schedule_detail(
 ) -> ScheduleDetail:
     detail = service.get_schedule_detail(current_user, schedule_id)
     return _to_detail_dto(detail)
+
+
+@router.post(
+    "/{schedule_id}/validate",
+    response_model=ScheduleValidateResponse,
+    summary=(
+        "Evaluate all Danish labour-law, competency, and coverage-gap rules on schedule "
+        "in real time (US-05)"
+    ),
+    responses={
+        401: {"model": ErrorResponse, "description": "Unauthorized"},
+        403: {"model": ErrorResponse, "description": "Forbidden (requires Butikschef)"},
+        404: {"model": ErrorResponse, "description": "Schedule not found"},
+        422: {"model": ErrorResponse, "description": "Validation error"},
+    },
+)
+def validate_schedule(
+    schedule_id: UUID,
+    _manager: AuthenticatedUser = Depends(require_manager),
+    service: ScheduleService = Depends(get_schedule_service),
+) -> ScheduleValidateResponse:
+    result = service.validate_schedule(schedule_id)
+    return ScheduleValidateResponse(
+        schedule_id=result.schedule_id,
+        is_valid=result.is_valid,
+        warnings=[_to_warning_dto(w) for w in result.warnings],
+        coverage_gaps=[_to_gap_dto(g) for g in result.coverage_gaps],
+    )
 
 
 @router.post(

@@ -32,6 +32,7 @@ import type {
   ScheduleCreate,
   ScheduleDetail,
   ScheduleSummary,
+  ScheduleValidateResponse,
   ShiftRead,
   ShiftUpsertRequest,
   StoreSettingsRead,
@@ -580,6 +581,12 @@ export function fetchScheduleDetail(
   signal?: AbortSignal
 ): Promise<ScheduleDetail> {
   return apiGet<ScheduleDetail>(`/schedules/${scheduleId}`, { signal });
+}
+
+export function validateSchedule(
+  scheduleId: string
+): Promise<ScheduleValidateResponse> {
+  return apiPost<ScheduleValidateResponse>(`/schedules/${scheduleId}/validate`);
 }
 
 export function createShift(

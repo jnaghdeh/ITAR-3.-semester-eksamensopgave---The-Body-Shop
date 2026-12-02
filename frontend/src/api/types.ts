@@ -262,6 +262,13 @@ export interface ScheduleDetail extends ScheduleSummary {
   unavailability: UnavailabilityRead[];
 }
 
+export interface ScheduleValidateResponse {
+  schedule_id: string;
+  is_valid: boolean;
+  warnings: ComplianceWarning[];
+  coverage_gaps: CoverageGapRead[];
+}
+
 export interface ShiftUpsertRequest {
   shift_type_id: string;
   employee_id?: string | null;
