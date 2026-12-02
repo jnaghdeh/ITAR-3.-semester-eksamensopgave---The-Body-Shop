@@ -38,6 +38,7 @@ import type {
   StoreOpeningHour,
   StoreSettingsRead,
 } from "../api/types";
+import { ChecklistTemplateEditor } from "../components/ChecklistTemplateEditor";
 import { useAuth } from "../context/AuthContext";
 
 const WEEKDAY_LABELS_DA = [
@@ -871,6 +872,10 @@ export function IndstillingerPage() {
               </div>
             )}
           </form>
+
+          {isManager && settings && (
+            <ChecklistTemplateEditor shiftTypes={settings.shift_types} />
+          )}
         </>
       )}
     </div>

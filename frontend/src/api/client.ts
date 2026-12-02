@@ -22,6 +22,10 @@ import type {
   ChatMessageRead,
   ChatThreadCreate,
   ChatThreadRead,
+  ChecklistItemStatusRead,
+  ChecklistTemplateItemRead,
+  ChecklistTemplateReplaceRequest,
+  ChecklistToggleRequest,
   ClockInRequest,
   ClockOutRequest,
   ColleagueResponseRequest,
@@ -34,6 +38,8 @@ import type {
   EmployeeCreateResponse,
   EmployeeManagerDetail,
   EmployeeUpdateRequest,
+  HandoverNoteCreate,
+  HandoverNoteRead,
   HealthResponse,
   LoginRequest,
   NotificationListResponse,
@@ -1093,6 +1099,68 @@ export function applyTemplateToDraft(
 ): Promise<ShiftTemplateApplyResponse> {
   return apiPost<ShiftTemplateApplyResponse>(
     `/templates/${templateId}/apply`,
+    payload
+  );
+}
+
+// =============================================================================
+// Shift checklists & handover notes endpoints (US-17, Wave 3, FR-028)
+// =============================================================================
+
+export function fetchChecklistTemplates(
+  shiftTypeId: string,
+  signal?: AbortSignal
+): Promise<ChecklistTemplateItemRead[]> {
+  return apiGet<ChecklistTemplateItemRead[]>(
+    `/shift-types/${shiftTypeId}/checklist-templates`,
+    { signal }
+  );
+}
+
+export function replaceChecklistTemplates(
+  shiftTypeId: string,
+  payload: ChecklistTemplateReplaceRequest
+): Promise<ChecklistTemplateItemRead[]> {
+  return apiPut<ChecklistTemplateItemRead[]>(
+    `/shift-types/${shiftTypeId}/checklist-templates`,
+    payload
+  );
+}
+
+export function fetchShiftChecklist(
+  shiftId: string,
+  signal?: AbortSignal
+): Promise<ChecklistItemStatusRead[]> {
+  return apiGet<ChecklistItemStatusRead[]>(`/shifts/${shiftId}/checklist`, {
+    signal,
+  });
+}
+
+export function toggleShiftChecklistItem(
+  shiftId: string,
+  payload: ChecklistToggleRequest
+): Promise<ChecklistItemStatusRead[]> {
+  return apiPost<ChecklistItemStatusRead[]>(
+    `/shifts/${shiftId}/checklist`,
+    payload
+  );
+}
+
+export function fetchShiftHandoverNotes(
+  shiftId: string,
+  signal?: AbortSignal
+): Promise<HandoverNoteRead[]> {
+  return apiGet<HandoverNoteRead[]>(`/shifts/${shiftId}/handover-notes`, {
+    signal,
+  });
+}
+
+export function createShiftHandoverNote(
+  shiftId: string,
+  payload: HandoverNoteCreate
+): Promise<HandoverNoteRead> {
+  return apiPost<HandoverNoteRead>(
+    `/shifts/${shiftId}/handover-notes`,
     payload
   );
 }

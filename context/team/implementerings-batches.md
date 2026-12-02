@@ -79,7 +79,7 @@ Eks. `speckit-implement T039-T046 - Kør relevante tests til sidst og giv mig en
 
 - [X] **Batch 23 — `/speckit-implement T118-T123`**
   - *Phase 19 (`US-08`):* 1/2/4-ugers vagtskabeloner (`merge`/`replace`), live normtimer og estimeret lønbudget inkl. tillæg + tests.
-- [ ] **Batch 24 — `/speckit-implement T124-T127`**
+- [X] **Batch 24 — `/speckit-implement T124-T127`**
   - *Phase 20 (`US-09`):* Samlet fraværskalender med nøglebærer-overlap, feriegodkendelse og konfliktbekræftelse mod planlagte vagter + tests.
 
 ---

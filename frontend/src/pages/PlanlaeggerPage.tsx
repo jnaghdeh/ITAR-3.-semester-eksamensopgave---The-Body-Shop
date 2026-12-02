@@ -76,6 +76,7 @@ import {
 } from "../components/ComplianceWarningModal";
 import { ScheduleBudgetPanel } from "../components/ScheduleBudgetPanel";
 import { ShiftCard, formatShiftTimeDa } from "../components/ShiftCard";
+import { ShiftChecklistHandoverPanel } from "../components/ShiftChecklistHandoverPanel";
 import { TemplateControlsPanel } from "../components/TemplateControlsPanel";
 import { useNotifications } from "../context/NotificationContext";
 
@@ -2343,6 +2344,12 @@ export function PlanlaeggerPage() {
                   ))}
               </div>
             </form>
+
+            {editingShift && (
+              <div className="mt-5 border-t border-stone-200 pt-5">
+                <ShiftChecklistHandoverPanel shift={editingShift} compact />
+              </div>
+            )}
           </div>
         </div>
       )}

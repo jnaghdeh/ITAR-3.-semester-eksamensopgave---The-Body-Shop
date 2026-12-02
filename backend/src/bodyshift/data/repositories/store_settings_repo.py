@@ -5,6 +5,7 @@ from __future__ import annotations
 from collections.abc import Callable, Sequence
 from decimal import Decimal
 from typing import Any
+from uuid import UUID
 
 import psycopg
 from psycopg import sql
@@ -313,5 +314,21 @@ class StoreSettingsRepository:
                     """
                 )
                 return [_row_to_shift_type(row) for row in cur.fetchall()]
+
+        return run_db_operation(_exec)
+
+    def get_shift_type(self, shift_type_id: UUID) -> ShiftTypeRecord | None:
+        def _exec() -> ShiftTypeRecord | None:
+            with self._conn.cursor() as cur:
+                cur.execute(
+                    """
+                    SELECT id, code, name_da, color_hex, sort_order
+                    FROM shift_types
+                    WHERE id = %s
+                    """,
+                    (shift_type_id,),
+                )
+                row = cur.fetchone()
+                return _row_to_shift_type(row) if row is not None else None
 
         return run_db_operation(_exec)

@@ -340,6 +340,7 @@ class ChecklistCompletionRecord:
     checklist_item_id: UUID
     completed_by: UUID
     completed_at: datetime
+    completed_by_name: str | None = None
 
 
 @dataclass(frozen=True, slots=True)

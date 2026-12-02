@@ -23,6 +23,7 @@ import {
   CalendarPlus,
   Check,
   CheckCircle2,
+  ClipboardCheck,
   Clock,
   Coffee,
   Copy,
@@ -64,6 +65,7 @@ import type {
   SickReportRead,
 } from "../api/types";
 import { formatShiftTimeDa } from "../components/ShiftCard";
+import { ShiftChecklistHandoverPanel } from "../components/ShiftChecklistHandoverPanel";
 import { useAuth } from "../context/AuthContext";
 import { useNotifications } from "../context/NotificationContext";
 
@@ -175,6 +177,11 @@ export function MinVagtplanPage() {
   // Pending shift-change confirmation response state
   const [noteByConfId, setNoteByConfId] = useState<Record<string, string>>({});
   const [submittingConfId, setSubmittingConfId] = useState<string | null>(null);
+
+  // Expanded checklist & handover-notes panel per shift (US-17, T132)
+  const [expandedChecklistShiftId, setExpandedChecklistShiftId] = useState<
+    string | null
+  >(null);
 
   // Acute sickness reporting modal state (US-12, FR-022)
   const [sickModalOpen, setSickModalOpen] = useState(false);
@@ -970,6 +977,27 @@ export function MinVagtplanPage() {
                         )}
                       </div>
                       <div className="flex flex-wrap items-center gap-2">
+                        <button
+                          type="button"
+                          aria-expanded={expandedChecklistShiftId === shift.id}
+                          onClick={() =>
+                            setExpandedChecklistShiftId((prev) =>
+                              prev === shift.id ? null : shift.id
+                            )
+                          }
+                          className={[
+                            "inline-flex min-h-[44px] items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-semibold transition",
+                            expandedChecklistShiftId === shift.id
+                              ? "border-emerald-700 bg-emerald-800 text-white"
+                              : "border-emerald-200 bg-emerald-50/80 text-emerald-950 hover:bg-emerald-100",
+                          ].join(" ")}
+                        >
+                          <ClipboardCheck
+                            className="h-3.5 w-3.5"
+                            aria-hidden={true}
+                          />
+                          Tjekliste &amp; noter
+                        </button>
                         <Link
                           to={`/chat?shiftId=${shift.id}`}
                           className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl border border-brand-200 bg-brand-50/80 px-3 py-1.5 text-xs font-semibold text-brand-900 transition hover:bg-brand-100"
@@ -1045,6 +1073,13 @@ export function MinVagtplanPage() {
                     <span className="font-semibold text-stone-800">Note: </span>
                     {shift.notes}
                   </p>
+                )}
+
+                {/* Expandable Vagttjekliste & Overleveringsnoter (US-17, T132) */}
+                {expandedChecklistShiftId === shift.id && (
+                  <div className="mt-3 border-t border-stone-200 pt-3">
+                    <ShiftChecklistHandoverPanel shift={shift} compact />
+                  </div>
                 )}
               </li>
             );

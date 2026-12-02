@@ -9,6 +9,7 @@
 import { Link } from "react-router-dom";
 import {
   AlertTriangle,
+  ClipboardCheck,
   Clock,
   Coffee,
   Hourglass,
@@ -29,6 +30,7 @@ interface ShiftCardProps {
   compact?: boolean;
   onClick?: (shift: ShiftRead) => void;
   showChatLink?: boolean;
+  onOpenChecklist?: (shift: ShiftRead) => void;
 }
 
 export function formatShiftTimeDa(iso: string): string {
@@ -79,24 +81,45 @@ export function ShiftCard({
   compact = false,
   onClick,
   showChatLink = false,
+  onOpenChecklist,
 }: ShiftCardProps) {
   const startHhmm = formatShiftTimeDa(shift.starts_at);
   const endHhmm = formatShiftTimeDa(shift.ends_at);
 
-  const chatLinkNode = showChatLink ? (
-    <Link
-      to={`/chat?shiftId=${shift.id}`}
-      className={[
-        "inline-flex items-center justify-center gap-1.5 rounded-lg border border-brand-200 bg-brand-50/70 font-semibold text-brand-900 transition hover:bg-brand-100",
-        compact
-          ? "mt-1.5 min-h-[36px] w-full px-2 py-1 text-[11px]"
-          : "mt-2.5 min-h-[40px] px-3 py-1.5 text-xs",
-      ].join(" ")}
-    >
-      <MessageSquare className="h-3.5 w-3.5 shrink-0" aria-hidden={true} />
-      Vagtchat
-    </Link>
-  ) : null;
+  const actionRowNode =
+    showChatLink || onOpenChecklist ? (
+      <div className={compact ? "mt-1.5 flex flex-col gap-1" : "mt-2.5 flex flex-wrap gap-2"}>
+        {showChatLink && (
+          <Link
+            to={`/chat?shiftId=${shift.id}`}
+            className={[
+              "inline-flex items-center justify-center gap-1.5 rounded-lg border border-brand-200 bg-brand-50/70 font-semibold text-brand-900 transition hover:bg-brand-100",
+              compact
+                ? "min-h-[36px] w-full px-2 py-1 text-[11px]"
+                : "min-h-[40px] px-3 py-1.5 text-xs",
+            ].join(" ")}
+          >
+            <MessageSquare className="h-3.5 w-3.5 shrink-0" aria-hidden={true} />
+            Vagtchat
+          </Link>
+        )}
+        {onOpenChecklist && (
+          <button
+            type="button"
+            onClick={() => onOpenChecklist(shift)}
+            className={[
+              "inline-flex items-center justify-center gap-1.5 rounded-lg border border-emerald-200 bg-emerald-50/70 font-semibold text-emerald-950 transition hover:bg-emerald-100",
+              compact
+                ? "min-h-[36px] w-full px-2 py-1 text-[11px]"
+                : "min-h-[40px] px-3 py-1.5 text-xs",
+            ].join(" ")}
+          >
+            <ClipboardCheck className="h-3.5 w-3.5 shrink-0" aria-hidden={true} />
+            Tjekliste &amp; noter
+          </button>
+        )}
+      </div>
+    ) : null;
 
   const content = (
     <div
@@ -188,7 +211,7 @@ export function ShiftCard({
         </p>
       )}
 
-      {!onClick && chatLinkNode}
+      {!onClick && actionRowNode}
     </div>
   );
 
@@ -202,7 +225,7 @@ export function ShiftCard({
         >
           {content}
         </button>
-        {chatLinkNode}
+        {actionRowNode}
       </div>
     );
   }

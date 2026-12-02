@@ -13,6 +13,7 @@ from psycopg_pool import ConnectionPool, PoolClosed, PoolTimeout
 from bodyshift.data.db import DataError, translate_db_error
 from bodyshift.data.repositories.announcement_repo import AnnouncementRepository
 from bodyshift.data.repositories.chat_repo import ChatRepository
+from bodyshift.data.repositories.checklist_repo import ChecklistRepository
 from bodyshift.data.repositories.employee_repo import EmployeeRepository
 from bodyshift.data.repositories.notification_repo import NotificationRepository
 from bodyshift.data.repositories.planning_repo import PlanningRepository
@@ -46,6 +47,7 @@ class UnitOfWork:
         self._announcements: AnnouncementRepository | None = None
         self._time_entries: TimeEntryRepository | None = None
         self._templates: TemplateRepository | None = None
+        self._checklists: ChecklistRepository | None = None
 
     @property
     def conn(self) -> psycopg.Connection[Any]:
@@ -125,6 +127,12 @@ class UnitOfWork:
             raise RuntimeError("UnitOfWork must be used as an active context manager.")
         return self._templates
 
+    @property
+    def checklists(self) -> ChecklistRepository:
+        if self._checklists is None:
+            raise RuntimeError("UnitOfWork must be used as an active context manager.")
+        return self._checklists
+
     def __enter__(self) -> UnitOfWork:
         if self._stack is not None:
             raise RuntimeError("UnitOfWork is already active and cannot be re-entered.")
@@ -167,6 +175,7 @@ class UnitOfWork:
         self._announcements = AnnouncementRepository(_bound_conn)
         self._time_entries = TimeEntryRepository(_bound_conn)
         self._templates = TemplateRepository(_bound_conn)
+        self._checklists = ChecklistRepository(_bound_conn)
         return self
 
     def __exit__(
@@ -191,6 +200,7 @@ class UnitOfWork:
         self._announcements = None
         self._time_entries = None
         self._templates = None
+        self._checklists = None
         if stack is None:
             return False
         try:

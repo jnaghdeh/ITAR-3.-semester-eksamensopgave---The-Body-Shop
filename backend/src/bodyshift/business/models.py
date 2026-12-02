@@ -602,3 +602,38 @@ class PayrollExportData:
     total_gross_dkk: Decimal
     exported_at: datetime
     was_already_exported: bool
+
+
+@dataclass(frozen=True, slots=True)
+class ChecklistTemplateItem:
+    """Ordered Danish checklist template item bound to a shift type (`US-17`, FR-028)."""
+
+    id: UUID
+    shift_type_id: UUID
+    item_text_da: str
+    sort_order: int
+
+
+@dataclass(frozen=True, slots=True)
+class ChecklistItemStatus:
+    """Shift-level checklist item paired with live completion metadata (`US-17`, FR-028)."""
+
+    checklist_item_id: UUID
+    item_text_da: str
+    sort_order: int
+    is_completed: bool
+    completed_by_name: str | None = None
+    completed_at: datetime | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class HandoverNoteItem:
+    """Timestamped shift handover note for the same day and next open business day (`US-17`)."""
+
+    id: UUID
+    shift_id: UUID
+    local_date: date
+    author_id: UUID
+    author_name: str
+    note_body: str
+    created_at: datetime

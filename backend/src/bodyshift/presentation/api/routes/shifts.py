@@ -12,17 +12,30 @@ from fastapi import APIRouter, Depends, Response, status
 
 from bodyshift.business.models import (
     AuthenticatedUser,
+    ChecklistItemStatus,
+    ChecklistTemplateItem,
+    HandoverNoteItem,
     OverrideRequestData,
     ShiftChangeConfirmationItem,
 )
+from bodyshift.business.services.checklist_service import ChecklistService
 from bodyshift.business.services.schedule_service import ScheduleService
 from bodyshift.business.services.swap_service import SwapService
 from bodyshift.presentation.api.routes.schedules import to_shift_dto
 from bodyshift.presentation.deps import (
+    get_checklist_service,
     get_schedule_service,
     get_swap_service,
     require_active_password,
     require_manager,
+)
+from bodyshift.presentation.schemas.checklists import (
+    ChecklistItemStatusRead,
+    ChecklistTemplateItemRead,
+    ChecklistTemplateReplaceRequest,
+    ChecklistToggleRequest,
+    HandoverNoteCreate,
+    HandoverNoteRead,
 )
 from bodyshift.presentation.schemas.common import (
     CompetencyEnum,
@@ -43,6 +56,39 @@ from bodyshift.presentation.schemas.swaps import EligibleColleagueRead, OpenShif
 
 router = APIRouter(prefix="/shifts", tags=["shifts"])
 confirmations_router = APIRouter(prefix="/shift-change-confirmations", tags=["shifts"])
+shift_types_router = APIRouter(prefix="/shift-types", tags=["shifts"])
+
+
+def _to_checklist_template_dto(item: ChecklistTemplateItem) -> ChecklistTemplateItemRead:
+    return ChecklistTemplateItemRead(
+        id=item.id,
+        shift_type_id=item.shift_type_id,
+        item_text_da=item.item_text_da,
+        sort_order=item.sort_order,
+    )
+
+
+def _to_checklist_status_dto(item: ChecklistItemStatus) -> ChecklistItemStatusRead:
+    return ChecklistItemStatusRead(
+        checklist_item_id=item.checklist_item_id,
+        item_text_da=item.item_text_da,
+        sort_order=item.sort_order,
+        is_completed=item.is_completed,
+        completed_by_name=item.completed_by_name,
+        completed_at=item.completed_at,
+    )
+
+
+def _to_handover_note_dto(item: HandoverNoteItem) -> HandoverNoteRead:
+    return HandoverNoteRead(
+        id=item.id,
+        shift_id=item.shift_id,
+        local_date=item.local_date,
+        author_id=item.author_id,
+        author_name=item.author_name,
+        note_body=item.note_body,
+        created_at=item.created_at,
+    )
 
 
 def _to_confirmation_dto(
@@ -285,3 +331,146 @@ def respond_to_shift_change_confirmation(
         note=payload.note,
     )
     return _to_confirmation_dto(updated)
+
+
+@shift_types_router.get(
+    "/{shift_type_id}/checklist-templates",
+    response_model=list[ChecklistTemplateItemRead],
+    summary="List checklist template items for a shift type (US-17 — Wave 3, FR-028)",
+    responses={
+        401: {"model": ErrorResponse, "description": "Unauthorized"},
+        403: {"model": ErrorResponse, "description": "Password change required"},
+        404: {"model": ErrorResponse, "description": "Shift type not found"},
+        422: {"model": ErrorResponse, "description": "Validation error"},
+    },
+)
+def list_checklist_templates(
+    shift_type_id: UUID,
+    current_user: AuthenticatedUser = Depends(require_active_password),
+    service: ChecklistService = Depends(get_checklist_service),
+) -> list[ChecklistTemplateItemRead]:
+    items = service.list_checklist_templates(current_user, shift_type_id)
+    return [_to_checklist_template_dto(item) for item in items]
+
+
+@shift_types_router.put(
+    "/{shift_type_id}/checklist-templates",
+    response_model=list[ChecklistTemplateItemRead],
+    summary=(
+        "Define or modify checklist template items for a shift type "
+        "(Butikschef only, US-17 — Wave 3, FR-028)"
+    ),
+    responses={
+        401: {"model": ErrorResponse, "description": "Unauthorized"},
+        403: {"model": ErrorResponse, "description": "Forbidden (requires Butikschef)"},
+        404: {"model": ErrorResponse, "description": "Shift type not found"},
+        422: {"model": ErrorResponse, "description": "Validation error"},
+    },
+)
+def replace_checklist_templates(
+    shift_type_id: UUID,
+    payload: ChecklistTemplateReplaceRequest,
+    manager: AuthenticatedUser = Depends(require_manager),
+    service: ChecklistService = Depends(get_checklist_service),
+) -> list[ChecklistTemplateItemRead]:
+    items = service.replace_checklist_templates(
+        manager,
+        shift_type_id,
+        [(item.item_text_da, item.sort_order) for item in payload.items],
+    )
+    return [_to_checklist_template_dto(item) for item in items]
+
+
+@router.get(
+    "/{shift_id}/checklist",
+    response_model=list[ChecklistItemStatusRead],
+    summary="View shift-type checklist items and completion status (US-17 — Wave 3)",
+    responses={
+        401: {"model": ErrorResponse, "description": "Unauthorized"},
+        403: {"model": ErrorResponse, "description": "Forbidden"},
+        404: {"model": ErrorResponse, "description": "Shift not found"},
+        422: {"model": ErrorResponse, "description": "Validation error"},
+    },
+)
+def get_shift_checklist(
+    shift_id: UUID,
+    current_user: AuthenticatedUser = Depends(require_active_password),
+    service: ChecklistService = Depends(get_checklist_service),
+) -> list[ChecklistItemStatusRead]:
+    items = service.get_shift_checklist(current_user, shift_id)
+    return [_to_checklist_status_dto(item) for item in items]
+
+
+@router.post(
+    "/{shift_id}/checklist",
+    response_model=list[ChecklistItemStatusRead],
+    summary="Toggle checklist item completion on shift (US-17 — Wave 3)",
+    responses={
+        401: {"model": ErrorResponse, "description": "Unauthorized"},
+        403: {"model": ErrorResponse, "description": "Forbidden"},
+        404: {"model": ErrorResponse, "description": "Shift or checklist item not found"},
+        422: {"model": ErrorResponse, "description": "Validation error"},
+    },
+)
+def toggle_shift_checklist(
+    shift_id: UUID,
+    payload: ChecklistToggleRequest,
+    current_user: AuthenticatedUser = Depends(require_active_password),
+    service: ChecklistService = Depends(get_checklist_service),
+) -> list[ChecklistItemStatusRead]:
+    items = service.toggle_shift_checklist_item(
+        current_user,
+        shift_id,
+        checklist_item_id=payload.checklist_item_id,
+        completed=payload.completed,
+    )
+    return [_to_checklist_status_dto(item) for item in items]
+
+
+@router.get(
+    "/{shift_id}/handover-notes",
+    response_model=list[HandoverNoteRead],
+    summary=(
+        "Read handover notes for shift / business day and next open business day "
+        "(US-17 — Wave 3)"
+    ),
+    responses={
+        401: {"model": ErrorResponse, "description": "Unauthorized"},
+        403: {"model": ErrorResponse, "description": "Forbidden"},
+        404: {"model": ErrorResponse, "description": "Shift not found"},
+        422: {"model": ErrorResponse, "description": "Validation error"},
+    },
+)
+def list_shift_handover_notes(
+    shift_id: UUID,
+    current_user: AuthenticatedUser = Depends(require_active_password),
+    service: ChecklistService = Depends(get_checklist_service),
+) -> list[HandoverNoteRead]:
+    notes = service.list_handover_notes(current_user, shift_id)
+    return [_to_handover_note_dto(note) for note in notes]
+
+
+@router.post(
+    "/{shift_id}/handover-notes",
+    response_model=HandoverNoteRead,
+    status_code=status.HTTP_201_CREATED,
+    summary="Add handover note for next shift crew (US-17 — Wave 3)",
+    responses={
+        401: {"model": ErrorResponse, "description": "Unauthorized"},
+        403: {"model": ErrorResponse, "description": "Forbidden"},
+        404: {"model": ErrorResponse, "description": "Shift not found"},
+        422: {"model": ErrorResponse, "description": "Validation error"},
+    },
+)
+def create_shift_handover_note(
+    shift_id: UUID,
+    payload: HandoverNoteCreate,
+    current_user: AuthenticatedUser = Depends(require_active_password),
+    service: ChecklistService = Depends(get_checklist_service),
+) -> HandoverNoteRead:
+    created = service.create_handover_note(
+        current_user,
+        shift_id,
+        note_body=payload.note_body,
+    )
+    return _to_handover_note_dto(created)

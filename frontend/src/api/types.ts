@@ -731,3 +731,51 @@ export interface PayrollExportBlockedError {
   detail: string;
   blocking_entries: PayrollBlockingEntry[];
 }
+
+// =============================================================================
+// Shift Checklists & Handover Notes (US-17, Wave 3, FR-028)
+// =============================================================================
+
+export interface ChecklistTemplateItemInput {
+  item_text_da: string;
+  sort_order: number;
+}
+
+export interface ChecklistTemplateItemRead {
+  id: string;
+  shift_type_id: string;
+  item_text_da: string;
+  sort_order: number;
+}
+
+export interface ChecklistTemplateReplaceRequest {
+  items: ChecklistTemplateItemInput[];
+}
+
+export interface ChecklistItemStatusRead {
+  checklist_item_id: string;
+  item_text_da: string;
+  sort_order: number;
+  is_completed: boolean;
+  completed_by_name: string | null;
+  completed_at: string | null;
+}
+
+export interface ChecklistToggleRequest {
+  checklist_item_id: string;
+  completed: boolean;
+}
+
+export interface HandoverNoteCreate {
+  note_body: string;
+}
+
+export interface HandoverNoteRead {
+  id: string;
+  shift_id: string;
+  local_date: string;
+  author_id: string;
+  author_name: string;
+  note_body: string;
+  created_at: string;
+}

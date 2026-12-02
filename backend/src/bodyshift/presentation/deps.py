@@ -23,6 +23,7 @@ from bodyshift.business.models import AuthenticatedUser
 from bodyshift.business.services.announcement_service import AnnouncementService
 from bodyshift.business.services.auth_service import AuthService
 from bodyshift.business.services.chat_service import ChatService
+from bodyshift.business.services.checklist_service import ChecklistService
 from bodyshift.business.services.employee_service import EmployeeService
 from bodyshift.business.services.health_service import HealthService
 from bodyshift.business.services.notification_service import NotificationService
@@ -120,6 +121,11 @@ def get_payroll_service(request: Request) -> PayrollService:
 def get_template_service(request: Request) -> TemplateService:
     """Return TemplateService wired in the composition root."""
     return request.app.state.template_service  # type: ignore[no-any-return]
+
+
+def get_checklist_service(request: Request) -> ChecklistService:
+    """Return ChecklistService wired in the composition root."""
+    return request.app.state.checklist_service  # type: ignore[no-any-return]
 
 
 def get_session_validator(request: Request) -> SessionValidator:

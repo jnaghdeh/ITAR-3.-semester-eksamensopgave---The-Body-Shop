@@ -22,20 +22,9 @@ from bodyshift.main import app
 
 HTTP_METHODS = frozenset({"get", "post", "put", "patch", "delete"})
 
-# Endpoints intentionally scheduled for Wave 2 (US-08, US-09) and Wave 3 (US-17).
-# Once implemented in Waves 2-3, they automatically enter COMMON_OPS parity verification;
-# any Wave 1A/1B/1C endpoint missing from live `app.openapi()` fails immediately.
-DEFERRED_WAVE2_WAVE3_OPERATIONS: frozenset[tuple[str, str]] = frozenset(
-    {
-        # Wave 3: US-17 (Shift checklists & handover notes)
-        ("/shift-types/{shift_type_id}/checklist-templates", "get"),
-        ("/shift-types/{shift_type_id}/checklist-templates", "put"),
-        ("/shifts/{shift_id}/checklist", "get"),
-        ("/shifts/{shift_id}/checklist", "post"),
-        ("/shifts/{shift_id}/handover-notes", "get"),
-        ("/shifts/{shift_id}/handover-notes", "post"),
-    }
-)
+# All Wave 1, Wave 2 (US-08, US-09) and Wave 3 (US-17) operations are now implemented
+# and verified 100% live against `specs/001-bodyshift-mvp/contracts/openapi.yaml`.
+DEFERRED_WAVE2_WAVE3_OPERATIONS: frozenset[tuple[str, str]] = frozenset()
 
 
 def _find_openapi_yaml_path() -> Path:

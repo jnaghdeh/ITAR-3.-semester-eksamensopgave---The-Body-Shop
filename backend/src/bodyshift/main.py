@@ -17,6 +17,7 @@ from fastapi import FastAPI
 from bodyshift.business.services.announcement_service import AnnouncementService
 from bodyshift.business.services.auth_service import AuthService
 from bodyshift.business.services.chat_service import ChatService
+from bodyshift.business.services.checklist_service import ChecklistService
 from bodyshift.business.services.employee_service import EmployeeService
 from bodyshift.business.services.health_service import HealthService
 from bodyshift.business.services.notification_service import NotificationService
@@ -147,6 +148,7 @@ def wire_application_services(
         uow_factory,
         store_timezone=settings.store_timezone,
     )
+    app.state.checklist_service = ChecklistService(uow_factory)
 
 
 def create_app(
@@ -236,6 +238,7 @@ def create_app(
     application.include_router(schedules_routes.router, prefix=API_V1_PREFIX)
     application.include_router(shifts_routes.router, prefix=API_V1_PREFIX)
     application.include_router(shifts_routes.confirmations_router, prefix=API_V1_PREFIX)
+    application.include_router(shifts_routes.shift_types_router, prefix=API_V1_PREFIX)
     application.include_router(swaps_routes.router, prefix=API_V1_PREFIX)
     application.include_router(sick_reports_routes.router, prefix=API_V1_PREFIX)
     application.include_router(chat_routes.router, prefix=API_V1_PREFIX)
