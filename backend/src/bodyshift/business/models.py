@@ -307,3 +307,12 @@ class ShiftChangeConfirmationItem:
     employee_note: str | None
     responded_at: datetime | None
     created_at: datetime
+
+
+@dataclass(frozen=True, slots=True)
+class CalendarTokenData:
+    """Personal revocable `.ics` calendar subscription token (US-07, FR-015)."""
+
+    calendar_token: str
+    subscription_path: str
+    download_path: str

@@ -429,6 +429,27 @@ class EmployeeRepository:
 
         return run_db_operation(_exec)
 
+    def get_by_calendar_token(self, calendar_token: str) -> EmployeeRecord | None:
+        """Look up an active employee by their private `.ics` calendar token."""
+        token = calendar_token.strip()
+        if not token:
+            return None
+
+        def _exec() -> EmployeeRecord | None:
+            with self._conn.cursor() as cur:
+                cur.execute(
+                    f"""
+                    {_SELECT_EMPLOYEE_WITH_COMPETENCIES}
+                    WHERE e.calendar_token = %s AND e.is_active = TRUE
+                    GROUP BY e.id
+                    """,
+                    (token,),
+                )
+                row = cur.fetchone()
+                return _row_to_employee(row) if row is not None else None
+
+        return run_db_operation(_exec)
+
     def update_calendar_token(
         self,
         employee_id: UUID,

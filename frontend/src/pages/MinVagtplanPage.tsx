@@ -1,0 +1,1067 @@
+/**
+ * Mobile-first "Min vagtplan" page (T063, US-07, FR-012, FR-013, FR-014, FR-015).
+ *
+ * Features:
+ * - Upcoming / All / Past published shifts with colour-coded + icon + Danish shift type badge,
+ *   start–end times in `Europe/Copenhagen`, break duration, net hours, and overlapping co-workers
+ *   (GDPR-safe: zero colleague phone numbers, emails, or wages).
+ * - Pending "Afventer accept" shift-change confirmation banners (`EMERGENCY_OVERRIDE` and
+ *   `SHORT_NOTICE_EDIT` < 4 weeks) with optional note and *Accepter* / *Afvis* actions.
+ * - Calendar-sync modal with copyable Apple/Google `.ics` subscription URL, direct `.ics`
+ *   download, and secret link rotation (immediately invalidating prior URL).
+ * - Automatic real-time refresh via `/ws` on `schedule.published`, `shift.updated`, and `swap.updated`.
+ * - Responsive down to 375px width with zero horizontal scrolling and `>= 44x44px` touch targets.
+ */
+
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Link } from "react-router-dom";
+import {
+  AlertTriangle,
+  Calendar,
+  CalendarCheck2,
+  CalendarPlus,
+  Check,
+  CheckCircle2,
+  Clock,
+  Coffee,
+  Copy,
+  Download,
+  Hourglass,
+  KeyRound,
+  Moon,
+  Package,
+  RefreshCw,
+  RotateCw,
+  ShieldAlert,
+  ShieldCheck,
+  Sprout,
+  Sun,
+  Sunrise,
+  Users,
+  X,
+  XCircle,
+} from "lucide-react";
+import {
+  ApiError,
+  fetchCalendarToken,
+  fetchMyShifts,
+  fetchShiftChangeConfirmations,
+  respondToShiftChangeConfirmation,
+  rotateCalendarToken,
+} from "../api/client";
+import type {
+  CalendarTokenResponse,
+  Competency,
+  ShiftChangeConfirmationRead,
+  ShiftChangeDecision,
+  ShiftRead,
+} from "../api/types";
+import { formatShiftTimeDa } from "../components/ShiftCard";
+import { useAuth } from "../context/AuthContext";
+import { useNotifications } from "../context/NotificationContext";
+
+type ShiftFilter = "UPCOMING" | "ALL" | "PAST";
+
+function getTodayCopenhagenIso(): string {
+  const parts = new Intl.DateTimeFormat("en-CA", {
+    timeZone: "Europe/Copenhagen",
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+  }).formatToParts(new Date());
+  const y = parts.find((p) => p.type === "year")?.value ?? "2026";
+  const m = parts.find((p) => p.type === "month")?.value ?? "01";
+  const d = parts.find((p) => p.type === "day")?.value ?? "01";
+  return `${y}-${m}-${d}`;
+}
+
+function addDaysIso(isoDate: string, delta: number): string {
+  const [y, m, d] = isoDate.split("-").map(Number);
+  const dt = new Date(Date.UTC(y, m - 1, d + delta));
+  return dt.toISOString().slice(0, 10);
+}
+
+function formatLongDateDa(localDate: string): string {
+  try {
+    const [y, m, d] = localDate.split("-").map(Number);
+    const formatted = new Intl.DateTimeFormat("da-DK", {
+      weekday: "long",
+      day: "numeric",
+      month: "short",
+      year: "numeric",
+    }).format(new Date(y, m - 1, d));
+    return formatted.charAt(0).toUpperCase() + formatted.slice(1);
+  } catch {
+    return localDate;
+  }
+}
+
+function formatDateTimeRangeDa(startsIso: string, endsIso: string): string {
+  try {
+    const datePart = new Intl.DateTimeFormat("da-DK", {
+      timeZone: "Europe/Copenhagen",
+      day: "2-digit",
+      month: "short",
+      year: "numeric",
+    }).format(new Date(startsIso));
+    return `${datePart} · ${formatShiftTimeDa(startsIso)}–${formatShiftTimeDa(endsIso)}`;
+  } catch {
+    return "";
+  }
+}
+
+function computeNetHours(shift: ShiftRead): number {
+  const grossMinutes = Math.max(
+    0,
+    (new Date(shift.ends_at).getTime() - new Date(shift.starts_at).getTime()) /
+      60000
+  );
+  return Math.max(0, (grossMinutes - shift.break_minutes) / 60);
+}
+
+function formatHoursDa(hours: number): string {
+  return `${hours.toFixed(1).replace(".", ",")} t`;
+}
+
+function ShiftTypeIcon({ code }: { code: string }) {
+  switch (code) {
+    case "AABNEVAGT":
+      return <Sunrise className="h-3.5 w-3.5 shrink-0" aria-hidden={true} />;
+    case "LUKKEVAGT":
+      return <Moon className="h-3.5 w-3.5 shrink-0" aria-hidden={true} />;
+    case "VAREOPFYLDNING":
+      return <Package className="h-3.5 w-3.5 shrink-0" aria-hidden={true} />;
+    case "MELLEMVAGT":
+    default:
+      return <Sun className="h-3.5 w-3.5 shrink-0" aria-hidden={true} />;
+  }
+}
+
+function competencyMetaDa(comp: Competency): {
+  label: string;
+  Icon: typeof KeyRound;
+} {
+  switch (comp) {
+    case "AABNE_LUKKEANSVARLIG":
+      return { label: "Nøglebærer", Icon: KeyRound };
+    case "ERFAREN":
+      return { label: "Erfaren", Icon: ShieldCheck };
+    case "NYANSAT":
+      return { label: "Nyansat", Icon: Sprout };
+  }
+}
+
+export function MinVagtplanPage() {
+  const { user } = useAuth();
+  const { pushToast, subscribeWsEvent } = useNotifications();
+
+  const [shifts, setShifts] = useState<ShiftRead[]>([]);
+  const [confirmations, setConfirmations] = useState<
+    ShiftChangeConfirmationRead[]
+  >([]);
+  const [isLoading, setIsLoading] = useState(true);
+  const [isRefreshing, setIsRefreshing] = useState(false);
+  const [errorDa, setErrorDa] = useState<string | null>(null);
+  const [filter, setFilter] = useState<ShiftFilter>("UPCOMING");
+
+  // Pending shift-change confirmation response state
+  const [noteByConfId, setNoteByConfId] = useState<Record<string, string>>({});
+  const [submittingConfId, setSubmittingConfId] = useState<string | null>(null);
+
+  // Calendar-sync modal state
+  const [calendarModalOpen, setCalendarModalOpen] = useState(false);
+  const [calendarData, setCalendarData] =
+    useState<CalendarTokenResponse | null>(null);
+  const [calendarLoading, setCalendarLoading] = useState(false);
+  const [calendarErrorDa, setCalendarErrorDa] = useState<string | null>(null);
+  const [copiedLink, setCopiedLink] = useState(false);
+  const [confirmRotate, setConfirmRotate] = useState(false);
+  const [isRotating, setIsRotating] = useState(false);
+  const urlInputRef = useRef<HTMLInputElement | null>(null);
+
+  const loadData = useCallback(async (opts?: { silent?: boolean }) => {
+    const silent = Boolean(opts?.silent);
+    if (silent) {
+      setIsRefreshing(true);
+    } else {
+      setIsLoading(true);
+    }
+    setErrorDa(null);
+
+    try {
+      const [myShifts, myConfs] = await Promise.all([
+        fetchMyShifts(),
+        fetchShiftChangeConfirmations(),
+      ]);
+      setShifts(myShifts);
+      setConfirmations(myConfs);
+    } catch (err) {
+      if (err instanceof ApiError) {
+        setErrorDa(err.detail);
+      } else {
+        setErrorDa("Kunne ikke hente din vagtplan. Prøv igen om et øjeblik.");
+      }
+    } finally {
+      setIsLoading(false);
+      setIsRefreshing(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    void loadData();
+  }, [loadData]);
+
+  // Real-time refresh when schedule is published or shifts/swaps update
+  useEffect(() => {
+    return subscribeWsEvent((envelope) => {
+      if (
+        envelope.event === "schedule.published" ||
+        envelope.event === "shift.updated" ||
+        envelope.event === "swap.updated"
+      ) {
+        void loadData({ silent: true });
+      }
+    });
+  }, [subscribeWsEvent, loadData]);
+
+  // Escape dismissal for calendar modal
+  useEffect(() => {
+    if (!calendarModalOpen) {
+      return;
+    }
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        event.preventDefault();
+        setCalendarModalOpen(false);
+        setConfirmRotate(false);
+      }
+    };
+    document.addEventListener("keydown", handleKeyDown);
+    return () => {
+      document.removeEventListener("keydown", handleKeyDown);
+    };
+  }, [calendarModalOpen]);
+
+  const openCalendarModal = async () => {
+    setCalendarModalOpen(true);
+    setConfirmRotate(false);
+    setCopiedLink(false);
+    setCalendarErrorDa(null);
+    setCalendarLoading(true);
+    try {
+      const tokenResp = await fetchCalendarToken();
+      setCalendarData(tokenResp);
+    } catch (err) {
+      setCalendarErrorDa(
+        err instanceof ApiError
+          ? err.detail
+          : "Kunne ikke hente kalenderlinket. Prøv igen om et øjeblik."
+      );
+    } finally {
+      setCalendarLoading(false);
+    }
+  };
+
+  const handleCopySubscriptionUrl = async () => {
+    if (!calendarData) {
+      return;
+    }
+    const url = calendarData.subscription_url;
+    try {
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        await navigator.clipboard.writeText(url);
+      } else if (urlInputRef.current) {
+        urlInputRef.current.focus();
+        urlInputRef.current.select();
+        document.execCommand("copy");
+      }
+      setCopiedLink(true);
+      pushToast({
+        titleDa: "Kalenderlink kopieret",
+        bodyDa:
+          "Indsæt linket i Apple Kalender eller Google Kalender for automatisk synkronisering.",
+        linkPath: null,
+        variant: "success",
+      });
+      setTimeout(() => setCopiedLink(false), 3000);
+    } catch {
+      if (urlInputRef.current) {
+        urlInputRef.current.focus();
+        urlInputRef.current.select();
+      }
+      pushToast({
+        titleDa: "Kopiér linket manuelt",
+        bodyDa: "Linket er markeret i feltet – tryk Kopiér for at gemme det.",
+        linkPath: null,
+        variant: "info",
+      });
+    }
+  };
+
+  const handleRotateToken = async () => {
+    setIsRotating(true);
+    setCalendarErrorDa(null);
+    try {
+      const rotated = await rotateCalendarToken();
+      setCalendarData(rotated);
+      setConfirmRotate(false);
+      setCopiedLink(false);
+      pushToast({
+        titleDa: "Nyt kalenderlink genereret",
+        bodyDa:
+          "Dit gamle kalenderlink er nu spærret (404). Tilføj det nye link i din kalender-app.",
+        linkPath: null,
+        variant: "success",
+      });
+    } catch (err) {
+      setCalendarErrorDa(
+        err instanceof ApiError
+          ? err.detail
+          : "Kunne ikke generere et nyt kalenderlink."
+      );
+    } finally {
+      setIsRotating(false);
+    }
+  };
+
+  const handleConfirmationDecision = async (
+    conf: ShiftChangeConfirmationRead,
+    decision: ShiftChangeDecision
+  ) => {
+    setSubmittingConfId(conf.id);
+    try {
+      const note = (noteByConfId[conf.id] ?? "").trim();
+      await respondToShiftChangeConfirmation(conf.id, {
+        decision,
+        note: note || null,
+      });
+      setNoteByConfId((prev) => {
+        const next = { ...prev };
+        delete next[conf.id];
+        return next;
+      });
+      pushToast({
+        titleDa:
+          decision === "ACCEPTER"
+            ? "Vagtændring accepteret"
+            : "Vagtændring afvist",
+        bodyDa:
+          decision === "ACCEPTER"
+            ? "Butikschefen er blevet underrettet om din accept."
+            : conf.reason_type === "SHORT_NOTICE_EDIT"
+              ? "Vagten er tilbageført og butikschefen er underrettet."
+              : "Du er taget af vagten, og butikschefen er blevet underrettet.",
+        linkPath: null,
+        variant: decision === "ACCEPTER" ? "success" : "warning",
+      });
+      await loadData({ silent: true });
+    } catch (err) {
+      pushToast({
+        titleDa: "Kunne ikke gemme dit svar",
+        bodyDa:
+          err instanceof ApiError
+            ? err.detail
+            : "Prøv igen om et øjeblik.",
+        linkPath: null,
+        variant: "error",
+      });
+    } finally {
+      setSubmittingConfId(null);
+    }
+  };
+
+  const nowMs = Date.now();
+  const todayIso = getTodayCopenhagenIso();
+  const tomorrowIso = addDaysIso(todayIso, 1);
+
+  const shiftsById = useMemo(
+    () => new Map(shifts.map((s) => [s.id, s])),
+    [shifts]
+  );
+
+  const pendingConfirmations = useMemo(
+    () =>
+      confirmations.filter(
+        (c) =>
+          c.status === "AFVENTER_MEDARBEJDER" &&
+          (user ? c.employee_id === user.id : true)
+      ),
+    [confirmations, user]
+  );
+
+  const upcomingShifts = useMemo(
+    () => shifts.filter((s) => new Date(s.ends_at).getTime() >= nowMs),
+    [shifts, nowMs]
+  );
+
+  const pastShifts = useMemo(
+    () =>
+      shifts
+        .filter((s) => new Date(s.ends_at).getTime() < nowMs)
+        .sort(
+          (a, b) =>
+            new Date(b.starts_at).getTime() - new Date(a.starts_at).getTime()
+        ),
+    [shifts, nowMs]
+  );
+
+  const visibleShifts = useMemo(() => {
+    if (filter === "UPCOMING") {
+      return upcomingShifts;
+    }
+    if (filter === "PAST") {
+      return pastShifts;
+    }
+    return shifts;
+  }, [filter, upcomingShifts, pastShifts, shifts]);
+
+  const upcomingNetHours = useMemo(
+    () => upcomingShifts.reduce((acc, s) => acc + computeNetHours(s), 0),
+    [upcomingShifts]
+  );
+
+  const nextShift = upcomingShifts[0] ?? null;
+
+  return (
+    <div className="space-y-5">
+      {/* Top Quick-Switch & Primary Actions */}
+      <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+        <div
+          role="tablist"
+          aria-label="Vagtplanvisning"
+          className="inline-flex w-full rounded-xl border border-stone-200 bg-white p-1 shadow-sm sm:w-auto"
+        >
+          <span
+            role="tab"
+            aria-selected={true}
+            className="flex min-h-[40px] flex-1 items-center justify-center gap-1.5 rounded-lg bg-brand-800 px-3.5 py-2 text-sm font-semibold text-white sm:flex-none"
+          >
+            <Calendar className="h-4 w-4 shrink-0" aria-hidden={true} />
+            Min vagtplan
+          </span>
+          <Link
+            to="/teamoversigt"
+            role="tab"
+            aria-selected={false}
+            className="flex min-h-[40px] flex-1 items-center justify-center gap-1.5 rounded-lg px-3.5 py-2 text-sm font-medium text-stone-600 transition hover:bg-stone-100 hover:text-stone-900 sm:flex-none"
+          >
+            <Users className="h-4 w-4 shrink-0" aria-hidden={true} />
+            Teamoversigt
+          </Link>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={() => void openCalendarModal()}
+            className="inline-flex min-h-[44px] flex-1 items-center justify-center gap-2 rounded-xl bg-brand-800 px-4 py-2 text-sm font-semibold text-white shadow-sm transition hover:bg-brand-900 sm:flex-none"
+          >
+            <CalendarPlus className="h-4 w-4 shrink-0" aria-hidden={true} />
+            Synkronisér kalender
+          </button>
+          <button
+            type="button"
+            onClick={() => void loadData({ silent: true })}
+            disabled={isRefreshing}
+            aria-label="Opdatér vagter"
+            className="inline-flex min-h-[44px] min-w-[44px] items-center justify-center gap-1.5 rounded-xl border border-stone-200 bg-white px-3 py-2 text-sm font-medium text-stone-700 shadow-sm transition hover:bg-stone-50 disabled:opacity-60"
+          >
+            <RefreshCw
+              className={`h-4 w-4 ${isRefreshing ? "animate-spin" : ""}`}
+              aria-hidden={true}
+            />
+            <span className="hidden sm:inline">Opdatér</span>
+          </button>
+        </div>
+      </div>
+
+      {/* Pending Shift-Change Confirmations Banner (FR-012 / FR-013) */}
+      {pendingConfirmations.length > 0 && (
+        <section
+          aria-label="Vagtændringer der afventer din accept"
+          className="space-y-3"
+        >
+          {pendingConfirmations.map((conf) => {
+            const linkedShift = shiftsById.get(conf.shift_id);
+            const isOverride = conf.reason_type === "EMERGENCY_OVERRIDE";
+            const isSubmitting = submittingConfId === conf.id;
+
+            return (
+              <div
+                key={conf.id}
+                role="alert"
+                className="rounded-2xl border-2 border-amber-300 bg-amber-50/90 p-4 shadow-sm"
+              >
+                <div className="flex flex-wrap items-start justify-between gap-2">
+                  <div className="flex items-start gap-2.5">
+                    <ShieldAlert
+                      className="mt-0.5 h-5 w-5 shrink-0 text-amber-800"
+                      aria-hidden={true}
+                    />
+                    <div className="min-w-0">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="inline-flex items-center gap-1 rounded-full bg-amber-200 px-2.5 py-0.5 text-xs font-semibold text-amber-950">
+                          <Hourglass className="h-3 w-3" aria-hidden={true} />
+                          Afventer accept
+                        </span>
+                        <span className="text-xs font-semibold text-amber-900">
+                          {isOverride
+                            ? "Nød-override fra butikschef"
+                            : "Vagtændring med under 4 ugers varsel"}
+                        </span>
+                      </div>
+
+                      <h2 className="mt-1.5 text-sm font-semibold text-stone-900">
+                        {linkedShift
+                          ? `${linkedShift.shift_type_name_da} · ${formatDateTimeRangeDa(conf.new_starts_at, conf.new_ends_at)}`
+                          : formatDateTimeRangeDa(
+                              conf.new_starts_at,
+                              conf.new_ends_at
+                            )}
+                      </h2>
+
+                      {conf.previous_starts_at && conf.previous_ends_at && (
+                        <p className="mt-1 text-xs text-stone-700">
+                          Tidligere tidspunkt:{" "}
+                          <span className="font-medium line-through">
+                            {formatDateTimeRangeDa(
+                              conf.previous_starts_at,
+                              conf.previous_ends_at
+                            )}
+                          </span>
+                        </p>
+                      )}
+
+                      <p className="mt-1 text-xs text-stone-700">
+                        {isOverride
+                          ? "Vagten blev tildelt via nød-override. Hvis du afviser, fjernes du automatisk fra vagten, og butikschefen får besked."
+                          : "Tidspunktet blev ændret med under 4 ugers varsel. Hvis du afviser, tilbageføres vagten automatisk til det oprindelige tidspunkt."}
+                      </p>
+                    </div>
+                  </div>
+                </div>
+
+                <div className="mt-3 space-y-2.5">
+                  <label className="block">
+                    <span className="sr-only">
+                      Valgfri kommentar til butikschefen
+                    </span>
+                    <input
+                      type="text"
+                      value={noteByConfId[conf.id] ?? ""}
+                      onChange={(e) =>
+                        setNoteByConfId((prev) => ({
+                          ...prev,
+                          [conf.id]: e.target.value,
+                        }))
+                      }
+                      disabled={isSubmitting}
+                      placeholder="Valgfri kommentar til butikschefen…"
+                      className="min-h-[44px] w-full rounded-xl border border-amber-300 bg-white px-3 py-2 text-sm text-stone-900 placeholder:text-stone-400 focus:border-brand-700 focus:outline-none"
+                    />
+                  </label>
+
+                  <div className="flex flex-col gap-2 sm:flex-row">
+                    <button
+                      type="button"
+                      disabled={isSubmitting}
+                      onClick={() =>
+                        void handleConfirmationDecision(conf, "ACCEPTER")
+                      }
+                      className="inline-flex min-h-[44px] flex-1 items-center justify-center gap-1.5 rounded-xl bg-emerald-700 px-4 py-2 text-sm font-semibold text-white transition hover:bg-emerald-800 disabled:opacity-60"
+                    >
+                      <CheckCircle2 className="h-4 w-4" aria-hidden={true} />
+                      Accepter vagt
+                    </button>
+                    <button
+                      type="button"
+                      disabled={isSubmitting}
+                      onClick={() =>
+                        void handleConfirmationDecision(conf, "AFVIS")
+                      }
+                      className="inline-flex min-h-[44px] flex-1 items-center justify-center gap-1.5 rounded-xl border border-red-300 bg-white px-4 py-2 text-sm font-semibold text-red-700 transition hover:bg-red-50 disabled:opacity-60"
+                    >
+                      <XCircle className="h-4 w-4" aria-hidden={true} />
+                      Afvis ændring
+                    </button>
+                  </div>
+                </div>
+              </div>
+            );
+          })}
+        </section>
+      )}
+
+      {/* Error State */}
+      {errorDa && (
+        <div
+          role="alert"
+          className="flex items-start gap-2.5 rounded-2xl border border-red-200 bg-red-50 p-4 text-sm text-red-900"
+        >
+          <AlertTriangle
+            className="mt-0.5 h-4 w-4 shrink-0 text-red-700"
+            aria-hidden={true}
+          />
+          <div className="min-w-0 flex-1">
+            <p className="font-semibold">Kunne ikke indlæse vagtplanen</p>
+            <p className="mt-0.5 text-xs text-red-800">{errorDa}</p>
+          </div>
+        </div>
+      )}
+
+      {/* Summary KPI Strip */}
+      <section
+        aria-label="Nøgletal for dine kommende vagter"
+        className="grid grid-cols-2 gap-3 sm:grid-cols-3"
+      >
+        <div className="rounded-2xl border border-stone-200 bg-white p-4 shadow-sm">
+          <p className="text-xs font-medium text-stone-500">Kommende vagter</p>
+          <p className="mt-1 text-2xl font-bold text-brand-900">
+            {isLoading ? "…" : upcomingShifts.length}
+          </p>
+        </div>
+        <div className="rounded-2xl border border-stone-200 bg-white p-4 shadow-sm">
+          <p className="text-xs font-medium text-stone-500">
+            Planlagte nettotimer
+          </p>
+          <p className="mt-1 text-2xl font-bold text-brand-900">
+            {isLoading ? "…" : formatHoursDa(upcomingNetHours)}
+          </p>
+        </div>
+        <div className="col-span-2 rounded-2xl border border-stone-200 bg-white p-4 shadow-sm sm:col-span-1">
+          <p className="text-xs font-medium text-stone-500">Næste vagt</p>
+          {isLoading ? (
+            <p className="mt-1 text-sm font-semibold text-stone-500">
+              Indlæser…
+            </p>
+          ) : nextShift ? (
+            <div className="mt-1">
+              <p className="truncate text-sm font-semibold text-stone-900">
+                {nextShift.local_date === todayIso
+                  ? "I dag"
+                  : nextShift.local_date === tomorrowIso
+                    ? "I morgen"
+                    : formatLongDateDa(nextShift.local_date)}
+              </p>
+              <p className="text-xs text-stone-600">
+                {formatShiftTimeDa(nextShift.starts_at)}–
+                {formatShiftTimeDa(nextShift.ends_at)} ·{" "}
+                {nextShift.shift_type_name_da}
+              </p>
+            </div>
+          ) : (
+            <p className="mt-1 text-sm font-medium text-stone-500">
+              Ingen kommende vagt
+            </p>
+          )}
+        </div>
+      </section>
+
+      {/* Filter Bar */}
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="inline-flex rounded-xl border border-stone-200 bg-white p-1 shadow-sm">
+          {(
+            [
+              {
+                key: "UPCOMING",
+                label: `Kommende (${upcomingShifts.length})`,
+              },
+              { key: "ALL", label: `Alle (${shifts.length})` },
+              { key: "PAST", label: `Tidligere (${pastShifts.length})` },
+            ] as const
+          ).map((tab) => (
+            <button
+              key={tab.key}
+              type="button"
+              onClick={() => setFilter(tab.key)}
+              className={[
+                "min-h-[40px] rounded-lg px-3 py-1.5 text-xs font-semibold transition sm:text-sm",
+                filter === tab.key
+                  ? "bg-brand-800 text-white shadow-sm"
+                  : "text-stone-600 hover:bg-stone-100 hover:text-stone-900",
+              ].join(" ")}
+            >
+              {tab.label}
+            </button>
+          ))}
+        </div>
+      </div>
+
+      {/* Shift Cards List */}
+      {isLoading ? (
+        <div className="space-y-3" aria-busy="true">
+          {[1, 2, 3].map((idx) => (
+            <div
+              key={idx}
+              className="h-36 animate-pulse rounded-2xl border border-stone-200 bg-white p-4"
+            />
+          ))}
+        </div>
+      ) : visibleShifts.length === 0 ? (
+        <section className="rounded-2xl border border-dashed border-stone-300 bg-white p-8 text-center shadow-sm">
+          <CalendarCheck2
+            className="mx-auto h-10 w-10 text-stone-400"
+            aria-hidden={true}
+          />
+          <h2 className="mt-3 text-base font-semibold text-stone-900">
+            {filter === "UPCOMING"
+              ? "Du har ingen kommende udgivne vagter"
+              : filter === "PAST"
+                ? "Ingen tidligere udgivne vagter"
+                : "Der er endnu ingen udgivne vagter"}
+          </h2>
+          <p className="mx-auto mt-1 max-w-md text-sm text-stone-600">
+            {filter === "UPCOMING"
+              ? "Dine vagter vises automatisk her, så snart butikschefen udgiver en vagtplan. Vagtplankladder er ikke synlige før udgivelse."
+              : "Når butikschefen udgiver vagtplanen, fremgår alle dine vagter og kolleger her."}
+          </p>
+          {filter === "UPCOMING" && pastShifts.length > 0 && (
+            <button
+              type="button"
+              onClick={() => setFilter("ALL")}
+              className="mt-4 inline-flex min-h-[44px] items-center justify-center rounded-xl border border-stone-300 bg-white px-4 py-2 text-sm font-semibold text-stone-800 hover:bg-stone-50"
+            >
+              Vis alle {shifts.length} udgivne vagter
+            </button>
+          )}
+        </section>
+      ) : (
+        <ul className="space-y-3" aria-label="Mine udgivne vagter">
+          {visibleShifts.map((shift) => {
+            const isToday = shift.local_date === todayIso;
+            const isTomorrow = shift.local_date === tomorrowIso;
+            const netHours = computeNetHours(shift);
+
+            return (
+              <li
+                key={shift.id}
+                style={{ borderLeftColor: shift.color_hex }}
+                className={[
+                  "rounded-2xl border border-stone-200 border-l-4 bg-white p-4 shadow-sm transition",
+                  shift.is_sick_reported ? "bg-purple-50/50" : "",
+                ].join(" ")}
+              >
+                {/* Date + Shift Type Badge */}
+                <div className="flex flex-wrap items-start justify-between gap-2">
+                  <div className="min-w-0">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <h3 className="text-sm font-semibold text-stone-900 sm:text-base">
+                        {formatLongDateDa(shift.local_date)}
+                      </h3>
+                      {isToday && (
+                        <span className="rounded-full bg-brand-100 px-2 py-0.5 text-[11px] font-semibold text-brand-900">
+                          I dag
+                        </span>
+                      )}
+                      {isTomorrow && (
+                        <span className="rounded-full bg-stone-100 px-2 py-0.5 text-[11px] font-semibold text-stone-700">
+                          I morgen
+                        </span>
+                      )}
+                    </div>
+                  </div>
+
+                  <span
+                    style={{
+                      backgroundColor: `${shift.color_hex}1A`,
+                      color: shift.color_hex,
+                    }}
+                    className="inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-semibold"
+                  >
+                    <ShiftTypeIcon code={shift.shift_type_code} />
+                    {shift.shift_type_name_da}
+                  </span>
+                </div>
+
+                {/* Time, Net Duration & Break */}
+                <div className="mt-3 flex flex-wrap items-center gap-x-4 gap-y-1.5 text-sm text-stone-800">
+                  <span className="inline-flex items-center gap-1.5 font-semibold text-stone-950">
+                    <Clock
+                      className="h-4 w-4 text-brand-700"
+                      aria-hidden={true}
+                    />
+                    {formatShiftTimeDa(shift.starts_at)}–
+                    {formatShiftTimeDa(shift.ends_at)}
+                  </span>
+
+                  <span className="text-xs font-medium text-stone-600">
+                    ({formatHoursDa(netHours)} netto)
+                  </span>
+
+                  <span className="inline-flex items-center gap-1 text-xs font-medium text-stone-600">
+                    <Coffee
+                      className="h-3.5 w-3.5 text-stone-500"
+                      aria-hidden={true}
+                    />
+                    Pause:{" "}
+                    {shift.break_minutes > 0
+                      ? `${shift.break_minutes} min.`
+                      : "Ingen pause"}
+                  </span>
+                </div>
+
+                {/* Status Badges */}
+                {(shift.pending_confirmation_id || shift.is_sick_reported) && (
+                  <div className="mt-2.5 flex flex-wrap gap-2">
+                    {shift.pending_confirmation_id && (
+                      <span className="inline-flex items-center gap-1 rounded-full border border-amber-300 bg-amber-50 px-2.5 py-0.5 text-xs font-semibold text-amber-950">
+                        <Hourglass className="h-3 w-3" aria-hidden={true} />
+                        Afventer din accept (se banner øverst)
+                      </span>
+                    )}
+                    {shift.is_sick_reported && (
+                      <span className="inline-flex items-center gap-1 rounded-full border border-purple-300 bg-purple-100 px-2.5 py-0.5 text-xs font-semibold text-purple-900">
+                        <AlertTriangle
+                          className="h-3 w-3"
+                          aria-hidden={true}
+                        />
+                        Sygemeldt
+                      </span>
+                    )}
+                  </div>
+                )}
+
+                {/* Overlapping Co-Workers (GDPR-safe: name + competencies ONLY) */}
+                <div className="mt-3 border-t border-stone-100 pt-3">
+                  <p className="flex items-center gap-1.5 text-xs font-semibold text-stone-600">
+                    <Users className="h-3.5 w-3.5" aria-hidden={true} />
+                    På vagt sammen med:
+                  </p>
+                  {shift.co_workers.length === 0 ? (
+                    <p className="mt-1 text-xs text-stone-500">
+                      Ingen overlappende kolleger registreret på denne vagt.
+                    </p>
+                  ) : (
+                    <div className="mt-2 flex flex-wrap gap-2">
+                      {shift.co_workers.map((colleague) => (
+                        <div
+                          key={colleague.id}
+                          className="inline-flex flex-wrap items-center gap-1.5 rounded-xl border border-stone-200 bg-stone-50 px-2.5 py-1.5 text-xs"
+                        >
+                          <span className="font-semibold text-stone-900">
+                            {colleague.full_name}
+                          </span>
+                          {colleague.competencies.map((comp) => {
+                            const { label, Icon } = competencyMetaDa(comp);
+                            return (
+                              <span
+                                key={comp}
+                                className="inline-flex items-center gap-0.5 rounded-full bg-white px-1.5 py-0.5 text-[10px] font-medium text-stone-600 ring-1 ring-stone-200"
+                              >
+                                <Icon
+                                  className="h-2.5 w-2.5 shrink-0"
+                                  aria-hidden={true}
+                                />
+                                {label}
+                              </span>
+                            );
+                          })}
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+
+                {/* Shift Notes */}
+                {shift.notes && (
+                  <p className="mt-2.5 rounded-xl bg-stone-50 px-3 py-2 text-xs text-stone-700">
+                    <span className="font-semibold text-stone-800">Note: </span>
+                    {shift.notes}
+                  </p>
+                )}
+              </li>
+            );
+          })}
+        </ul>
+      )}
+
+      {/* Calendar Sync Modal (FR-015) */}
+      {calendarModalOpen && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="calendar-sync-title"
+          className="fixed inset-0 z-50 flex items-end justify-center p-0 sm:items-center sm:p-4"
+        >
+          <div
+            className="fixed inset-0 bg-stone-950/50"
+            onClick={() => {
+              setCalendarModalOpen(false);
+              setConfirmRotate(false);
+            }}
+          />
+
+          <div className="relative z-10 max-h-[90vh] w-full max-w-lg overflow-y-auto rounded-t-3xl bg-white p-5 shadow-2xl sm:rounded-3xl sm:p-6">
+            <div className="flex items-start justify-between gap-3">
+              <div>
+                <h2
+                  id="calendar-sync-title"
+                  className="text-lg font-semibold text-brand-900"
+                >
+                  Synkronisér med privat kalender
+                </h2>
+                <p className="mt-0.5 text-xs text-stone-600">
+                  Abonnér på dine vagter i Apple Kalender eller Google Kalender.
+                  Nye, ændrede og byttede vagter opdateres automatisk.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  setCalendarModalOpen(false);
+                  setConfirmRotate(false);
+                }}
+                aria-label="Luk kalendersynkronisering"
+                className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-xl text-stone-500 hover:bg-stone-100"
+              >
+                <X className="h-5 w-5" aria-hidden={true} />
+              </button>
+            </div>
+
+            {calendarLoading ? (
+              <div className="py-10 text-center text-sm text-stone-500">
+                Henter dit personlige kalenderlink…
+              </div>
+            ) : calendarErrorDa ? (
+              <div
+                role="alert"
+                className="mt-4 rounded-xl border border-red-200 bg-red-50 p-3.5 text-xs text-red-900"
+              >
+                {calendarErrorDa}
+              </div>
+            ) : calendarData ? (
+              <div className="mt-4 space-y-4">
+                <div>
+                  <label
+                    htmlFor="ics-subscription-url"
+                    className="block text-xs font-semibold text-stone-700"
+                  >
+                    Dit private abonnementslink (.ics)
+                  </label>
+                  <div className="mt-1.5 flex flex-col gap-2 sm:flex-row">
+                    <input
+                      ref={urlInputRef}
+                      id="ics-subscription-url"
+                      type="text"
+                      readOnly
+                      value={calendarData.subscription_url}
+                      onFocus={(e) => e.currentTarget.select()}
+                      className="min-h-[44px] flex-1 rounded-xl border border-stone-300 bg-stone-50 px-3 py-2 font-mono text-xs text-stone-800"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => void handleCopySubscriptionUrl()}
+                      className="inline-flex min-h-[44px] shrink-0 items-center justify-center gap-1.5 rounded-xl bg-brand-800 px-4 py-2 text-sm font-semibold text-white transition hover:bg-brand-900"
+                    >
+                      {copiedLink ? (
+                        <>
+                          <Check className="h-4 w-4" aria-hidden={true} />
+                          Kopieret
+                        </>
+                      ) : (
+                        <>
+                          <Copy className="h-4 w-4" aria-hidden={true} />
+                          Kopiér link
+                        </>
+                      )}
+                    </button>
+                  </div>
+                </div>
+
+                {/* Direct .ics Download */}
+                <a
+                  href={`/api/v1/calendar/${calendarData.calendar_token}.ics`}
+                  download="bodyshift-vagter.ics"
+                  className="inline-flex min-h-[44px] w-full items-center justify-center gap-2 rounded-xl border border-stone-300 bg-white px-4 py-2 text-sm font-semibold text-stone-800 transition hover:bg-stone-50"
+                >
+                  <Download className="h-4 w-4" aria-hidden={true} />
+                  Download .ics-fil nu
+                </a>
+
+                {/* Setup Instructions */}
+                <div className="space-y-2 rounded-2xl border border-stone-200 bg-stone-50 p-3.5 text-xs text-stone-700">
+                  <p className="font-semibold text-stone-900">
+                    Sådan tilføjer du abonnementet:
+                  </p>
+                  <ul className="list-disc space-y-1 pl-4">
+                    <li>
+                      <strong>Apple Kalender (iPhone):</strong> Indstillinger →
+                      Kalender → Konti → Tilføj konto → Anden → Tilføj
+                      abonnementskalender → indsæt linket.
+                    </li>
+                    <li>
+                      <strong>Google Kalender:</strong> Åbn Google Kalender i
+                      browseren → Andre kalendere (+) → Fra webadresse → indsæt
+                      linket.
+                    </li>
+                  </ul>
+                  <p className="text-[11px] text-stone-500">
+                    Bemærk: Opdateringsfrekvensen i Apple/Google Kalender styres
+                    af din kalenderudbyder. Linket indeholder ingen telefonnumre
+                    eller løndata.
+                  </p>
+                </div>
+
+                {/* Rotate / Revoke Link */}
+                <div className="rounded-2xl border border-amber-200 bg-amber-50/70 p-3.5">
+                  <div className="flex items-start gap-2">
+                    <ShieldAlert
+                      className="mt-0.5 h-4 w-4 shrink-0 text-amber-800"
+                      aria-hidden={true}
+                    />
+                    <div className="min-w-0 flex-1">
+                      <p className="text-xs font-semibold text-amber-950">
+                        Mistanke om delt link?
+                      </p>
+                      <p className="mt-0.5 text-xs text-amber-900">
+                        Du kan når som helst generere et nyt hemmeligt link. Det
+                        gamle link bliver spærret med det samme.
+                      </p>
+
+                      {!confirmRotate ? (
+                        <button
+                          type="button"
+                          onClick={() => setConfirmRotate(true)}
+                          className="mt-2.5 inline-flex min-h-[44px] items-center gap-1.5 rounded-xl border border-amber-400 bg-white px-3.5 py-2 text-xs font-semibold text-amber-950 transition hover:bg-amber-100"
+                        >
+                          <RotateCw
+                            className="h-3.5 w-3.5"
+                            aria-hidden={true}
+                          />
+                          Generér nyt kalenderlink
+                        </button>
+                      ) : (
+                        <div className="mt-2.5 flex flex-wrap items-center gap-2">
+                          <button
+                            type="button"
+                            disabled={isRotating}
+                            onClick={() => void handleRotateToken()}
+                            className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl bg-red-700 px-3.5 py-2 text-xs font-semibold text-white transition hover:bg-red-800 disabled:opacity-60"
+                          >
+                            <RotateCw
+                              className={`h-3.5 w-3.5 ${isRotating ? "animate-spin" : ""}`}
+                              aria-hidden={true}
+                            />
+                            Bekræft nyt link
+                          </button>
+                          <button
+                            type="button"
+                            disabled={isRotating}
+                            onClick={() => setConfirmRotate(false)}
+                            className="inline-flex min-h-[44px] items-center rounded-xl border border-stone-300 bg-white px-3.5 py-2 text-xs font-semibold text-stone-700 hover:bg-stone-50"
+                          >
+                            Annuller
+                          </button>
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                </div>
+              </div>
+            ) : null}
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}

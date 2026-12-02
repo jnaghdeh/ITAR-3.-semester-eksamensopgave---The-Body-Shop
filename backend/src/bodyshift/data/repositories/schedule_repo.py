@@ -287,6 +287,32 @@ class ScheduleRepository:
 
         return run_db_operation(_exec)
 
+    def list_published_shifts_for_employee(
+        self,
+        employee_id: UUID,
+    ) -> list[ShiftRecord]:
+        """Return all published (`UDGIVET`) shifts assigned to `employee_id`, chronological."""
+
+        def _exec() -> list[ShiftRecord]:
+            with self._conn.cursor() as cur:
+                cur.execute(
+                    """
+                    SELECT
+                        s.id, s.schedule_id, s.shift_type_id, s.employee_id, s.local_date,
+                        s.starts_at, s.ends_at, s.break_minutes, s.open_status,
+                        s.is_sick_reported, s.version, s.notes, s.created_at, s.updated_at
+                    FROM shifts s
+                    JOIN schedules sc ON sc.id = s.schedule_id
+                    WHERE s.employee_id = %s
+                      AND sc.status = 'UDGIVET'
+                    ORDER BY s.starts_at ASC, s.id ASC
+                    """,
+                    (employee_id,),
+                )
+                return [_row_to_shift(row) for row in cur.fetchall()]
+
+        return run_db_operation(_exec)
+
     def list_shifts_in_window(
         self,
         window_start: datetime,

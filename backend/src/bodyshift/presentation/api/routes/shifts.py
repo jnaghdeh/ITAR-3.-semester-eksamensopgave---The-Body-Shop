@@ -56,6 +56,22 @@ def _to_confirmation_dto(
     )
 
 
+@router.get(
+    "/mine",
+    response_model=list[ShiftRead],
+    summary="Mobile 'Min vagtplan' returning own published shifts with co-workers on duty (US-07)",
+    responses={
+        401: {"model": ErrorResponse, "description": "Unauthorized"},
+        403: {"model": ErrorResponse, "description": "Password change required"},
+    },
+)
+def get_my_shifts(
+    current_user: AuthenticatedUser = Depends(require_active_password),
+    service: ScheduleService = Depends(get_schedule_service),
+) -> list[ShiftRead]:
+    return [to_shift_dto(shift) for shift in service.get_my_shifts(current_user)]
+
+
 @router.patch(
     "/{shift_id}",
     response_model=ShiftRead,

@@ -29,7 +29,9 @@ import { ChangePasswordPage } from "./pages/ChangePasswordPage";
 import { IndstillingerPage } from "./pages/IndstillingerPage";
 import { LoginPage } from "./pages/LoginPage";
 import { MedarbejderePage } from "./pages/MedarbejderePage";
+import { MinVagtplanPage } from "./pages/MinVagtplanPage";
 import { PlanlaeggerPage } from "./pages/PlanlaeggerPage";
+import { TeamoversigtPage } from "./pages/TeamoversigtPage";
 import { UtilgaengelighedPage } from "./pages/UtilgaengelighedPage";
 
 function LoadingScreen() {
@@ -123,26 +125,8 @@ export default function App() {
               }
             >
               <Route index element={<Navigate to="/min-vagtplan" replace />} />
-              <Route
-                path="/min-vagtplan"
-                element={
-                  <PlaceholderPage
-                    title="Min vagtplan"
-                    description="Dine udgivne vagter, pauser, kolleger på vagt og kalendersynkronisering vises her."
-                    storyRef="US-07"
-                  />
-                }
-              />
-              <Route
-                path="/teamoversigt"
-                element={
-                  <PlaceholderPage
-                    title="Teamoversigt"
-                    description="Den samlede udgivne vagtplan for butikken vises her i realtid."
-                    storyRef="US-07"
-                  />
-                }
-              />
+              <Route path="/min-vagtplan" element={<MinVagtplanPage />} />
+              <Route path="/teamoversigt" element={<TeamoversigtPage />} />
               <Route
                 path="/utilgaengelighed"
                 element={<UtilgaengelighedPage />}

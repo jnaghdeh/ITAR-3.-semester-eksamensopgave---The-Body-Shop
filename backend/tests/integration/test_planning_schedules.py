@@ -1396,4 +1396,305 @@ async def test_us06_short_notice_and_override_confirmations_accept_and_decline_o
         assert any(t.shift_id == UUID(far_freja["id"]) for t in tombstones)
 
 
+# =============================================================================
+# US-07: Mobile "Min vagtplan", GDPR-safe "Teamoversigt" & RFC 5545 .ics Sync (T066)
+# =============================================================================
+
+
+@pytest.mark.asyncio
+async def test_us07_my_shifts_coworkers_and_gdpr_safe_team_overview(
+    async_client: httpx.AsyncClient,
+    manager_client: httpx.AsyncClient,
+    employee_client: httpx.AsyncClient,
+    db_schema: DbHandle,
+) -> None:
+    """US-07: /shifts/mine returns published shifts + GDPR-safe co-workers; team hides wages."""
+    # Unauthenticated caller -> 401
+    assert (await async_client.get("/api/v1/shifts/mine")).status_code == 401
+
+    anna_id = _lookup_employee_id(db_schema, DEMO_EMAILS["anna"])
+    freja_id = _lookup_employee_id(db_schema, DEMO_EMAILS["freja"])
+    jasmina_id = _lookup_employee_id(db_schema, DEMO_EMAILS["jasmina"])
+
+    settings_res = await manager_client.get("/api/v1/store-settings")
+    assert settings_res.status_code == 200
+    shift_types = {st["code"]: st["id"] for st in settings_res.json()["shift_types"]}
+
+    pub_day = _next_open_weekday(40)
+    draft_day = _next_open_weekday(45)
+
+    # Create a KLADDE schedule containing a shift for Freja — must NEVER appear in /shifts/mine
+    draft_sched = (
+        await manager_client.post(
+            "/api/v1/schedules",
+            json={
+                "name": "US07 Kladde Skjult",
+                "start_date": draft_day.isoformat(),
+                "end_date": draft_day.isoformat(),
+            },
+        )
+    ).json()
+    draft_shift = (
+        await manager_client.post(
+            f"/api/v1/schedules/{draft_sched['id']}/shifts",
+            json={
+                "shift_type_id": shift_types["MELLEMVAGT"],
+                "employee_id": str(freja_id),
+                "starts_at": _cph_iso(draft_day, 11, 0),
+                "ends_at": _cph_iso(draft_day, 16, 0),
+                "break_minutes": 0,
+            },
+        )
+    ).json()
+
+    # Create and publish a schedule where Freja overlaps Anna (10-19) and Jasmina (12-18)
+    pub_sched = (
+        await manager_client.post(
+            "/api/v1/schedules",
+            json={
+                "name": "US07 Udgivet Team",
+                "start_date": pub_day.isoformat(),
+                "end_date": pub_day.isoformat(),
+            },
+        )
+    ).json()
+    assert (
+        await manager_client.post(
+            f"/api/v1/schedules/{pub_sched['id']}/shifts",
+            json={
+                "shift_type_id": shift_types["AABNEVAGT"],
+                "employee_id": str(anna_id),
+                "starts_at": _cph_iso(pub_day, 10, 0),
+                "ends_at": _cph_iso(pub_day, 19, 0),
+                "break_minutes": 30,
+            },
+        )
+    ).status_code == 201
+    assert (
+        await manager_client.post(
+            f"/api/v1/schedules/{pub_sched['id']}/shifts",
+            json={
+                "shift_type_id": shift_types["MELLEMVAGT"],
+                "employee_id": str(jasmina_id),
+                "starts_at": _cph_iso(pub_day, 12, 0),
+                "ends_at": _cph_iso(pub_day, 18, 0),
+                "break_minutes": 30,
+            },
+        )
+    ).status_code == 201
+    freja_pub_shift = (
+        await manager_client.post(
+            f"/api/v1/schedules/{pub_sched['id']}/shifts",
+            json={
+                "shift_type_id": shift_types["MELLEMVAGT"],
+                "employee_id": str(freja_id),
+                "starts_at": _cph_iso(pub_day, 11, 0),
+                "ends_at": _cph_iso(pub_day, 16, 0),
+                "break_minutes": 0,
+            },
+        )
+    ).json()
+    assert (
+        await manager_client.post(f"/api/v1/schedules/{pub_sched['id']}/publish")
+    ).status_code == 200
+
+    # Freja calls GET /api/v1/shifts/mine
+    mine_res = await employee_client.get("/api/v1/shifts/mine")
+    assert mine_res.status_code == 200
+    my_shifts = mine_res.json()
+
+    my_ids = {s["id"] for s in my_shifts}
+    assert freja_pub_shift["id"] in my_ids
+    assert draft_shift["id"] not in my_ids
+
+    target = next(s for s in my_shifts if s["id"] == freja_pub_shift["id"])
+    coworker_ids = {c["id"] for c in target["co_workers"]}
+    assert str(anna_id) in coworker_ids
+    assert str(jasmina_id) in coworker_ids
+    assert str(freja_id) not in coworker_ids
+
+    # Strict GDPR field check on co_workers and employee projections
+    forbidden_keys = {
+        "hourly_wage_dkk",
+        "contract_weekly_hours",
+        "email",
+        "phone",
+        "phone_number",
+        "password_hash",
+        "calendar_token",
+    }
+    for colleague in target["co_workers"]:
+        assert set(colleague.keys()) == {"id", "full_name", "role", "competencies", "is_active"}
+        assert forbidden_keys.isdisjoint(colleague.keys())
+
+    # Teamoversigt: employee fetches GET /api/v1/schedules/{pub_sched_id}
+    team_res = await employee_client.get(f"/api/v1/schedules/{pub_sched['id']}")
+    assert team_res.status_code == 200
+    team_body = team_res.json()
+    assert team_body["status"] == "UDGIVET"
+    assert len(team_body["shifts"]) == 3
+    assert team_body["unavailability"] == []
+    for shift in team_body["shifts"]:
+        if shift["employee"] is not None:
+            assert set(shift["employee"].keys()) == {
+                "id",
+                "full_name",
+                "role",
+                "competencies",
+                "is_active",
+            }
+            assert forbidden_keys.isdisjoint(shift["employee"].keys())
+
+
+@pytest.mark.asyncio
+async def test_us07_ics_feed_sequence_tombstones_token_rotation_and_deactivation(
+    async_client: httpx.AsyncClient,
+    manager_client: httpx.AsyncClient,
+    employee_client: httpx.AsyncClient,
+    db_schema: DbHandle,
+) -> None:
+    """US-07: .ics feed emits shifts, SEQUENCE, tombstones, rotates & revokes on deactivation."""
+    # Auth required to retrieve or rotate calendar token
+    assert (await async_client.get("/api/v1/calendar/token")).status_code == 401
+    assert (await async_client.post("/api/v1/calendar/token")).status_code == 401
+    # Unknown token returns 404 without auth
+    assert (await async_client.get("/api/v1/calendar/nonexistent-token-xyz.ics")).status_code == 404
+
+    anna_id = _lookup_employee_id(db_schema, DEMO_EMAILS["anna"])
+    freja_id = _lookup_employee_id(db_schema, DEMO_EMAILS["freja"])
+    jasmina_id = _lookup_employee_id(db_schema, DEMO_EMAILS["jasmina"])
+
+    settings_res = await manager_client.get("/api/v1/store-settings")
+    shift_types = {st["code"]: st["id"] for st in settings_res.json()["shift_types"]}
+
+    day = _next_open_weekday(50)
+    sched = (
+        await manager_client.post(
+            "/api/v1/schedules",
+            json={
+                "name": "US07 Kalender Sync",
+                "start_date": day.isoformat(),
+                "end_date": day.isoformat(),
+            },
+        )
+    ).json()
+    assert (
+        await manager_client.post(
+            f"/api/v1/schedules/{sched['id']}/shifts",
+            json={
+                "shift_type_id": shift_types["AABNEVAGT"],
+                "employee_id": str(anna_id),
+                "starts_at": _cph_iso(day, 10, 0),
+                "ends_at": _cph_iso(day, 19, 0),
+                "break_minutes": 30,
+            },
+        )
+    ).status_code == 201
+    freja_shift = (
+        await manager_client.post(
+            f"/api/v1/schedules/{sched['id']}/shifts",
+            json={
+                "shift_type_id": shift_types["MELLEMVAGT"],
+                "employee_id": str(freja_id),
+                "starts_at": _cph_iso(day, 11, 0),
+                "ends_at": _cph_iso(day, 17, 0),
+                "break_minutes": 30,
+            },
+        )
+    ).json()
+    pub_res = await manager_client.post(f"/api/v1/schedules/{sched['id']}/publish")
+    assert pub_res.status_code == 200
+
+    # 1. Freja fetches her calendar token (lazily initialised)
+    tok_res = await employee_client.get("/api/v1/calendar/token")
+    assert tok_res.status_code == 200
+    tok_body = tok_res.json()
+    token_v1 = tok_body["calendar_token"]
+    assert len(token_v1) >= 32
+    assert tok_body["subscription_url"].endswith(f"/api/v1/calendar/{token_v1}.ics")
+    assert tok_body["download_url"].endswith(f"/api/v1/calendar/{token_v1}.ics")
+
+    # Repeated GET returns the same token (stable until rotated)
+    tok_res_again = await employee_client.get("/api/v1/calendar/token")
+    assert tok_res_again.status_code == 200
+    assert tok_res_again.json()["calendar_token"] == token_v1
+
+    # 2. Unauthenticated calendar client polls /api/v1/calendar/{token_v1}.ics
+    ics_res = await async_client.get(f"/api/v1/calendar/{token_v1}.ics")
+    assert ics_res.status_code == 200
+    assert ics_res.headers["content-type"].startswith("text/calendar")
+    assert "charset=utf-8" in ics_res.headers["content-type"].lower()
+    assert "no-store" in ics_res.headers["cache-control"].lower()
+
+    ics_v1 = ics_res.text.replace("\r\n ", "")
+    shift_uid = f"UID:shift-{freja_shift['id']}@bodyshift.local"
+    assert "PRODID:-//BodyShift//The Body Shop//DA" in ics_v1
+    assert "X-WR-CALNAME:BodyShift Vagter" in ics_v1
+    assert "BEGIN:VTIMEZONE" in ics_v1
+    assert "TZID:Europe/Copenhagen" in ics_v1
+    assert shift_uid in ics_v1
+    assert "SEQUENCE:1" in ics_v1
+    assert "SUMMARY:Mellemvagt – The Body Shop" in ics_v1
+    assert "Pause: 30 min" in ics_v1
+    assert "Anna" in ics_v1
+    # Zero private data leaked into .ics feed
+    assert "anna@bodyshift.dk" not in ics_v1
+    assert "freja@bodyshift.dk" not in ics_v1
+    assert "Jacobsen" not in ics_v1
+
+    # 3. Manager edits Freja's published shift -> same UID, incremented SEQUENCE:2
+    edit_res = await manager_client.patch(
+        f"/api/v1/shifts/{freja_shift['id']}",
+        json={
+            "shift_type_id": shift_types["MELLEMVAGT"],
+            "employee_id": str(freja_id),
+            "starts_at": _cph_iso(day, 12, 0),
+            "ends_at": _cph_iso(day, 18, 0),
+            "break_minutes": 30,
+        },
+    )
+    assert edit_res.status_code == 200
+
+    ics_v2_res = await async_client.get(f"/api/v1/calendar/{token_v1}.ics")
+    assert ics_v2_res.status_code == 200
+    ics_v2 = ics_v2_res.text.replace("\r\n ", "")
+    assert shift_uid in ics_v2
+    assert "SEQUENCE:2" in ics_v2
+
+    # 4. Manager reassigns shift Freja -> Jasmina -> Freja's .ics emits STATUS:CANCELLED tombstone
+    reassign_res = await manager_client.patch(
+        f"/api/v1/shifts/{freja_shift['id']}",
+        json={
+            "shift_type_id": shift_types["MELLEMVAGT"],
+            "employee_id": str(jasmina_id),
+            "starts_at": _cph_iso(day, 12, 0),
+            "ends_at": _cph_iso(day, 18, 0),
+            "break_minutes": 30,
+        },
+    )
+    assert reassign_res.status_code == 200
+
+    ics_v3_res = await async_client.get(f"/api/v1/calendar/{token_v1}.ics")
+    assert ics_v3_res.status_code == 200
+    ics_v3_lines = [line for line in ics_v3_res.text.replace("\r\n ", "").split("\r\n") if line]
+    uid_idx = ics_v3_lines.index(shift_uid)
+    tomb_block = ics_v3_lines[uid_idx : uid_idx + 8]
+    assert "STATUS:CANCELLED" in tomb_block
+    assert "SEQUENCE:3" in tomb_block
+
+    # 5. Token rotation invalidates old URL immediately (404) and serves feed on new URL (200)
+    rot_res = await employee_client.post("/api/v1/calendar/token")
+    assert rot_res.status_code == 200
+    token_v2 = rot_res.json()["calendar_token"]
+    assert token_v2 != token_v1
+    assert (await async_client.get(f"/api/v1/calendar/{token_v1}.ics")).status_code == 404
+    assert (await async_client.get(f"/api/v1/calendar/{token_v2}.ics")).status_code == 200
+
+    # 6. Deactivating Freja immediately revokes her .ics calendar feed (404, US-01 / SC-005)
+    deact_res = await manager_client.post(f"/api/v1/employees/{freja_id}/deactivate")
+    assert deact_res.status_code == 200
+    assert (await async_client.get(f"/api/v1/calendar/{token_v2}.ics")).status_code == 404
+
+
+
 

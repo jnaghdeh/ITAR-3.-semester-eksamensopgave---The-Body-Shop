@@ -27,6 +27,7 @@ from bodyshift.data.db import apply_schema, check_database_health, close_pool, c
 from bodyshift.data.seed import seed_database
 from bodyshift.data.uow import make_uow_factory
 from bodyshift.presentation.api.routes import auth as auth_routes
+from bodyshift.presentation.api.routes import calendar as calendar_routes
 from bodyshift.presentation.api.routes import employees as employees_routes
 from bodyshift.presentation.api.routes import health as health_routes
 from bodyshift.presentation.api.routes import planning_periods as planning_periods_routes
@@ -177,6 +178,7 @@ def create_app(
     application.include_router(schedules_routes.router, prefix=API_V1_PREFIX)
     application.include_router(shifts_routes.router, prefix=API_V1_PREFIX)
     application.include_router(shifts_routes.confirmations_router, prefix=API_V1_PREFIX)
+    application.include_router(calendar_routes.router, prefix=API_V1_PREFIX)
 
     # Real-time WebSocket router (/ws)
     application.include_router(ws_routes.router)

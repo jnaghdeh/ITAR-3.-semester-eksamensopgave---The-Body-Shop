@@ -21,6 +21,7 @@ Enforces:
 
 from __future__ import annotations
 
+import secrets
 from collections.abc import Mapping, Sequence
 from datetime import UTC, date, datetime, time, timedelta
 from typing import Any
@@ -36,8 +37,15 @@ from bodyshift.business.exceptions import (
     NotFoundError,
     ValidationError,
 )
+from bodyshift.business.exporters.ics_builder import (
+    TOMBSTONE_RETENTION_DAYS,
+    IcsCancellationTombstone,
+    IcsShiftEvent,
+    build_ics_calendar,
+)
 from bodyshift.business.models import (
     AuthenticatedUser,
+    CalendarTokenData,
     ColleagueSummary,
     ComplianceWarningData,
     CoverageGap,
@@ -1841,3 +1849,191 @@ class ScheduleService:
         if ws_payload is not None:
             self._emit_ws_event("shift.updated", None, ws_payload)
         return item
+
+    def get_my_shifts(self, caller: AuthenticatedUser) -> list[ShiftDetail]:
+        """Return caller's published (`UDGIVET`) shifts with overlapping co-workers (US-07)."""
+        try:
+            with self._uow_factory() as uow:
+                my_shifts = uow.schedules.list_published_shifts_for_employee(caller.id)
+                if not my_shifts:
+                    return []
+
+                min_start = min(s.starts_at for s in my_shifts)
+                max_end = max(s.ends_at for s in my_shifts)
+                overlapping_published = uow.schedules.list_shifts_in_window(
+                    min_start,
+                    max_end,
+                    schedule_status="UDGIVET",
+                )
+                shift_types = {st.id: st for st in uow.store_settings.list_shift_types()}
+                employees = {
+                    emp.id: emp for emp in uow.employees.list_all_with_competencies()
+                }
+                pending_confs = uow.schedules.list_change_confirmations(
+                    employee_id=caller.id,
+                    status="AFVENTER_MEDARBEJDER",
+                    shift_ids=[s.id for s in my_shifts],
+                )
+                pending_by_shift: dict[UUID, UUID] = {}
+                for conf in pending_confs:
+                    pending_by_shift.setdefault(conf.shift_id, conf.id)
+
+                return [
+                    _enrich_shift(
+                        shift,
+                        shift_types_by_id=shift_types,
+                        employees_by_id=employees,
+                        all_shifts=overlapping_published,
+                        pending_confirmations_by_shift=pending_by_shift,
+                    )
+                    for shift in my_shifts
+                ]
+        except DataUnavailableError as exc:
+            raise DatabaseUnavailableError() from exc
+        except DataError as exc:
+            raise BodyShiftError() from exc
+
+    def _build_calendar_token_data(self, token: str) -> CalendarTokenData:
+        feed_path = f"/api/v1/calendar/{token}.ics"
+        return CalendarTokenData(
+            calendar_token=token,
+            subscription_path=feed_path,
+            download_path=feed_path,
+        )
+
+    def get_or_init_calendar_token(self, caller: AuthenticatedUser) -> CalendarTokenData:
+        """Return caller's existing `.ics` token or lazily generate a 256-bit secret token."""
+        try:
+            with self._uow_factory() as uow:
+                emp = uow.employees.get_by_id(caller.id)
+                if emp is None or not emp.is_active:
+                    raise NotFoundError("Medarbejderen blev ikke fundet.")
+
+                token = emp.calendar_token
+                if not token:
+                    token = secrets.token_urlsafe(32)
+                    updated = uow.employees.update_calendar_token(caller.id, token)
+                    if updated is None:
+                        raise NotFoundError("Medarbejderen blev ikke fundet.")
+                return self._build_calendar_token_data(token)
+        except NotFoundError:
+            raise
+        except DataUnavailableError as exc:
+            raise DatabaseUnavailableError() from exc
+        except DataError as exc:
+            raise BodyShiftError() from exc
+
+    def rotate_calendar_token(self, caller: AuthenticatedUser) -> CalendarTokenData:
+        """Issue a fresh 256-bit `.ics` token, immediately invalidating any previous link."""
+        try:
+            with self._uow_factory() as uow:
+                emp = uow.employees.get_by_id(caller.id)
+                if emp is None or not emp.is_active:
+                    raise NotFoundError("Medarbejderen blev ikke fundet.")
+
+                new_token = secrets.token_urlsafe(32)
+                updated = uow.employees.update_calendar_token(caller.id, new_token)
+                if updated is None:
+                    raise NotFoundError("Medarbejderen blev ikke fundet.")
+                return self._build_calendar_token_data(new_token)
+        except NotFoundError:
+            raise
+        except DataUnavailableError as exc:
+            raise DatabaseUnavailableError() from exc
+        except DataError as exc:
+            raise BodyShiftError() from exc
+
+    def render_ics_feed_by_token(self, calendar_token: str) -> str:
+        """Render RFC 5545 `.ics` feed for an active employee's secret token (404 if invalid)."""
+        cleaned = calendar_token.strip()
+        if not cleaned:
+            raise NotFoundError("Kalenderlinket er ugyldigt eller tilbagekaldt.")
+
+        try:
+            with self._uow_factory() as uow:
+                emp = uow.employees.get_by_calendar_token(cleaned)
+                if emp is None or not emp.is_active:
+                    raise NotFoundError("Kalenderlinket er ugyldigt eller tilbagekaldt.")
+
+                published_shifts = [
+                    s
+                    for s in uow.schedules.list_published_shifts_for_employee(emp.id)
+                    if not s.is_sick_reported
+                ]
+
+                ics_events: list[IcsShiftEvent] = []
+                if published_shifts:
+                    min_start = min(s.starts_at for s in published_shifts)
+                    max_end = max(s.ends_at for s in published_shifts)
+                    overlapping_published = uow.schedules.list_shifts_in_window(
+                        min_start,
+                        max_end,
+                        schedule_status="UDGIVET",
+                    )
+                    shift_types = {st.id: st for st in uow.store_settings.list_shift_types()}
+                    employees = {
+                        e.id: e for e in uow.employees.list_all_with_competencies()
+                    }
+
+                    for shift in published_shifts:
+                        st = shift_types[shift.shift_type_id]
+                        co_worker_names: list[str] = []
+                        seen_ids: set[UUID] = set()
+                        for other in overlapping_published:
+                            if (
+                                other.id == shift.id
+                                or other.employee_id is None
+                                or other.is_sick_reported
+                                or other.employee_id == emp.id
+                                or other.employee_id in seen_ids
+                            ):
+                                continue
+                            if other.starts_at < shift.ends_at and other.ends_at > shift.starts_at:
+                                other_emp = employees.get(other.employee_id)
+                                if other_emp is not None and other_emp.full_name.strip():
+                                    seen_ids.add(other.employee_id)
+                                    co_worker_names.append(other_emp.full_name.strip().split()[0])
+                        co_worker_names.sort(key=str.lower)
+
+                        ics_events.append(
+                            IcsShiftEvent(
+                                shift_id=shift.id,
+                                shift_type_name_da=st.name_da,
+                                starts_at=shift.starts_at,
+                                ends_at=shift.ends_at,
+                                break_minutes=shift.break_minutes,
+                                version=shift.version,
+                                co_worker_first_names=tuple(co_worker_names),
+                                updated_at=shift.updated_at,
+                            )
+                        )
+
+                now_utc = datetime.now(UTC)
+                since_utc = now_utc - timedelta(days=TOMBSTONE_RETENTION_DAYS)
+                tombstone_records = uow.schedules.list_tombstones_for_employee(
+                    emp.id,
+                    since=since_utc,
+                )
+                ics_tombstones = [
+                    IcsCancellationTombstone(
+                        shift_id=tomb.shift_id,
+                        starts_at=tomb.starts_at,
+                        ends_at=tomb.ends_at,
+                        sequence=tomb.sequence,
+                        cancelled_at=tomb.cancelled_at,
+                    )
+                    for tomb in tombstone_records
+                ]
+
+                return build_ics_calendar(
+                    ics_events,
+                    ics_tombstones,
+                    timezone_name=self._store_timezone,
+                    now_utc=now_utc,
+                )
+        except NotFoundError:
+            raise
+        except DataUnavailableError as exc:
+            raise DatabaseUnavailableError() from exc
+        except DataError as exc:
+            raise BodyShiftError() from exc

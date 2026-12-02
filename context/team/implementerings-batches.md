@@ -40,7 +40,7 @@ Eks. `speckit-implement T039-T046 - Kør relevante tests til sidst og giv mig en
   - *Phase 7 (`US-05` — del 2):* Validerings-API, dansk advarsels-/override-modal i planlæggeren samt alle grænse- og integrationstests for regelmotoren.
 - [X] **Batch 11 — `/speckit-implement T056-T059`**
   - *Phase 8 (`US-06`):* 1-kliks udgivelse af vagtplan som SSOT, ændringsnotifikationer, `< 4 ugers` varsel/override-bekræftelser (*Accepter*/*Afvis*) og annullering af ventende bytter + tests.
-- [ ] **Batch 12 — `/speckit-implement T060-T066`**
+- [X] **Batch 12 — `/speckit-implement T060-T066`**
   - *Phase 9 (`US-07`):* Mobiloptimeret *"Min vagtplan"*, *"Teamoversigt"* og privat RFC 5545 `.ics`-kalendersynkronisering med token-rotation + tests.
 
 ---

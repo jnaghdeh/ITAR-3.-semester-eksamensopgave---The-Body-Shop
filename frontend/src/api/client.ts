@@ -14,6 +14,7 @@
  */
 
 import type {
+  CalendarTokenResponse,
   ChangePasswordRequest,
   ComplianceWarning,
   CurrentUser,
@@ -636,4 +637,22 @@ export function updateShift(
 
 export function deleteShift(shiftId: string): Promise<void> {
   return apiDelete<void>(`/shifts/${shiftId}`);
+}
+
+// =============================================================================
+// Personal shifts & RFC 5545 .ics calendar sync endpoints (US-07)
+// =============================================================================
+
+export function fetchMyShifts(signal?: AbortSignal): Promise<ShiftRead[]> {
+  return apiGet<ShiftRead[]>("/shifts/mine", { signal });
+}
+
+export function fetchCalendarToken(
+  signal?: AbortSignal
+): Promise<CalendarTokenResponse> {
+  return apiGet<CalendarTokenResponse>("/calendar/token", { signal });
+}
+
+export function rotateCalendarToken(): Promise<CalendarTokenResponse> {
+  return apiPost<CalendarTokenResponse>("/calendar/token");
 }

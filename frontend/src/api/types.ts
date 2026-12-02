@@ -313,6 +313,12 @@ export interface ShiftUpsertRequest {
   override?: OverrideInput | null;
 }
 
+export interface CalendarTokenResponse {
+  calendar_token: string;
+  subscription_url: string;
+  download_url: string;
+}
+
 export type NotificationCategory =
   | "CRITICAL_SHIFT"
   | "SWAP_AND_SICK"
