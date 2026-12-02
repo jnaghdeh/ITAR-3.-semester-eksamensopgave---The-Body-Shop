@@ -39,6 +39,7 @@ from bodyshift.business.models import (
     NotificationInput,
     NotificationItem,
     OpenShiftItem,
+    OverrideRequestData,
     ShiftDetail,
     StoreOpeningHour,
     SwapRequestItem,
@@ -76,6 +77,8 @@ VALID_SWAP_TYPES = frozenset(
     }
 )
 VALID_COLLEAGUE_DECISIONS = frozenset({"ACCEPTER", "AFVIS"})
+VALID_MANAGER_DECISIONS = frozenset({"GODKEND", "AFVIS"})
+MIN_OVERRIDE_JUSTIFICATION_LENGTH = 5
 
 
 def _to_colleague_summary(record: EmployeeRecord) -> ColleagueSummary:
@@ -1458,4 +1461,446 @@ class SwapService:
         if notifications_to_dispatch and self._notification_service is not None:
             self._notification_service.dispatch_notifications(notifications_to_dispatch)
         self._emit_ws_event("swap.updated", ws_recipients, ws_payload)
+        return result
+
+    def decide_swap(
+        self,
+        caller: AuthenticatedUser,
+        swap_id: UUID,
+        *,
+        decision: str,
+        override: OverrideRequestData | None = None,
+        now_utc: datetime | None = None,
+    ) -> SwapRequestItem:
+        """One-click Butikschef approval or rejection of a pending swap/claim (`US-11`, `FR-021`).
+
+        - On `GODKEND`: locks affected `shifts` rows (`SELECT ... FOR UPDATE`), re-evaluates all
+          7 compliance rules via `engine.py`, blocks with `409 ComplianceViolationError` unless
+          clean or accompanied by a valid manager `OverrideRequestData` (persisted immutably in
+          `compliance_overrides` with `context_type='SWAP_APPROVAL'`), atomically swaps/reassigns
+          `employee_id`, resets `open_status='NONE'` & `is_sick_reported=FALSE`, increments
+          `version`, inserts `.ics` `shift_assignment_tombstones` for former assignee(s), cancels
+          all competing pending requests on the same shift(s) (`ANNULLERET`), persists Danish
+          notifications, and emits `swap.updated` + `shift.updated` WebSocket events.
+        - On `AFVIS`: sets `AFVIST_CHEF` without altering shifts and notifies affected employees.
+        """
+        if caller.role != "BUTIKSCHEF":
+            raise ForbiddenError(
+                "Kun butikschefen kan godkende eller afvise vagtbytter.",
+                code="FORBIDDEN_ROLE",
+            )
+        if decision not in VALID_MANAGER_DECISIONS:
+            raise ValidationError("Ugyldig beslutning. Vælg venligst GODKEND eller AFVIS.")
+
+        ref_now = now_utc or datetime.now(UTC)
+        notifications_to_dispatch: list[NotificationItem] = []
+        expired_swaps: list[SwapRequestRecord] = []
+        competing_cancelled: list[SwapRequestRecord] = []
+        shift_ws_payloads: list[dict[str, Any]] = []
+        employees: dict[UUID, EmployeeRecord] = {}
+
+        try:
+            with self._uow_factory() as uow:
+                expired_swaps = self._expire_in_uow(uow, ref_now)
+                swap = uow.swaps.get_swap_request(swap_id, for_update=True)
+                if swap is None:
+                    raise NotFoundError("Bytteanmodningen blev ikke fundet.")
+
+                if swap.status == "UDLOEBET":
+                    raise ConflictError(
+                        "Bytteanmodningen er udløbet og kan ikke længere behandles.",
+                        code="SWAP_EXPIRED",
+                    )
+                if swap.status != "AFVENTER_CHEF":
+                    raise ConflictError(
+                        "Bytteanmodningen afventer ikke længere butikschefens godkendelse.",
+                        code="SWAP_NOT_PENDING_MANAGER",
+                    )
+
+                # Lock affected shifts in deterministic UUID order to prevent deadlocks
+                shift_ids_to_lock = sorted(
+                    {
+                        sid
+                        for sid in (swap.source_shift_id, swap.counter_shift_id)
+                        if sid is not None
+                    },
+                    key=str,
+                )
+                locked_shifts: dict[UUID, ShiftRecord] = {}
+                for sid in shift_ids_to_lock:
+                    locked_rec = uow.schedules.get_shift(sid, for_update=True)
+                    if locked_rec is not None:
+                        locked_shifts[sid] = locked_rec
+
+                source_shift = locked_shifts.get(swap.source_shift_id)
+                if source_shift is None:
+                    raise NotFoundError("Vagten blev ikke fundet.")
+                counter_shift = (
+                    locked_shifts.get(swap.counter_shift_id)
+                    if swap.counter_shift_id is not None
+                    else None
+                )
+                if swap.counter_shift_id is not None and counter_shift is None:
+                    raise NotFoundError("Modvagten blev ikke fundet.")
+
+                date_str, time_range = self._format_shift_window_da(
+                    source_shift.starts_at,
+                    source_shift.ends_at,
+                    source_shift.local_date,
+                )
+
+                if decision == "AFVIS":
+                    employees = {
+                        emp.id: emp for emp in uow.employees.list_all_with_competencies()
+                    }
+                    updated_swap = uow.swaps.update_status(
+                        swap.id,
+                        status="AFVIST_CHEF",
+                        reviewed_by=caller.id,
+                        reviewed_at=ref_now,
+                    )
+                    if updated_swap is None:
+                        raise NotFoundError("Bytteanmodningen blev ikke fundet.")
+
+                    if self._notification_service is not None:
+                        affected_ids: list[UUID] = []
+                        for emp_id in (
+                            swap.requester_id,
+                            swap.target_employee_id,
+                            source_shift.employee_id,
+                        ):
+                            if (
+                                emp_id is not None
+                                and emp_id != caller.id
+                                and emp_id not in affected_ids
+                            ):
+                                affected_ids.append(emp_id)
+                        if affected_ids:
+                            notifications_to_dispatch.extend(
+                                self._notification_service.persist_in_uow(
+                                    uow,
+                                    [
+                                        NotificationInput(
+                                            recipient_id=emp_id,
+                                            category="SWAP_AND_SICK",
+                                            title_da=f"Vagtbytte afvist ({date_str})",
+                                            body_da=(
+                                                "Butikschefen har afvist anmodningen for vagten "
+                                                f"d. {date_str} ({time_range}). "
+                                                "Den oprindelige vagtplan forbliver uændret."
+                                            ),
+                                            link_path="/vagtbytte",
+                                        )
+                                        for emp_id in affected_ids
+                                    ],
+                                )
+                            )
+
+                    ws_recipients = self._swap_ws_recipients(updated_swap, employees)
+                    ws_payload = self._swap_ws_payload(updated_swap)
+                    result = _to_swap_item(updated_swap)
+                else:
+                    # GODKEND: verify schedules, active employees & re-evaluate all 7 rules
+                    source_sched = uow.schedules.get_schedule(source_shift.schedule_id)
+                    if source_sched is None or source_sched.status != "UDGIVET":
+                        raise ConflictError(
+                            "Kun vagtbytter i udgivne vagtplaner kan godkendes.",
+                            code="SHIFT_NOT_PUBLISHED",
+                        )
+                    if source_shift.starts_at <= ref_now:
+                        raise ConflictError(
+                            "Vagten er allerede startet, og bytteanmodningen er udløbet.",
+                            code="SWAP_EXPIRED",
+                        )
+                    if counter_shift is not None:
+                        counter_sched = uow.schedules.get_schedule(counter_shift.schedule_id)
+                        if counter_sched is None or counter_sched.status != "UDGIVET":
+                            raise ConflictError(
+                                "Modvagten skal tilhøre en udgivet vagtplan.",
+                                code="COUNTER_SHIFT_NOT_PUBLISHED",
+                            )
+                        if counter_shift.starts_at <= ref_now:
+                            raise ConflictError(
+                                "Modvagten er allerede startet, og bytteanmodningen er udløbet.",
+                                code="SWAP_EXPIRED",
+                            )
+
+                    min_day = source_shift.local_date
+                    max_day = source_shift.local_date
+                    if counter_shift is not None:
+                        min_day = min(min_day, counter_shift.local_date)
+                        max_day = max(max_day, counter_shift.local_date)
+
+                    (
+                        shift_types,
+                        employees,
+                        opening_hours,
+                        _surrounding_shifts,
+                        surrounding_rule_shifts,
+                        closed_rule_te,
+                        rule_unavail,
+                    ) = self._load_compliance_context(uow, min_day=min_day, max_day=max_day)
+
+                    target_emp = employees.get(swap.target_employee_id)
+                    if target_emp is None or not target_emp.is_active:
+                        raise ConflictError(
+                            "Medarbejderen, der skulle overtage vagten, er ikke længere aktiv.",
+                            code="TARGET_INACTIVE",
+                        )
+                    if counter_shift is not None:
+                        if source_shift.employee_id is None or counter_shift.employee_id is None:
+                            raise ConflictError(
+                                "Begge vagter i et 1-til-1-bytte skal være tildelt aktive "
+                                "medarbejdere.",
+                                code="SHIFT_UNASSIGNED",
+                            )
+                        source_owner = employees.get(source_shift.employee_id)
+                        if source_owner is None or not source_owner.is_active:
+                            raise ConflictError(
+                                "Medarbejderen på den oprindelige vagt er ikke længere aktiv.",
+                                code="REQUESTER_INACTIVE",
+                            )
+
+                    warnings = self._evaluate_candidate_swap(
+                        source_shift=source_shift,
+                        candidate_employee_id=swap.target_employee_id,
+                        counter_shift=counter_shift,
+                        shift_types=shift_types,
+                        employees=employees,
+                        opening_hours=opening_hours,
+                        surrounding_rule_shifts=surrounding_rule_shifts,
+                        closed_rule_time_entries=closed_rule_te,
+                        rule_unavailability=rule_unavail,
+                    )
+                    blocking = [w for w in warnings if w.severity == "BLOCKING"]
+
+                    if blocking:
+                        # Double-booking (`can_override=False`) is strictly non-overridable
+                        if any(not w.can_override for w in blocking):
+                            raise ComplianceViolationError(
+                                blocking,
+                                detail=(
+                                    "Vagtbyttet kan ikke godkendes pga. uoverstigelig "
+                                    "regelkonflikt (fx dobbeltbooking)."
+                                ),
+                            )
+                        if override is None or not override.override_confirmed:
+                            raise ComplianceViolationError(
+                                blocking,
+                                detail=(
+                                    "Vagtbyttet overtræder arbejdstids- eller kompetenceregler "
+                                    "og kræver en begrundet nød-override for at blive godkendt."
+                                ),
+                            )
+                        cleaned_justification = override.justification.strip()
+                        if len(cleaned_justification) < MIN_OVERRIDE_JUSTIFICATION_LENGTH:
+                            raise ValidationError(
+                                "Begrundelse for nød-override skal indeholde mindst 5 tegn."
+                            )
+                        for warn in blocking:
+                            uow.schedules.insert_compliance_override(
+                                context_type="SWAP_APPROVAL",
+                                schedule_id=source_shift.schedule_id,
+                                shift_id=source_shift.id,
+                                swap_request_id=swap.id,
+                                rule_code=warn.rule_code,
+                                warning_message_da=warn.message_da,
+                                justification=cleaned_justification,
+                                manager_id=caller.id,
+                            )
+
+                    former_source_emp_id = source_shift.employee_id
+                    former_counter_emp_id = (
+                        counter_shift.employee_id if counter_shift is not None else None
+                    )
+
+                    # Atomically reassign source shift, reset open/sick flags & bump version
+                    updated_source = uow.schedules.update_shift(
+                        source_shift.id,
+                        employee_id=swap.target_employee_id,
+                        open_status="NONE",
+                        is_sick_reported=False,
+                        increment_version=True,
+                    )
+                    if updated_source is None:
+                        raise NotFoundError("Vagten blev ikke fundet.")
+
+                    if (
+                        former_source_emp_id is not None
+                        and former_source_emp_id != swap.target_employee_id
+                    ):
+                        uow.schedules.create_tombstone(
+                            shift_id=updated_source.id,
+                            employee_id=former_source_emp_id,
+                            starts_at=source_shift.starts_at,
+                            ends_at=source_shift.ends_at,
+                            sequence=updated_source.version,
+                        )
+
+                    shift_ws_payloads.append(
+                        {
+                            "shift_id": str(updated_source.id),
+                            "schedule_id": str(updated_source.schedule_id),
+                            "employee_id": (
+                                str(updated_source.employee_id)
+                                if updated_source.employee_id is not None
+                                else None
+                            ),
+                            "open_status": updated_source.open_status,
+                            "is_sick_reported": updated_source.is_sick_reported,
+                            "action": "swap_approved",
+                            "version": updated_source.version,
+                        }
+                    )
+
+                    if counter_shift is not None:
+                        updated_counter = uow.schedules.update_shift(
+                            counter_shift.id,
+                            employee_id=former_source_emp_id,
+                            open_status="NONE",
+                            is_sick_reported=False,
+                            increment_version=True,
+                        )
+                        if updated_counter is None:
+                            raise NotFoundError("Modvagten blev ikke fundet.")
+
+                        if (
+                            former_counter_emp_id is not None
+                            and former_counter_emp_id != former_source_emp_id
+                        ):
+                            uow.schedules.create_tombstone(
+                                shift_id=updated_counter.id,
+                                employee_id=former_counter_emp_id,
+                                starts_at=counter_shift.starts_at,
+                                ends_at=counter_shift.ends_at,
+                                sequence=updated_counter.version,
+                            )
+
+                        shift_ws_payloads.append(
+                            {
+                                "shift_id": str(updated_counter.id),
+                                "schedule_id": str(updated_counter.schedule_id),
+                                "employee_id": (
+                                    str(updated_counter.employee_id)
+                                    if updated_counter.employee_id is not None
+                                    else None
+                                ),
+                                "open_status": updated_counter.open_status,
+                                "is_sick_reported": updated_counter.is_sick_reported,
+                                "action": "swap_approved",
+                                "version": updated_counter.version,
+                            }
+                        )
+
+                    updated_swap = uow.swaps.update_status(
+                        swap.id,
+                        status="GODKENDT",
+                        reviewed_by=caller.id,
+                        reviewed_at=ref_now,
+                    )
+                    if updated_swap is None:
+                        raise NotFoundError("Bytteanmodningen blev ikke fundet.")
+
+                    # Cancel all competing pending requests on affected shift(s)
+                    seen_cancelled_ids: set[UUID] = set()
+                    for sid in shift_ids_to_lock:
+                        for comp in uow.swaps.cancel_competing_requests_for_shift(
+                            sid, exclude_swap_id=swap.id
+                        ):
+                            if comp.id not in seen_cancelled_ids:
+                                seen_cancelled_ids.add(comp.id)
+                                competing_cancelled.append(comp)
+
+                    if self._notification_service is not None:
+                        notif_inputs: list[NotificationInput] = []
+
+                        # 1. Confirm approval to all involved employees
+                        approved_recipients: list[UUID] = []
+                        for emp_id in (
+                            swap.requester_id,
+                            swap.target_employee_id,
+                            former_source_emp_id,
+                        ):
+                            if (
+                                emp_id is not None
+                                and emp_id != caller.id
+                                and emp_id not in approved_recipients
+                            ):
+                                approved_recipients.append(emp_id)
+
+                        for emp_id in approved_recipients:
+                            notif_inputs.append(
+                                NotificationInput(
+                                    recipient_id=emp_id,
+                                    category="SWAP_AND_SICK",
+                                    title_da=f"Vagtbytte godkendt ({date_str})",
+                                    body_da=(
+                                        f"Butikschefen har godkendt vagtbyttet for d. {date_str} "
+                                        f"({time_range}). Din vagtplan og kalender er opdateret "
+                                        "automatisk."
+                                    ),
+                                    link_path="/min-vagtplan",
+                                )
+                            )
+
+                        # 2. Notify colleagues whose competing requests were auto-cancelled
+                        competing_recipients: list[UUID] = []
+                        approved_set = set(approved_recipients)
+                        for comp in competing_cancelled:
+                            for emp_id in (comp.requester_id, comp.target_employee_id):
+                                if (
+                                    emp_id != caller.id
+                                    and emp_id not in approved_set
+                                    and emp_id not in competing_recipients
+                                ):
+                                    competing_recipients.append(emp_id)
+
+                        for emp_id in competing_recipients:
+                            notif_inputs.append(
+                                NotificationInput(
+                                    recipient_id=emp_id,
+                                    category="SWAP_AND_SICK",
+                                    title_da=f"Anmodning annulleret ({date_str})",
+                                    body_da=(
+                                        "Annulleret – vagten er overtaget af en anden kollega "
+                                        f"(d. {date_str}, {time_range})."
+                                    ),
+                                    link_path="/vagtbytte",
+                                )
+                            )
+
+                        if notif_inputs:
+                            notifications_to_dispatch.extend(
+                                self._notification_service.persist_in_uow(uow, notif_inputs)
+                            )
+
+                    ws_recipients = self._swap_ws_recipients(updated_swap, employees)
+                    ws_payload = self._swap_ws_payload(updated_swap)
+                    result = _to_swap_item(updated_swap, compliance_warnings=warnings)
+        except (
+            ComplianceViolationError,
+            ConflictError,
+            ForbiddenError,
+            NotFoundError,
+            ValidationError,
+        ):
+            raise
+        except DataUnavailableError as exc:
+            raise DatabaseUnavailableError() from exc
+        except DataError as exc:
+            raise BodyShiftError() from exc
+
+        if expired_swaps:
+            self._broadcast_expired(expired_swaps, employees)
+        if notifications_to_dispatch and self._notification_service is not None:
+            self._notification_service.dispatch_notifications(notifications_to_dispatch)
+        self._emit_ws_event("swap.updated", ws_recipients, ws_payload)
+        for comp in competing_cancelled:
+            self._emit_ws_event(
+                "swap.updated",
+                self._swap_ws_recipients(comp, employees),
+                self._swap_ws_payload(comp),
+            )
+        for shift_payload in shift_ws_payloads:
+            self._emit_ws_event("shift.updated", None, shift_payload)
         return result

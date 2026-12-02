@@ -1,7 +1,10 @@
 /**
- * Mobile-first "Ledige vagter & Vagtbytte" page (T071, US-10; manager queue added in T075).
+ * Mobile-first "Ledige vagter & Vagtbytte" page (T071, US-10; T075, US-11).
  *
- * Implements FR-018, FR-019, FR-020:
+ * Implements FR-018, FR-019, FR-020, FR-021:
+ * - Manager Queue (*Godkendelser*, `BUTIKSCHEF` only): colleague-agreed swaps & open-shift
+ *   claims (`AFVENTER_CHEF`) with live Danish compliance check badges, one-click *Godkend* /
+ *   *Afvis* buttons, and `ComplianceWarningModal` emergency override fallback.
  * - Tab 1 (*Ledige vagter*): open shifts (`LEDIG_VAGT` & `LEDIG_GRUNDET_SYGDOM`) with
  *   pre-validated caller eligibility; eligible cards offer 1-click claim (`AFVENTER_CHEF`),
  *   ineligible cards are disabled with exact Danish labour-law/competency reasons.
@@ -22,6 +25,7 @@ import {
   Ban,
   CalendarClock,
   CheckCircle2,
+  ClipboardCheck,
   Clock,
   Coffee,
   Hand,
@@ -30,6 +34,7 @@ import {
   Megaphone,
   RefreshCw,
   Send,
+  ShieldAlert,
   ShieldCheck,
   Sprout,
   UserCheck,
@@ -40,6 +45,7 @@ import {
   ApiError,
   cancelSwapRequest,
   createSwapRequest,
+  decideSwapAsManager,
   fetchColleagues,
   fetchEligibleColleagues,
   fetchMyShifts,
@@ -53,19 +59,23 @@ import {
 import type {
   ColleagueDecision,
   Competency,
+  ComplianceWarning,
   EligibleColleagueRead,
   EmployeeColleagueSummary,
   OpenShiftRead,
+  OverrideInput,
   ShiftRead,
+  SwapManagerDecision,
   SwapRequestRead,
   SwapRequestStatus,
   SwapRequestType,
 } from "../api/types";
+import { ComplianceWarningModal } from "../components/ComplianceWarningModal";
 import { formatShiftTimeDa } from "../components/ShiftCard";
 import { useAuth } from "../context/AuthContext";
 import { useNotifications } from "../context/NotificationContext";
 
-type SwapTab = "OPEN" | "NEW" | "REQUESTS";
+type SwapTab = "APPROVALS" | "OPEN" | "NEW" | "REQUESTS";
 type NewMode = "HANDOVER" | "SWAP_1_TO_1" | "POST_OPEN";
 
 function formatDanishDate(localDate: string): string {
@@ -178,7 +188,9 @@ export function LedigeVagterOgByttePage() {
   const { user, isManager } = useAuth();
   const { pushToast, subscribeWsEvent } = useNotifications();
 
-  const [activeTab, setActiveTab] = useState<SwapTab>("OPEN");
+  const [activeTab, setActiveTab] = useState<SwapTab>(
+    isManager ? "APPROVALS" : "OPEN"
+  );
   const [openShifts, setOpenShifts] = useState<OpenShiftRead[]>([]);
   const [myShifts, setMyShifts] = useState<ShiftRead[]>([]);
   const [allPublishedShifts, setAllPublishedShifts] = useState<ShiftRead[]>([]);
@@ -192,6 +204,14 @@ export function LedigeVagterOgByttePage() {
   // Action busy states
   const [claimingShiftId, setClaimingShiftId] = useState<string | null>(null);
   const [actingSwapId, setActingSwapId] = useState<string | null>(null);
+
+  // Manager emergency-override modal state (US-11)
+  const [overrideModal, setOverrideModal] = useState<{
+    swapId: string;
+    warnings: ComplianceWarning[];
+    errorDa: string | null;
+    submitting: boolean;
+  } | null>(null);
 
   // "Nyt bytte / Overdrag" form state
   const [newMode, setNewMode] = useState<NewMode>("HANDOVER");
@@ -376,6 +396,14 @@ export function LedigeVagterOgByttePage() {
     [colleagues]
   );
 
+  const pendingManagerSwaps = useMemo(
+    () =>
+      isManager
+        ? swapRequests.filter((r) => r.status === "AFVENTER_CHEF")
+        : [],
+    [swapRequests, isManager]
+  );
+
   const pendingActionCount = useMemo(
     () =>
       swapRequests.filter(
@@ -557,6 +585,106 @@ export function LedigeVagterOgByttePage() {
     }
   };
 
+  const handleManagerDecision = async (
+    req: SwapRequestRead,
+    decision: SwapManagerDecision
+  ) => {
+    const blocking = req.compliance_warnings.filter(
+      (w) => w.severity === "BLOCKING"
+    );
+    if (decision === "GODKEND" && blocking.length > 0) {
+      setOverrideModal({
+        swapId: req.id,
+        warnings: req.compliance_warnings,
+        errorDa: null,
+        submitting: false,
+      });
+      return;
+    }
+
+    setActingSwapId(req.id);
+    try {
+      await decideSwapAsManager(req.id, { decision });
+      pushToast({
+        titleDa:
+          decision === "GODKEND"
+            ? "Vagtbytte godkendt"
+            : "Vagtbytte afvist",
+        bodyDa:
+          decision === "GODKEND"
+            ? "Vagtplanen, kalenderfeeds og berørte medarbejdere er opdateret automatisk."
+            : "Vagtplanen er uændret, og de berørte medarbejdere har fået besked.",
+        linkPath: null,
+        variant: decision === "GODKEND" ? "success" : "info",
+      });
+      await loadAll({ silent: true });
+    } catch (err) {
+      if (
+        decision === "GODKEND" &&
+        err instanceof ApiError &&
+        err.status === 409 &&
+        err.warnings.length > 0
+      ) {
+        setOverrideModal({
+          swapId: req.id,
+          warnings: err.warnings,
+          errorDa: null,
+          submitting: false,
+        });
+      } else {
+        pushToast({
+          titleDa:
+            decision === "GODKEND"
+              ? "Kunne ikke godkende vagtbyttet"
+              : "Kunne ikke afvise vagtbyttet",
+          bodyDa:
+            err instanceof ApiError ? err.detail : "Prøv igen om et øjeblik.",
+          linkPath: null,
+          variant: "error",
+        });
+      }
+    } finally {
+      setActingSwapId(null);
+    }
+  };
+
+  const handleConfirmSwapOverride = async (override: OverrideInput) => {
+    if (!overrideModal) {
+      return;
+    }
+    setOverrideModal((prev) =>
+      prev ? { ...prev, submitting: true, errorDa: null } : null
+    );
+    try {
+      await decideSwapAsManager(overrideModal.swapId, {
+        decision: "GODKEND",
+        override,
+      });
+      setOverrideModal(null);
+      pushToast({
+        titleDa: "Vagtbytte godkendt med nød-override",
+        bodyDa:
+          "Begrundelsen er logget permanent, og vagtplanen samt kalendere er opdateret.",
+        linkPath: null,
+        variant: "success",
+      });
+      await loadAll({ silent: true });
+    } catch (err) {
+      setOverrideModal((prev) =>
+        prev
+          ? {
+              ...prev,
+              submitting: false,
+              errorDa:
+                err instanceof ApiError
+                  ? err.detail
+                  : "Kunne ikke gennemføre nød-override. Prøv igen.",
+            }
+          : null
+      );
+    }
+  };
+
   const selectedSourceShift = mySwappableShifts.find(
     (s) => s.id === selectedSourceShiftId
   );
@@ -574,6 +702,111 @@ export function LedigeVagterOgByttePage() {
     return `${formatDanishDate(shift.local_date)} · ${formatShiftTimeDa(shift.starts_at)}–${formatShiftTimeDa(shift.ends_at)} (${shift.shift_type_name_da})`;
   };
 
+  const renderComplianceSummaryBox = (req: SwapRequestRead) => {
+    const blocking = req.compliance_warnings.filter(
+      (w) => w.severity === "BLOCKING"
+    );
+    const advisory = req.compliance_warnings.filter(
+      (w) => w.severity !== "BLOCKING"
+    );
+    const hasNonOverridable = blocking.some((w) => !w.can_override);
+
+    if (blocking.length === 0 && advisory.length === 0) {
+      return (
+        <div className="mt-3 flex items-center gap-2 rounded-xl border border-emerald-200 bg-emerald-50 px-3 py-2 text-xs font-semibold text-emerald-900">
+          <ShieldCheck
+            className="h-4 w-4 shrink-0 text-emerald-700"
+            aria-hidden={true}
+          />
+          <span>Overholder alle arbejdstids- og kompetenceregler</span>
+        </div>
+      );
+    }
+
+    if (blocking.length === 0) {
+      return (
+        <div className="mt-3 space-y-1.5 rounded-xl border border-amber-200 bg-amber-50 px-3 py-2.5 text-xs text-amber-950">
+          <p className="inline-flex items-center gap-1.5 font-semibold">
+            <AlertTriangle
+              className="h-4 w-4 shrink-0 text-amber-700"
+              aria-hidden={true}
+            />
+            Advarsel ({advisory.length}) – kan godkendes
+          </p>
+          <ul className="list-disc space-y-0.5 pl-5 text-amber-900">
+            {advisory.map((w, idx) => (
+              <li key={`${w.rule_code}-${idx}`}>{w.message_da}</li>
+            ))}
+          </ul>
+        </div>
+      );
+    }
+
+    return (
+      <div className="mt-3 space-y-1.5 rounded-xl border border-red-200 bg-red-50 px-3 py-2.5 text-xs text-red-950">
+        <p className="inline-flex items-center gap-1.5 font-semibold">
+          <ShieldAlert
+            className="h-4 w-4 shrink-0 text-red-700"
+            aria-hidden={true}
+          />
+          {hasNonOverridable
+            ? `Blokeret regelkonflikt (${blocking.length}) – kan ikke tilsidesættes`
+            : `Regel- eller kompetencebrud (${blocking.length}) – kræver nød-override`}
+        </p>
+        <ul className="list-disc space-y-0.5 pl-5 text-red-900">
+          {blocking.map((w, idx) => (
+            <li key={`${w.rule_code}-${idx}`}>{w.message_da}</li>
+          ))}
+        </ul>
+      </div>
+    );
+  };
+
+  const renderManagerDecisionActions = (req: SwapRequestRead) => {
+    const isActing = actingSwapId === req.id;
+    const blocking = req.compliance_warnings.filter(
+      (w) => w.severity === "BLOCKING"
+    );
+    const hasNonOverridable = blocking.some((w) => !w.can_override);
+
+    return (
+      <div className="mt-3.5 flex flex-col gap-2 border-t border-stone-100 pt-3 sm:flex-row">
+        <button
+          type="button"
+          disabled={isActing || hasNonOverridable}
+          onClick={() => void handleManagerDecision(req, "GODKEND")}
+          className={[
+            "inline-flex min-h-[44px] flex-1 items-center justify-center gap-1.5 rounded-xl px-4 py-2 text-sm font-semibold text-white shadow-sm transition disabled:cursor-not-allowed disabled:opacity-50",
+            blocking.length > 0
+              ? "bg-amber-700 hover:bg-amber-800"
+              : "bg-emerald-700 hover:bg-emerald-800",
+          ].join(" ")}
+        >
+          {blocking.length > 0 ? (
+            <ShieldAlert className="h-4 w-4" aria-hidden={true} />
+          ) : (
+            <CheckCircle2 className="h-4 w-4" aria-hidden={true} />
+          )}
+          {isActing
+            ? "Behandler…"
+            : blocking.length > 0
+              ? "Gennemse & nød-override"
+              : "Godkend"}
+        </button>
+
+        <button
+          type="button"
+          disabled={isActing}
+          onClick={() => void handleManagerDecision(req, "AFVIS")}
+          className="inline-flex min-h-[44px] flex-1 items-center justify-center gap-1.5 rounded-xl border border-red-300 bg-white px-4 py-2 text-sm font-semibold text-red-700 transition hover:bg-red-50 disabled:opacity-60"
+        >
+          <XCircle className="h-4 w-4" aria-hidden={true} />
+          Afvis
+        </button>
+      </div>
+    );
+  };
+
   return (
     <div className="space-y-5">
       {/* Header & Tabs */}
@@ -581,8 +814,34 @@ export function LedigeVagterOgByttePage() {
         <div
           role="tablist"
           aria-label="Ledige vagter og vagtbytte"
-          className="grid w-full grid-cols-3 rounded-xl border border-stone-200 bg-white p-1 shadow-sm sm:inline-flex sm:w-auto"
+          className={[
+            "grid w-full rounded-xl border border-stone-200 bg-white p-1 shadow-sm sm:inline-flex sm:w-auto",
+            isManager ? "grid-cols-2 gap-1 sm:gap-0" : "grid-cols-3",
+          ].join(" ")}
         >
+          {isManager && (
+            <button
+              type="button"
+              role="tab"
+              aria-selected={activeTab === "APPROVALS"}
+              onClick={() => setActiveTab("APPROVALS")}
+              className={[
+                "flex min-h-[44px] items-center justify-center gap-1.5 rounded-lg px-2.5 py-2 text-xs font-semibold transition sm:px-4 sm:text-sm",
+                activeTab === "APPROVALS"
+                  ? "bg-brand-800 text-white shadow-sm"
+                  : "text-stone-600 hover:bg-stone-100 hover:text-stone-900",
+              ].join(" ")}
+            >
+              <ClipboardCheck className="h-4 w-4 shrink-0" aria-hidden={true} />
+              <span className="truncate">Godkendelser</span>
+              {pendingManagerSwaps.length > 0 && (
+                <span className="inline-flex h-5 min-w-[20px] items-center justify-center rounded-full bg-amber-500 px-1 text-[11px] font-bold text-white">
+                  {pendingManagerSwaps.length}
+                </span>
+              )}
+            </button>
+          )}
+
           <button
             type="button"
             role="tab"
@@ -675,6 +934,110 @@ export function LedigeVagterOgByttePage() {
             />
           ))}
         </div>
+      ) : isManager && activeTab === "APPROVALS" ? (
+        /* MANAGER QUEUE: GODKENDELSE AF VAGTBYTTER (US-11) */
+        <section
+          aria-label="Godkendelse af vagtbytter"
+          className="space-y-3"
+        >
+          <div className="rounded-xl border border-brand-200 bg-brand-50/60 px-4 py-3 text-xs text-brand-950">
+            <p className="inline-flex items-center gap-1.5 font-semibold">
+              <ClipboardCheck className="h-4 w-4 shrink-0" aria-hidden={true} />
+              Godkendelse af vagtbytter (1-kliks beslutning)
+            </p>
+            <p className="mt-1 text-brand-900/90">
+              Alle anmodninger herunder er forhåndsvalideret og tjekkes live mod
+              alle 7 arbejdstids- og kompetenceregler ved godkendelse. Vagtplan,
+              kalenderfeeds og konkurrerende bud opdateres automatisk.
+            </p>
+          </div>
+
+          {pendingManagerSwaps.length === 0 ? (
+            <div className="rounded-2xl border border-dashed border-stone-300 bg-white p-8 text-center shadow-sm">
+              <ShieldCheck
+                className="mx-auto h-10 w-10 text-emerald-600"
+                aria-hidden={true}
+              />
+              <h2 className="mt-3 text-base font-semibold text-stone-900">
+                Ingen vagtbytter afventer godkendelse
+              </h2>
+              <p className="mx-auto mt-1 max-w-md text-sm text-stone-600">
+                Når to kolleger er enige om et vagtbytte, eller en kvalificeret
+                medarbejder byder ind på en ledig vagt, dukker anmodningen op
+                her med automatisk regeltjek.
+              </p>
+            </div>
+          ) : (
+            pendingManagerSwaps.map((req) => {
+              const requesterName =
+                colleaguesById.get(req.requester_id)?.full_name ??
+                "Medarbejder";
+              const targetName =
+                colleaguesById.get(req.target_employee_id)?.full_name ??
+                "Kollega";
+              const sourceShift = shiftsById.get(req.source_shift_id);
+              const originalOwnerName = sourceShift?.employee?.full_name;
+
+              return (
+                <article
+                  key={req.id}
+                  className="rounded-2xl border border-stone-200 bg-white p-4 shadow-sm"
+                >
+                  <div className="flex flex-wrap items-start justify-between gap-2">
+                    <div>
+                      <p className="text-xs font-semibold uppercase tracking-wide text-stone-500">
+                        {requestTypeLabelDa(req.request_type)}
+                      </p>
+                      <h3 className="mt-0.5 text-base font-semibold text-stone-900">
+                        {req.request_type === "OPEN_SHIFT_CLAIM" ||
+                        req.request_type === "SICK_SHIFT_CLAIM"
+                          ? `${requesterName} vil overtage vagt${originalOwnerName ? ` (fra ${originalOwnerName})` : ""}`
+                          : `${requesterName} → ${targetName}`}
+                      </h3>
+                    </div>
+
+                    <span className="inline-flex items-center gap-1 rounded-full border border-sky-300 bg-sky-50 px-2.5 py-0.5 text-xs font-semibold text-sky-950">
+                      <Clock className="h-3.5 w-3.5" aria-hidden={true} />
+                      Afventer din godkendelse
+                    </span>
+                  </div>
+
+                  <div className="mt-3 space-y-1 text-xs text-stone-700">
+                    <p>
+                      <strong className="font-semibold text-stone-900">
+                        Vagt:{" "}
+                      </strong>
+                      {renderShiftSummaryLine(req.source_shift_id)}
+                    </p>
+                    {req.counter_shift_id && (
+                      <p>
+                        <strong className="font-semibold text-stone-900">
+                          Modvagt:{" "}
+                        </strong>
+                        {renderShiftSummaryLine(req.counter_shift_id)}
+                      </p>
+                    )}
+                    {req.note && (
+                      <p className="rounded-lg bg-stone-50 px-2.5 py-1.5 text-stone-700">
+                        <strong className="font-semibold text-stone-800">
+                          Besked:{" "}
+                        </strong>
+                        {req.note}
+                      </p>
+                    )}
+                    <p className="text-[11px] text-stone-500">
+                      Udløber ved vagtstart:{" "}
+                      {formatDanishDateTime(req.expires_at)}
+                    </p>
+                  </div>
+
+                  {renderComplianceSummaryBox(req)}
+                  {renderManagerDecisionActions(req)}
+                </article>
+              );
+            })
+          )}
+        </section>
       ) : activeTab === "OPEN" ? (
         /* TAB 1: LEDIGE VAGTER */
         <section aria-label="Ledige vagter" className="space-y-3">
@@ -1271,6 +1634,14 @@ export function LedigeVagterOgByttePage() {
                     )}
                   </div>
 
+                  {/* Manager live compliance badge + 1-click decision on AFVENTER_CHEF */}
+                  {isManager && req.status === "AFVENTER_CHEF" && (
+                    <>
+                      {renderComplianceSummaryBox(req)}
+                      {renderManagerDecisionActions(req)}
+                    </>
+                  )}
+
                   {/* Colleague Accept / Decline Buttons */}
                   {isIncomingForColleague && (
                     <div className="mt-3.5 flex flex-col gap-2 border-t border-stone-100 pt-3 sm:flex-row">
@@ -1319,6 +1690,20 @@ export function LedigeVagterOgByttePage() {
           )}
         </section>
       )}
+
+      {/* Manager Emergency Override Modal (US-11 / FR-012) */}
+      <ComplianceWarningModal
+        isOpen={overrideModal !== null}
+        title="Regel- eller kompetencebrud ved vagtbytte"
+        subtitle="Godkendelsen blev blokeret af arbejdstids- eller kompetencereglerne. Som butikschef kan du gennemføre en logget nød-override med skriftlig begrundelse, hvis reglerne tillader det."
+        warnings={overrideModal?.warnings ?? []}
+        canManagerOverride={isManager}
+        submitting={overrideModal?.submitting ?? false}
+        errorMessage={overrideModal?.errorDa ?? null}
+        confirmLabel="Godkend med nød-override"
+        onCancel={() => setOverrideModal(null)}
+        onConfirmOverride={handleConfirmSwapOverride}
+      />
     </div>
   );
 }

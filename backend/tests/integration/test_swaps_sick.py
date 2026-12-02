@@ -1,17 +1,16 @@
-"""Integration tests for US-10 shift swaps, handovers & Ledige vagter (T072).
+"""Integration tests for US-10 & US-11 shift swaps, handovers & manager approval (T072, T076).
 
 Verifies:
-- Smart colleague filtering via `GET /api/v1/shifts/{id}/eligible-colleagues`:
-  11-hour rest (`REST_11H`), keyholder coverage (`KEYHOLDER_COVERAGE`), solo Nyansat
-  (`NYANSAT_SUPERVISION`), and dual-employee / dual-date `counter_shift_id` validation
-  for `DIRECT_SWAP_1_TO_1`
-- Owner-only `POST /api/v1/shifts/{id}/post-open`, `GET /api/v1/shifts/open` eligibility,
-  and server-side `409 ComplianceConflictError` blocking ineligible open-shift claims
-- Live status transitions (`AFVENTER_KOLLEGA` -> `AFVENTER_CHEF` / `AFVIST_KOLLEGA` and
-  requester `ANNULLERET`) plus RBAC ownership checks (`401` / `403`)
-- Distinct expiry rules (`AFVENTER_KOLLEGA` at `min(created+24h, start-2h)` vs.
-  `AFVENTER_CHEF` at `shift.starts_at`) and lazy auto-expiry to `UDLOEBET`
-- Strict immutability of the published schedule prior to Butikschef approval.
+- US-10: Smart colleague filtering (`REST_11H`, `KEYHOLDER_COVERAGE`, `NYANSAT_SUPERVISION`,
+  and 1-to-1 `counter_shift_id` dual validation), open-shift eligibility & `409` blocking,
+  colleague accept/decline & requester cancel, distinct auto-expiry (`UDLOEBET`), and
+  published schedule immutability prior to manager approval.
+- US-11: One-click Butikschef approval atomicity (1-to-1 swap + open-shift claim),
+  competing-request auto-cancellation (`ANNULLERET`) + Danish notifications, `.ics`
+  `STATUS:CANCELLED` tombstone & `SEQUENCE` updates, `AFVIS` leaving shifts intact while
+  notifying both employees, live re-validation blocking interim violations (`409`),
+  manager emergency override audit logging (`compliance_overrides` with `SWAP_APPROVAL`),
+  and `401`/`403` RBAC protection on `/manager-decision`.
 """
 
 from __future__ import annotations
@@ -692,3 +691,523 @@ async def test_us10_distinct_auto_expiry_colleague_vs_manager(
         )
         assert late_accept.status_code == 409
         assert late_accept.json()["code"] == "SWAP_EXPIRED"
+
+
+@pytest.mark.asyncio
+async def test_us11_manager_approval_1to1_open_claim_competing_cancel_and_ics_tombstones(
+    started_app: object,
+    async_client: httpx.AsyncClient,
+    manager_client: httpx.AsyncClient,
+    employee_client: httpx.AsyncClient,
+    db_schema: DbHandle,
+    test_settings: Settings,
+) -> None:
+    """US-11: 1-click approval atomicity (1-to-1 + open claim), competing cancel & .ics sync."""
+    anna_id = _lookup_employee_id(db_schema, DEMO_EMAILS["anna"])
+    jasmina_id = _lookup_employee_id(db_schema, DEMO_EMAILS["jasmina"])
+    freja_id = _lookup_employee_id(db_schema, DEMO_EMAILS["freja"])
+    maja_id = _lookup_employee_id(db_schema, DEMO_EMAILS["maja"])
+    sofie_id = _lookup_employee_id(db_schema, DEMO_EMAILS["sofie"])
+
+    settings_res = await manager_client.get("/api/v1/store-settings")
+    shift_types = {st["code"]: st["id"] for st in settings_res.json()["shift_types"]}
+
+    day1 = _next_open_weekday(90)
+    while day1.weekday() >= 4 or is_closed_danish_holiday(day1 + timedelta(days=1)):
+        day1 += timedelta(days=1)
+    day2 = day1 + timedelta(days=1)
+
+    sched = (
+        await manager_client.post(
+            "/api/v1/schedules",
+            json={
+                "name": "US11 Approval Atomicity",
+                "start_date": day1.isoformat(),
+                "end_date": day2.isoformat(),
+            },
+        )
+    ).json()
+    sched_id = sched["id"]
+
+    # Anna covers keyholder on both days; Freja works Day 1 (11-16); Maja works Day 2 (11-16)
+    for d in (day1, day2):
+        assert (
+            await manager_client.post(
+                f"/api/v1/schedules/{sched_id}/shifts",
+                json={
+                    "shift_type_id": shift_types["AABNEVAGT"],
+                    "employee_id": str(anna_id),
+                    "starts_at": _cph_iso(d, 10, 0),
+                    "ends_at": _cph_iso(d, 19, 0),
+                    "break_minutes": 30,
+                },
+            )
+        ).status_code == 201
+
+    freja_d1 = (
+        await manager_client.post(
+            f"/api/v1/schedules/{sched_id}/shifts",
+            json={
+                "shift_type_id": shift_types["MELLEMVAGT"],
+                "employee_id": str(freja_id),
+                "starts_at": _cph_iso(day1, 11, 0),
+                "ends_at": _cph_iso(day1, 16, 0),
+                "break_minutes": 0,
+            },
+        )
+    ).json()
+    maja_d2 = (
+        await manager_client.post(
+            f"/api/v1/schedules/{sched_id}/shifts",
+            json={
+                "shift_type_id": shift_types["MELLEMVAGT"],
+                "employee_id": str(maja_id),
+                "starts_at": _cph_iso(day2, 11, 0),
+                "ends_at": _cph_iso(day2, 16, 0),
+                "break_minutes": 0,
+            },
+        )
+    ).json()
+    assert (await manager_client.post(f"/api/v1/schedules/{sched_id}/publish")).status_code == 200
+
+    async with (
+        _make_client_for(started_app, db_schema, test_settings, DEMO_EMAILS["maja"]) as maja_client,
+        _make_client_for(
+            started_app, db_schema, test_settings, DEMO_EMAILS["jasmina"]
+        ) as jasmina_client,
+        _make_client_for(
+            started_app, db_schema, test_settings, DEMO_EMAILS["sofie"]
+        ) as sofie_client,
+    ):
+        freja_cal_token = (await employee_client.get("/api/v1/calendar/token")).json()[
+            "calendar_token"
+        ]
+        maja_cal_token = (await maja_client.get("/api/v1/calendar/token")).json()["calendar_token"]
+
+        # 1. Create a 1-to-1 swap (Freja D1 <-> Maja D2) and competing handover
+        swap_1to1 = (
+            await employee_client.post(
+                "/api/v1/swap-requests",
+                json={
+                    "request_type": "DIRECT_SWAP_1_TO_1",
+                    "source_shift_id": freja_d1["id"],
+                    "counter_shift_id": maja_d2["id"],
+                    "note": "Bytte mellem dag 1 og dag 2",
+                },
+            )
+        ).json()
+        competing_handover = (
+            await employee_client.post(
+                "/api/v1/swap-requests",
+                json={
+                    "request_type": "DIRECT_HANDOVER",
+                    "source_shift_id": freja_d1["id"],
+                    "target_employee_id": str(jasmina_id),
+                },
+            )
+        ).json()
+        assert competing_handover["status"] == "AFVENTER_KOLLEGA"
+
+        # Maja accepts -> AFVENTER_CHEF
+        acc = await maja_client.post(
+            f"/api/v1/swap-requests/{swap_1to1['id']}/colleague-response",
+            json={"decision": "ACCEPTER"},
+        )
+        assert acc.status_code == 200
+        assert acc.json()["status"] == "AFVENTER_CHEF"
+
+        # Unauthenticated -> 401; non-manager (Freja) -> 403
+        assert (
+            await async_client.post(
+                f"/api/v1/swap-requests/{swap_1to1['id']}/manager-decision",
+                json={"decision": "GODKEND"},
+            )
+        ).status_code == 401
+        non_mgr = await employee_client.post(
+            f"/api/v1/swap-requests/{swap_1to1['id']}/manager-decision",
+            json={"decision": "GODKEND"},
+        )
+        assert non_mgr.status_code == 403
+
+        # Manager GET /swap-requests shows live compliance_warnings (empty = compliant)
+        mgr_list = await manager_client.get("/api/v1/swap-requests")
+        assert mgr_list.status_code == 200
+        mgr_swap_item = next(x for x in mgr_list.json() if x["id"] == swap_1to1["id"])
+        assert mgr_swap_item["compliance_warnings"] == []
+
+        # Manager approves 1-to-1 swap with 1 click -> GODKENDT
+        approve_res = await manager_client.post(
+            f"/api/v1/swap-requests/{swap_1to1['id']}/manager-decision",
+            json={"decision": "GODKEND"},
+        )
+        assert approve_res.status_code == 200
+        approved = approve_res.json()
+        assert approved["status"] == "GODKENDT"
+        assert approved["reviewed_by"] == str(anna_id)
+        assert approved["reviewed_at"] is not None
+
+        # Verify both shifts swapped atomically, version bumped, competing handover ANNULLERET
+        with db_schema.uow_factory() as uow:
+            d1_after = uow.schedules.get_shift(UUID(freja_d1["id"]))
+            d2_after = uow.schedules.get_shift(UUID(maja_d2["id"]))
+            assert d1_after is not None and d2_after is not None
+            assert d1_after.employee_id == maja_id
+            assert d1_after.version == 2
+            assert d1_after.open_status == "NONE"
+            assert d1_after.is_sick_reported is False
+            assert d2_after.employee_id == freja_id
+            assert d2_after.version == 2
+            assert d2_after.open_status == "NONE"
+            assert d2_after.is_sick_reported is False
+
+            comp_after = uow.swaps.get_swap_request(UUID(competing_handover["id"]))
+            assert comp_after is not None
+            assert comp_after.status == "ANNULLERET"
+
+            # Verify notifications for Freja, Maja (approved) and Jasmina (competing cancelled)
+            freja_notifs = uow.notifications.list_for_employee(freja_id)
+            maja_notifs = uow.notifications.list_for_employee(maja_id)
+            jasmina_notifs = uow.notifications.list_for_employee(jasmina_id)
+            assert any("godkendt" in n.title_da.lower() for n in freja_notifs)
+            assert any("godkendt" in n.title_da.lower() for n in maja_notifs)
+            assert any(
+                "annulleret" in n.body_da.lower()
+                and "overtaget af en anden kollega" in n.body_da.lower()
+                for n in jasmina_notifs
+            )
+
+        # Verify .ics tombstones & SEQUENCE updates for BOTH former assignees
+        freja_ics = (await async_client.get(f"/api/v1/calendar/{freja_cal_token}.ics")).text
+        maja_ics = (await async_client.get(f"/api/v1/calendar/{maja_cal_token}.ics")).text
+        assert f"UID:shift-{freja_d1['id']}@bodyshift.local" in freja_ics
+        assert "STATUS:CANCELLED" in freja_ics
+        assert "SEQUENCE:2" in freja_ics
+        assert f"UID:shift-{maja_d2['id']}@bodyshift.local" in freja_ics
+
+        assert f"UID:shift-{maja_d2['id']}@bodyshift.local" in maja_ics
+        assert "STATUS:CANCELLED" in maja_ics
+        assert "SEQUENCE:2" in maja_ics
+        assert f"UID:shift-{freja_d1['id']}@bodyshift.local" in maja_ics
+
+        # 2. Open-shift claim with two competing bidders (Jasmina & Sofie) on Freja's Day 2 shift
+        assert (
+            await employee_client.post(f"/api/v1/shifts/{maja_d2['id']}/post-open")
+        ).status_code == 200
+
+        claim_jasmina = (
+            await jasmina_client.post(
+                "/api/v1/swap-requests",
+                json={
+                    "request_type": "OPEN_SHIFT_CLAIM",
+                    "source_shift_id": maja_d2["id"],
+                },
+            )
+        ).json()
+        claim_sofie = (
+            await sofie_client.post(
+                "/api/v1/swap-requests",
+                json={
+                    "request_type": "OPEN_SHIFT_CLAIM",
+                    "source_shift_id": maja_d2["id"],
+                },
+            )
+        ).json()
+        assert claim_jasmina["status"] == "AFVENTER_CHEF"
+        assert claim_sofie["status"] == "AFVENTER_CHEF"
+
+        # Manager approves Jasmina's claim -> Sofie's competing claim auto-cancels to ANNULLERET
+        approve_claim = await manager_client.post(
+            f"/api/v1/swap-requests/{claim_jasmina['id']}/manager-decision",
+            json={"decision": "GODKEND"},
+        )
+        assert approve_claim.status_code == 200
+        assert approve_claim.json()["status"] == "GODKENDT"
+
+        with db_schema.uow_factory() as uow:
+            d2_final = uow.schedules.get_shift(UUID(maja_d2["id"]))
+            assert d2_final is not None
+            assert d2_final.employee_id == jasmina_id
+            assert d2_final.open_status == "NONE"
+            assert d2_final.version == 3
+
+            sofie_claim_after = uow.swaps.get_swap_request(UUID(claim_sofie["id"]))
+            assert sofie_claim_after is not None
+            assert sofie_claim_after.status == "ANNULLERET"
+
+            sofie_notifs = uow.notifications.list_for_employee(sofie_id)
+            assert any(
+                "annulleret – vagten er overtaget af en anden kollega" in n.body_da.lower()
+                for n in sofie_notifs
+            )
+
+        # Freja's .ics now emits a SEQUENCE:3 STATUS:CANCELLED tombstone for Day 2 shift
+        freja_ics_after = (await async_client.get(f"/api/v1/calendar/{freja_cal_token}.ics")).text
+        assert "SEQUENCE:3" in freja_ics_after
+
+
+@pytest.mark.asyncio
+async def test_us11_manager_reject_leaves_shift_intact_and_notifies_both(
+    started_app: object,
+    manager_client: httpx.AsyncClient,
+    employee_client: httpx.AsyncClient,
+    db_schema: DbHandle,
+    test_settings: Settings,
+) -> None:
+    """US-11: Manager AFVIS sets AFVIST_CHEF, leaves shift unchanged & notifies both employees."""
+    anna_id = _lookup_employee_id(db_schema, DEMO_EMAILS["anna"])
+    jasmina_id = _lookup_employee_id(db_schema, DEMO_EMAILS["jasmina"])
+    freja_id = _lookup_employee_id(db_schema, DEMO_EMAILS["freja"])
+
+    settings_res = await manager_client.get("/api/v1/store-settings")
+    shift_types = {st["code"]: st["id"] for st in settings_res.json()["shift_types"]}
+
+    day = _next_open_weekday(98)
+    sched = (
+        await manager_client.post(
+            "/api/v1/schedules",
+            json={
+                "name": "US11 Reject Flow",
+                "start_date": day.isoformat(),
+                "end_date": day.isoformat(),
+            },
+        )
+    ).json()
+    sched_id = sched["id"]
+
+    assert (
+        await manager_client.post(
+            f"/api/v1/schedules/{sched_id}/shifts",
+            json={
+                "shift_type_id": shift_types["AABNEVAGT"],
+                "employee_id": str(anna_id),
+                "starts_at": _cph_iso(day, 10, 0),
+                "ends_at": _cph_iso(day, 19, 0),
+                "break_minutes": 30,
+            },
+        )
+    ).status_code == 201
+    freja_shift = (
+        await manager_client.post(
+            f"/api/v1/schedules/{sched_id}/shifts",
+            json={
+                "shift_type_id": shift_types["MELLEMVAGT"],
+                "employee_id": str(freja_id),
+                "starts_at": _cph_iso(day, 11, 0),
+                "ends_at": _cph_iso(day, 16, 0),
+                "break_minutes": 0,
+            },
+        )
+    ).json()
+    assert (await manager_client.post(f"/api/v1/schedules/{sched_id}/publish")).status_code == 200
+
+    handover = (
+        await employee_client.post(
+            "/api/v1/swap-requests",
+            json={
+                "request_type": "DIRECT_HANDOVER",
+                "source_shift_id": freja_shift["id"],
+                "target_employee_id": str(jasmina_id),
+            },
+        )
+    ).json()
+
+    async with _make_client_for(
+        started_app, db_schema, test_settings, DEMO_EMAILS["jasmina"]
+    ) as jasmina_client:
+        assert (
+            await jasmina_client.post(
+                f"/api/v1/swap-requests/{handover['id']}/colleague-response",
+                json={"decision": "ACCEPTER"},
+            )
+        ).status_code == 200
+
+    reject_res = await manager_client.post(
+        f"/api/v1/swap-requests/{handover['id']}/manager-decision",
+        json={"decision": "AFVIS"},
+    )
+    assert reject_res.status_code == 200
+    rejected = reject_res.json()
+    assert rejected["status"] == "AFVIST_CHEF"
+    assert rejected["reviewed_by"] == str(anna_id)
+    assert rejected["reviewed_at"] is not None
+
+    # Shift stays unchanged (owner = Freja, version = 1, zero tombstones)
+    with db_schema.uow_factory() as uow:
+        shift_after = uow.schedules.get_shift(UUID(freja_shift["id"]))
+        assert shift_after is not None
+        assert shift_after.employee_id == freja_id
+        assert shift_after.version == 1
+        assert uow.schedules.list_tombstones_for_employee(freja_id) == []
+
+        freja_notifs = uow.notifications.list_for_employee(freja_id)
+        jasmina_notifs = uow.notifications.list_for_employee(jasmina_id)
+        assert any("afvist" in n.title_da.lower() for n in freja_notifs)
+        assert any("afvist" in n.title_da.lower() for n in jasmina_notifs)
+
+    # Re-deciding an already-finalised request -> 409
+    repeat = await manager_client.post(
+        f"/api/v1/swap-requests/{handover['id']}/manager-decision",
+        json={"decision": "GODKEND"},
+    )
+    assert repeat.status_code == 409
+
+
+@pytest.mark.asyncio
+async def test_us11_manager_revalidation_blocks_interim_violation_and_logs_override_audit(
+    started_app: object,
+    manager_client: httpx.AsyncClient,
+    employee_client: httpx.AsyncClient,
+    db_schema: DbHandle,
+    test_settings: Settings,
+) -> None:
+    """US-11: Interim rule break blocks approval with 409; override logs SWAP_APPROVAL audit."""
+    anna_id = _lookup_employee_id(db_schema, DEMO_EMAILS["anna"])
+    freja_id = _lookup_employee_id(db_schema, DEMO_EMAILS["freja"])
+    maja_id = _lookup_employee_id(db_schema, DEMO_EMAILS["maja"])
+
+    settings_res = await manager_client.get("/api/v1/store-settings")
+    shift_types = {st["code"]: st["id"] for st in settings_res.json()["shift_types"]}
+
+    day1 = _next_open_weekday(104)
+    while day1.weekday() >= 4 or is_closed_danish_holiday(day1 + timedelta(days=1)):
+        day1 += timedelta(days=1)
+    day2 = day1 + timedelta(days=1)
+
+    sched = (
+        await manager_client.post(
+            "/api/v1/schedules",
+            json={
+                "name": "US11 Interim Rule Break & Override",
+                "start_date": day1.isoformat(),
+                "end_date": day2.isoformat(),
+            },
+        )
+    ).json()
+    sched_id = sched["id"]
+
+    # Anna covers keyholder on both days; Freja works Day 2 09:30-14:30
+    for d in (day1, day2):
+        assert (
+            await manager_client.post(
+                f"/api/v1/schedules/{sched_id}/shifts",
+                json={
+                    "shift_type_id": shift_types["AABNEVAGT"],
+                    "employee_id": str(anna_id),
+                    "starts_at": _cph_iso(d, 10, 0),
+                    "ends_at": _cph_iso(d, 19, 0),
+                    "break_minutes": 30,
+                },
+            )
+        ).status_code == 201
+    freja_d2 = (
+        await manager_client.post(
+            f"/api/v1/schedules/{sched_id}/shifts",
+            json={
+                "shift_type_id": shift_types["MELLEMVAGT"],
+                "employee_id": str(freja_id),
+                "starts_at": _cph_iso(day2, 9, 30),
+                "ends_at": _cph_iso(day2, 14, 30),
+                "break_minutes": 0,
+            },
+        )
+    ).json()
+    assert (await manager_client.post(f"/api/v1/schedules/{sched_id}/publish")).status_code == 200
+
+    # Compliant handover: Freja -> Maja on Day 2 (Maja is free on Day 1 & Day 2)
+    handover = (
+        await employee_client.post(
+            "/api/v1/swap-requests",
+            json={
+                "request_type": "DIRECT_HANDOVER",
+                "source_shift_id": freja_d2["id"],
+                "target_employee_id": str(maja_id),
+            },
+        )
+    ).json()
+    async with _make_client_for(
+        started_app, db_schema, test_settings, DEMO_EMAILS["maja"]
+    ) as maja_client:
+        assert (
+            await maja_client.post(
+                f"/api/v1/swap-requests/{handover['id']}/colleague-response",
+                json={"decision": "ACCEPTER"},
+            )
+        ).status_code == 200
+
+    # Interim edit: Manager schedules Maja late on Day 1 (15:00-23:00 -> only 10h30m rest!)
+    assert (
+        await manager_client.post(
+            f"/api/v1/schedules/{sched_id}/shifts",
+            json={
+                "shift_type_id": shift_types["LUKKEVAGT"],
+                "employee_id": str(maja_id),
+                "starts_at": _cph_iso(day1, 15, 0),
+                "ends_at": _cph_iso(day1, 23, 0),
+                "break_minutes": 30,
+            },
+        )
+    ).status_code == 201
+
+    # Manager GET /swap-requests surfaces live REST_11H blocking warning
+    mgr_list = await manager_client.get("/api/v1/swap-requests")
+    assert mgr_list.status_code == 200
+    pending_item = next(x for x in mgr_list.json() if x["id"] == handover["id"])
+    assert any(
+        w["rule_code"] == "REST_11H" and w["severity"] == "BLOCKING"
+        for w in pending_item["compliance_warnings"]
+    )
+
+    # 1-click GODKEND without override -> 409 ComplianceConflictError
+    blocked = await manager_client.post(
+        f"/api/v1/swap-requests/{handover['id']}/manager-decision",
+        json={"decision": "GODKEND"},
+    )
+    assert blocked.status_code == 409
+    assert blocked.json()["code"] == "COMPLIANCE_VIOLATION"
+    assert any(w["rule_code"] == "REST_11H" for w in blocked.json()["warnings"])
+
+    # Short override justification -> 422
+    short_override = await manager_client.post(
+        f"/api/v1/swap-requests/{handover['id']}/manager-decision",
+        json={
+            "decision": "GODKEND",
+            "override": {"override_confirmed": True, "justification": "nej"},
+        },
+    )
+    assert short_override.status_code == 422
+
+    # Valid manager emergency override -> 200 OK & immutable SWAP_APPROVAL audit row
+    justification = "Akut bemanding ved sygdom – aftalt direkte med Maja."
+    overridden = await manager_client.post(
+        f"/api/v1/swap-requests/{handover['id']}/manager-decision",
+        json={
+            "decision": "GODKEND",
+            "override": {
+                "override_confirmed": True,
+                "justification": justification,
+            },
+        },
+    )
+    assert overridden.status_code == 200
+    assert overridden.json()["status"] == "GODKENDT"
+
+    with db_schema.uow_factory() as uow:
+        shift_after = uow.schedules.get_shift(UUID(freja_d2["id"]))
+        assert shift_after is not None
+        assert shift_after.employee_id == maja_id
+        assert shift_after.version == 2
+
+        overrides = uow.schedules.list_overrides_for_schedule(UUID(sched_id))
+        swap_overrides = [
+            ov
+            for ov in overrides
+            if ov.context_type == "SWAP_APPROVAL"
+            and ov.swap_request_id == UUID(handover["id"])
+        ]
+        assert len(swap_overrides) >= 1
+        assert any(
+            ov.rule_code == "REST_11H"
+            and ov.justification == justification
+            and ov.manager_id == anna_id
+            for ov in swap_overrides
+        )

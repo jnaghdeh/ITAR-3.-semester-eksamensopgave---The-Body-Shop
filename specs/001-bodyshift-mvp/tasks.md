@@ -252,13 +252,13 @@ description: "Actionable, dependency-ordered task list for BodyShift MVP impleme
 
 ### Implementation for User Story US-11
 
-- [ ] T073 [US-11] Implement `decide_swap` in `backend/src/bodyshift/business/services/swap_service.py`: lock affected `shifts` row(s) (`SELECT ... FOR UPDATE`), re-evaluate all 7 compliance rules via `engine.py`, block with `409 ComplianceConflictError` unless clean or valid *Butikschef* `OverrideInput` (logging `compliance_overrides` with `context_type='SWAP_APPROVAL'`), atomically swap/reassign `employee_id`, reset `open_status='NONE'` and `is_sick_reported=FALSE`, increment `version`, insert `shift_assignment_tombstones` for former assignee(s), cancel all competing pending requests for the same shift(s) (`ANNULLERET`), persist Danish notifications, and emit `swap.updated` + `shift.updated` WS events; on `AFVIS`, set `AFVIST_CHEF` without altering shifts and notify affected employees
-- [ ] T074 [US-11] Implement `POST /api/v1/swap-requests/{swap_id}/manager-decision` (`BUTIKSCHEF` only) in `backend/src/bodyshift/presentation/api/routes/swaps.py` and include live compliance-summary badges on manager `GET /api/v1/swap-requests` responses
-- [ ] T075 [US-11] Add manager *Godkendelse af vagtbytter* queue with live Danish compliance check badges, one-click *Godkend* / *Afvis* buttons, and `ComplianceWarningModal` emergency override fallback in `frontend/src/pages/LedigeVagterOgByttePage.tsx`
+- [X] T073 [US-11] Implement `decide_swap` in `backend/src/bodyshift/business/services/swap_service.py`: lock affected `shifts` row(s) (`SELECT ... FOR UPDATE`), re-evaluate all 7 compliance rules via `engine.py`, block with `409 ComplianceConflictError` unless clean or valid *Butikschef* `OverrideInput` (logging `compliance_overrides` with `context_type='SWAP_APPROVAL'`), atomically swap/reassign `employee_id`, reset `open_status='NONE'` and `is_sick_reported=FALSE`, increment `version`, insert `shift_assignment_tombstones` for former assignee(s), cancel all competing pending requests for the same shift(s) (`ANNULLERET`), persist Danish notifications, and emit `swap.updated` + `shift.updated` WS events; on `AFVIS`, set `AFVIST_CHEF` without altering shifts and notify affected employees
+- [X] T074 [US-11] Implement `POST /api/v1/swap-requests/{swap_id}/manager-decision` (`BUTIKSCHEF` only) in `backend/src/bodyshift/presentation/api/routes/swaps.py` and include live compliance-summary badges on manager `GET /api/v1/swap-requests` responses
+- [X] T075 [US-11] Add manager *Godkendelse af vagtbytter* queue with live Danish compliance check badges, one-click *Godkend* / *Afvis* buttons, and `ComplianceWarningModal` emergency override fallback in `frontend/src/pages/LedigeVagterOgByttePage.tsx`
 
 ### Tests for User Story US-11
 
-- [ ] T076 [US-11] Expand `backend/tests/integration/test_swaps_sick.py` verifying 1-click approval atomicity (1-to-1 swap + open-shift claim), competing-request auto-cancellation (`ANNULLERET`), `.ics` tombstone & `SEQUENCE` updates, `AFVIS` leaving shifts intact, manager override audit logging, and `403` for non-manager decision attempts
+- [X] T076 [US-11] Expand `backend/tests/integration/test_swaps_sick.py` verifying 1-click approval atomicity (1-to-1 swap + open-shift claim), competing-request auto-cancellation (`ANNULLERET`), `.ics` tombstone & `SEQUENCE` updates, `AFVIS` leaving shifts intact, manager override audit logging, and `403` for non-manager decision attempts
 
 **Checkpoint**: User Stories `US-10` and `US-11` are complete and independently verified.
 

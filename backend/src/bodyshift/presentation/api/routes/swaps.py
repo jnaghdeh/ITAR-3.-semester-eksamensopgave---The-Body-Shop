@@ -1,7 +1,7 @@
-"""Shift swap & open-shift claim REST routes (`/api/v1/swap-requests`, T070, US-10).
+"""Shift swap & open-shift claim REST routes (`/api/v1/swap-requests`, T070, T074, US-10, US-11).
 
 Layer 1 (presentation) ONLY: delegates pre-validation, colleague response, expiry,
-and cancellation to SwapService.
+cancellation, and one-click manager approval/rejection to SwapService.
 """
 
 from __future__ import annotations
@@ -10,9 +10,17 @@ from uuid import UUID
 
 from fastapi import APIRouter, Depends, status
 
-from bodyshift.business.models import AuthenticatedUser, SwapRequestItem
+from bodyshift.business.models import (
+    AuthenticatedUser,
+    OverrideRequestData,
+    SwapRequestItem,
+)
 from bodyshift.business.services.swap_service import SwapService
-from bodyshift.presentation.deps import get_swap_service, require_active_password
+from bodyshift.presentation.deps import (
+    get_swap_service,
+    require_active_password,
+    require_manager,
+)
 from bodyshift.presentation.schemas.common import (
     ComplianceConflictError,
     ComplianceWarning,
@@ -22,6 +30,7 @@ from bodyshift.presentation.schemas.common import (
 )
 from bodyshift.presentation.schemas.swaps import (
     ColleagueResponseRequest,
+    SwapDecisionRequest,
     SwapRequestCreate,
     SwapRequestRead,
     SwapRequestStatusEnum,
@@ -168,4 +177,47 @@ def cancel_swap_request(
     service: SwapService = Depends(get_swap_service),
 ) -> SwapRequestRead:
     updated = service.cancel_swap_request(current_user, swap_id)
+    return to_swap_dto(updated)
+
+
+@router.post(
+    "/{swap_id}/manager-decision",
+    response_model=SwapRequestRead,
+    summary=(
+        "One-click Butikschef approval or rejection; atomically updates SSOT schedule, "
+        ".ics feeds, competing bids & notifications (US-11)"
+    ),
+    responses={
+        401: {"model": ErrorResponse, "description": "Unauthorized"},
+        403: {"model": ErrorResponse, "description": "Forbidden (Butikschef only)"},
+        404: {"model": ErrorResponse, "description": "Swap request not found"},
+        409: {
+            "model": ComplianceConflictError,
+            "description": (
+                "Compliance violation requires override justification or request expired"
+            ),
+        },
+        422: {"model": ErrorResponse, "description": "Validation error"},
+    },
+)
+def manager_decision(
+    swap_id: UUID,
+    payload: SwapDecisionRequest,
+    current_user: AuthenticatedUser = Depends(require_manager),
+    service: SwapService = Depends(get_swap_service),
+) -> SwapRequestRead:
+    override_data = (
+        OverrideRequestData(
+            override_confirmed=payload.override.override_confirmed,
+            justification=payload.override.justification,
+        )
+        if payload.override is not None
+        else None
+    )
+    updated = service.decide_swap(
+        current_user,
+        swap_id,
+        decision=payload.decision.value,
+        override=override_data,
+    )
     return to_swap_dto(updated)

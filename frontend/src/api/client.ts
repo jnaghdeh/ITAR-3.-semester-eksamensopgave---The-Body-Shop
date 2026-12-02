@@ -44,6 +44,7 @@ import type {
   ShiftUpsertRequest,
   StoreSettingsRead,
   StoreSettingsUpdate,
+  SwapDecisionRequest,
   SwapRequestCreate,
   SwapRequestRead,
   UnavailabilityCreate,
@@ -714,4 +715,14 @@ export function respondToSwapAsColleague(
 
 export function cancelSwapRequest(swapId: string): Promise<SwapRequestRead> {
   return apiPost<SwapRequestRead>(`/swap-requests/${swapId}/cancel`);
+}
+
+export function decideSwapAsManager(
+  swapId: string,
+  payload: SwapDecisionRequest
+): Promise<SwapRequestRead> {
+  return apiPost<SwapRequestRead>(
+    `/swap-requests/${swapId}/manager-decision`,
+    payload
+  );
 }
