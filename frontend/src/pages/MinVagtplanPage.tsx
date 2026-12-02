@@ -30,6 +30,7 @@ import {
   Hourglass,
   KeyRound,
   Lock,
+  MessageSquare,
   Moon,
   Package,
   RefreshCw,
@@ -940,14 +941,6 @@ export function MinVagtplanPage() {
                     new Date(shift.ends_at).getTime() >= nowMs &&
                     !shift.is_sick_reported &&
                     !activeSick;
-                  if (
-                    !shift.pending_confirmation_id &&
-                    !shift.is_sick_reported &&
-                    !isPendingSick &&
-                    !isReportable
-                  ) {
-                    return null;
-                  }
                   return (
                     <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2">
                       <div className="flex flex-wrap gap-2">
@@ -976,19 +969,31 @@ export function MinVagtplanPage() {
                           </span>
                         )}
                       </div>
-                      {isReportable && (
-                        <button
-                          type="button"
-                          onClick={() => openSickModal(shift.id)}
-                          className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl border border-purple-200 bg-purple-50/80 px-3 py-1.5 text-xs font-semibold text-purple-950 transition hover:bg-purple-100"
+                      <div className="flex flex-wrap items-center gap-2">
+                        <Link
+                          to={`/chat?shiftId=${shift.id}`}
+                          className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl border border-brand-200 bg-brand-50/80 px-3 py-1.5 text-xs font-semibold text-brand-900 transition hover:bg-brand-100"
                         >
-                          <Thermometer
+                          <MessageSquare
                             className="h-3.5 w-3.5"
                             aria-hidden={true}
                           />
-                          Meld syg
-                        </button>
-                      )}
+                          Vagtchat
+                        </Link>
+                        {isReportable && (
+                          <button
+                            type="button"
+                            onClick={() => openSickModal(shift.id)}
+                            className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl border border-purple-200 bg-purple-50/80 px-3 py-1.5 text-xs font-semibold text-purple-950 transition hover:bg-purple-100"
+                          >
+                            <Thermometer
+                              className="h-3.5 w-3.5"
+                              aria-hidden={true}
+                            />
+                            Meld syg
+                          </button>
+                        )}
+                      </div>
                     </div>
                   );
                 })()}

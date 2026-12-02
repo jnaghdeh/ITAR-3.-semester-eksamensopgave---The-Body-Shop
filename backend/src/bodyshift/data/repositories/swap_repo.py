@@ -219,6 +219,45 @@ class SwapRepository:
 
         return run_db_operation(_exec)
 
+    def list_for_shift(
+        self,
+        shift_id: UUID,
+        *,
+        statuses: tuple[str, ...] | None = None,
+    ) -> list[SwapRequestRecord]:
+        """Return swap requests touching `shift_id`, optionally filtered by `statuses`."""
+        if statuses is not None:
+            for st in statuses:
+                if st not in VALID_SWAP_STATUSES:
+                    raise ValueError(f"Unsupported swap status: {st!r}")
+
+        def _exec() -> list[SwapRequestRecord]:
+            with self._conn.cursor() as cur:
+                if statuses is not None:
+                    cur.execute(
+                        f"""
+                        SELECT {_SWAP_COLUMNS}
+                        FROM swap_requests
+                        WHERE status = ANY(%s)
+                          AND (source_shift_id = %s OR counter_shift_id = %s)
+                        ORDER BY created_at DESC, id DESC
+                        """,
+                        (list(statuses), shift_id, shift_id),
+                    )
+                else:
+                    cur.execute(
+                        f"""
+                        SELECT {_SWAP_COLUMNS}
+                        FROM swap_requests
+                        WHERE source_shift_id = %s OR counter_shift_id = %s
+                        ORDER BY created_at DESC, id DESC
+                        """,
+                        (shift_id, shift_id),
+                    )
+                return [_row_to_swap_request(row) for row in cur.fetchall()]
+
+        return run_db_operation(_exec)
+
     def update_status(
         self,
         swap_id: UUID,

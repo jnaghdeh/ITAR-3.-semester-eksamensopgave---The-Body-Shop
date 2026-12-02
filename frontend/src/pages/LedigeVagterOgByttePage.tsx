@@ -33,6 +33,7 @@ import {
   Hourglass,
   KeyRound,
   Megaphone,
+  MessageSquare,
   RefreshCw,
   Send,
   ShieldAlert,
@@ -1318,15 +1319,27 @@ export function LedigeVagterOgByttePage() {
                         />
                         Du opfylder alle arbejdstids- og kompetenceregler
                       </p>
-                      <button
-                        type="button"
-                        disabled={isClaiming}
-                        onClick={() => void handleClaimOpenShift(item)}
-                        className="inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-xl bg-brand-800 px-4 py-2 text-sm font-semibold text-white shadow-sm transition hover:bg-brand-900 disabled:opacity-60"
-                      >
-                        <Hand className="h-4 w-4" aria-hidden={true} />
-                        {isClaiming ? "Sender bud…" : "Byd ind på vagt"}
-                      </button>
+                      <div className="flex flex-wrap items-center gap-2">
+                        <Link
+                          to={`/chat?shiftId=${shift.id}`}
+                          className="inline-flex min-h-[44px] flex-1 items-center justify-center gap-1.5 rounded-xl border border-brand-200 bg-brand-50 px-3.5 py-2 text-sm font-semibold text-brand-900 transition hover:bg-brand-100 sm:flex-none"
+                        >
+                          <MessageSquare
+                            className="h-4 w-4"
+                            aria-hidden={true}
+                          />
+                          Vagtchat
+                        </Link>
+                        <button
+                          type="button"
+                          disabled={isClaiming}
+                          onClick={() => void handleClaimOpenShift(item)}
+                          className="inline-flex min-h-[44px] flex-1 items-center justify-center gap-1.5 rounded-xl bg-brand-800 px-4 py-2 text-sm font-semibold text-white shadow-sm transition hover:bg-brand-900 disabled:opacity-60 sm:flex-none"
+                        >
+                          <Hand className="h-4 w-4" aria-hidden={true} />
+                          {isClaiming ? "Sender bud…" : "Byd ind på vagt"}
+                        </button>
+                      </div>
                     </div>
                   ) : (
                     <div className="mt-3.5 space-y-2 border-t border-stone-100 pt-3">
@@ -1348,13 +1361,25 @@ export function LedigeVagterOgByttePage() {
                           </ul>
                         </div>
 
-                        <button
-                          type="button"
-                          disabled
-                          className="inline-flex min-h-[44px] shrink-0 cursor-not-allowed items-center justify-center gap-1.5 rounded-xl border border-stone-200 bg-stone-100 px-4 py-2 text-sm font-semibold text-stone-400"
-                        >
-                          Kan ikke overtages
-                        </button>
+                        <div className="flex flex-wrap items-center gap-2">
+                          <Link
+                            to={`/chat?shiftId=${shift.id}`}
+                            className="inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-xl border border-brand-200 bg-brand-50 px-3.5 py-2 text-sm font-semibold text-brand-900 transition hover:bg-brand-100"
+                          >
+                            <MessageSquare
+                              className="h-4 w-4"
+                              aria-hidden={true}
+                            />
+                            Vagtchat
+                          </Link>
+                          <button
+                            type="button"
+                            disabled
+                            className="inline-flex min-h-[44px] shrink-0 cursor-not-allowed items-center justify-center gap-1.5 rounded-xl border border-stone-200 bg-stone-100 px-4 py-2 text-sm font-semibold text-stone-400"
+                          >
+                            Kan ikke overtages
+                          </button>
+                        </div>
                       </div>
                     </div>
                   )}

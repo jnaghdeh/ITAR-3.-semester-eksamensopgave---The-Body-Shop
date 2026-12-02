@@ -11,6 +11,7 @@ import psycopg
 from psycopg_pool import ConnectionPool, PoolClosed, PoolTimeout
 
 from bodyshift.data.db import DataError, translate_db_error
+from bodyshift.data.repositories.chat_repo import ChatRepository
 from bodyshift.data.repositories.employee_repo import EmployeeRepository
 from bodyshift.data.repositories.notification_repo import NotificationRepository
 from bodyshift.data.repositories.planning_repo import PlanningRepository
@@ -38,6 +39,7 @@ class UnitOfWork:
         self._notifications: NotificationRepository | None = None
         self._swaps: SwapRepository | None = None
         self._sick_reports: SickReportRepository | None = None
+        self._chat: ChatRepository | None = None
 
     @property
     def conn(self) -> psycopg.Connection[Any]:
@@ -93,6 +95,12 @@ class UnitOfWork:
             raise RuntimeError("UnitOfWork must be used as an active context manager.")
         return self._sick_reports
 
+    @property
+    def chat(self) -> ChatRepository:
+        if self._chat is None:
+            raise RuntimeError("UnitOfWork must be used as an active context manager.")
+        return self._chat
+
     def __enter__(self) -> UnitOfWork:
         if self._stack is not None:
             raise RuntimeError("UnitOfWork is already active and cannot be re-entered.")
@@ -131,6 +139,7 @@ class UnitOfWork:
         self._notifications = NotificationRepository(_bound_conn)
         self._swaps = SwapRepository(_bound_conn)
         self._sick_reports = SickReportRepository(_bound_conn)
+        self._chat = ChatRepository(_bound_conn)
         return self
 
     def __exit__(
@@ -151,6 +160,7 @@ class UnitOfWork:
         self._notifications = None
         self._swaps = None
         self._sick_reports = None
+        self._chat = None
         if stack is None:
             return False
         try:

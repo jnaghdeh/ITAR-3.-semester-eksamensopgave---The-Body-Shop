@@ -16,6 +16,10 @@
 import type {
   CalendarTokenResponse,
   ChangePasswordRequest,
+  ChatMessageCreate,
+  ChatMessageRead,
+  ChatThreadCreate,
+  ChatThreadRead,
   ColleagueResponseRequest,
   ComplianceWarning,
   CurrentUser,
@@ -763,4 +767,45 @@ export function releaseSickShift(
   return apiPost<SickShiftReleaseResponse>(
     `/sick-reports/${sickReportId}/release-shift`
   );
+}
+
+// =============================================================================
+// Contextual shift chat & messaging endpoints (US-14, US-16)
+// =============================================================================
+
+export function fetchChatThreads(
+  signal?: AbortSignal
+): Promise<ChatThreadRead[]> {
+  return apiGet<ChatThreadRead[]>("/chat/threads", { signal });
+}
+
+export function openOrCreateChatThread(
+  payload: ChatThreadCreate
+): Promise<ChatThreadRead> {
+  return apiPost<ChatThreadRead>("/chat/threads", payload);
+}
+
+export function fetchChatMessages(
+  threadId: string,
+  signal?: AbortSignal
+): Promise<ChatMessageRead[]> {
+  return apiGet<ChatMessageRead[]>(`/chat/threads/${threadId}/messages`, {
+    signal,
+  });
+}
+
+export function sendChatMessage(
+  threadId: string,
+  payload: ChatMessageCreate
+): Promise<ChatMessageRead> {
+  return apiPost<ChatMessageRead>(
+    `/chat/threads/${threadId}/messages`,
+    payload
+  );
+}
+
+export function takeoverShiftFromChat(
+  threadId: string
+): Promise<SwapRequestRead> {
+  return apiPost<SwapRequestRead>(`/chat/threads/${threadId}/takeover`);
 }

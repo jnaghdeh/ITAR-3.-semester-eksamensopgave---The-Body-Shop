@@ -6,12 +6,14 @@
  * *Vareopfyldning*).
  */
 
+import { Link } from "react-router-dom";
 import {
   AlertTriangle,
   Clock,
   Coffee,
   Hourglass,
   KeyRound,
+  MessageSquare,
   Moon,
   Package,
   ShieldCheck,
@@ -26,6 +28,7 @@ interface ShiftCardProps {
   shift: ShiftRead;
   compact?: boolean;
   onClick?: (shift: ShiftRead) => void;
+  showChatLink?: boolean;
 }
 
 export function formatShiftTimeDa(iso: string): string {
@@ -71,9 +74,29 @@ function competencyShortDa(comp: Competency): {
   }
 }
 
-export function ShiftCard({ shift, compact = false, onClick }: ShiftCardProps) {
+export function ShiftCard({
+  shift,
+  compact = false,
+  onClick,
+  showChatLink = false,
+}: ShiftCardProps) {
   const startHhmm = formatShiftTimeDa(shift.starts_at);
   const endHhmm = formatShiftTimeDa(shift.ends_at);
+
+  const chatLinkNode = showChatLink ? (
+    <Link
+      to={`/chat?shiftId=${shift.id}`}
+      className={[
+        "inline-flex items-center justify-center gap-1.5 rounded-lg border border-brand-200 bg-brand-50/70 font-semibold text-brand-900 transition hover:bg-brand-100",
+        compact
+          ? "mt-1.5 min-h-[36px] w-full px-2 py-1 text-[11px]"
+          : "mt-2.5 min-h-[40px] px-3 py-1.5 text-xs",
+      ].join(" ")}
+    >
+      <MessageSquare className="h-3.5 w-3.5 shrink-0" aria-hidden={true} />
+      Vagtchat
+    </Link>
+  ) : null;
 
   const content = (
     <div
@@ -164,18 +187,23 @@ export function ShiftCard({ shift, compact = false, onClick }: ShiftCardProps) {
           {shift.notes}
         </p>
       )}
+
+      {!onClick && chatLinkNode}
     </div>
   );
 
   if (onClick) {
     return (
-      <button
-        type="button"
-        onClick={() => onClick(shift)}
-        className="block w-full min-h-[44px] rounded-xl text-left focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand-700"
-      >
-        {content}
-      </button>
+      <div className="w-full">
+        <button
+          type="button"
+          onClick={() => onClick(shift)}
+          className="block w-full min-h-[44px] rounded-xl text-left focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand-700"
+        >
+          {content}
+        </button>
+        {chatLinkNode}
+      </div>
     );
   }
 

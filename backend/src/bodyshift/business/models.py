@@ -384,3 +384,41 @@ class SickShiftReleaseResult:
     sick_report: SickReportItem
     shift: ShiftDetail
     notified_employee_ids: tuple[UUID, ...]
+
+
+@dataclass(frozen=True, slots=True)
+class ChatShiftContextData:
+    """Embedded shift header context automatically pinned to `SHIFT` chat threads (US-14)."""
+
+    shift_id: UUID
+    local_date: date
+    starts_at: datetime
+    ends_at: datetime
+    shift_type_name_da: str
+    color_hex: str
+    open_status: str
+
+
+@dataclass(frozen=True, slots=True)
+class ChatThreadItem:
+    """Domain representation of an accessible chat thread (GDPR-safe members)."""
+
+    id: UUID
+    thread_type: str
+    title: str | None
+    shift_context: ChatShiftContextData | None
+    members: tuple[ColleagueSummary, ...]
+    created_at: datetime
+
+
+@dataclass(frozen=True, slots=True)
+class ChatMessageItem:
+    """Domain representation of a persisted chat message."""
+
+    id: UUID
+    thread_id: UUID
+    sender_id: UUID
+    sender_name: str
+    body: str
+    message_kind: str
+    created_at: datetime

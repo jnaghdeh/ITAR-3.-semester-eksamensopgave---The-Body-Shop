@@ -313,6 +313,8 @@ export function TeamoversigtPage() {
 
   const renderShiftItem = (shift: ShiftRead, compact = false) => {
     const isOwn = Boolean(user && shift.employee?.id === user.id);
+    const canOpenChat =
+      isManager || isOwn || shift.open_status !== "NONE";
     return (
       <div
         key={shift.id}
@@ -322,7 +324,11 @@ export function TeamoversigtPage() {
             : undefined
         }
       >
-        <ShiftCard shift={shift} compact={compact} />
+        <ShiftCard
+          shift={shift}
+          compact={compact}
+          showChatLink={canOpenChat}
+        />
         {isOwn && (
           <div className="mt-1 flex items-center gap-1 px-1 text-[11px] font-semibold text-brand-800">
             <UserCheck className="h-3 w-3 shrink-0" aria-hidden={true} />

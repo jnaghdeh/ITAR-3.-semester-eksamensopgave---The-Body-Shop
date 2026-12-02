@@ -16,7 +16,7 @@ Enforces:
 
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from datetime import UTC, date, datetime, time, timedelta
 from typing import Any
 from uuid import UUID
@@ -839,6 +839,9 @@ class SwapService:
         target_employee_id: UUID | None = None,
         note: str | None = None,
         initiated_from_chat_message_id: UUID | None = None,
+        before_insert_hook: (
+            Callable[[UnitOfWork, ShiftRecord, Mapping[UUID, EmployeeRecord]], UUID | None] | None
+        ) = None,
         now_utc: datetime | None = None,
     ) -> SwapRequestItem:
         """Create a pre-validated 1-to-1 swap, handover, or open/sick shift claim (`US-10`)."""
@@ -1071,6 +1074,12 @@ class SwapService:
                         ),
                     )
 
+                effective_chat_msg_id = initiated_from_chat_message_id
+                if before_insert_hook is not None:
+                    hook_msg_id = before_insert_hook(uow, source_shift, employees)
+                    if hook_msg_id is not None:
+                        effective_chat_msg_id = hook_msg_id
+
                 created = uow.swaps.create_swap_request(
                     request_type=request_type,
                     source_shift_id=source_shift.id,
@@ -1080,7 +1089,7 @@ class SwapService:
                     status=initial_status,
                     expires_at=expires_at,
                     note=clean_note,
-                    initiated_from_chat_message_id=initiated_from_chat_message_id,
+                    initiated_from_chat_message_id=effective_chat_msg_id,
                 )
 
                 # Persist Danish notifications

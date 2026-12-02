@@ -418,6 +418,51 @@ export interface SickShiftReleaseResponse {
   notified_employee_ids: string[];
 }
 
+export type ChatThreadCreateType = "SHIFT" | "DIRECT_1_TO_1";
+
+export type ChatThreadType = "SHIFT" | "STORE_GROUP" | "DIRECT_1_TO_1";
+
+export type ChatMessageKind = "TEXT" | "SHIFT_TAKEOVER_REQUEST" | "SYSTEM_EVENT";
+
+export interface ChatThreadCreate {
+  thread_type: ChatThreadCreateType;
+  shift_id?: string | null;
+  other_employee_id?: string | null;
+}
+
+export interface ChatShiftContext {
+  shift_id: string;
+  local_date: string;
+  starts_at: string;
+  ends_at: string;
+  shift_type_name_da: string;
+  color_hex: string;
+  open_status: ShiftOpenStatus;
+}
+
+export interface ChatThreadRead {
+  id: string;
+  thread_type: ChatThreadType;
+  title: string | null;
+  shift_context: ChatShiftContext | null;
+  members: EmployeeColleagueSummary[];
+  created_at: string;
+}
+
+export interface ChatMessageCreate {
+  body: string;
+}
+
+export interface ChatMessageRead {
+  id: string;
+  thread_id: string;
+  sender_id: string;
+  sender_name: string;
+  body: string;
+  message_kind: ChatMessageKind;
+  created_at: string;
+}
+
 export type NotificationCategory =
   | "CRITICAL_SHIFT"
   | "SWAP_AND_SICK"

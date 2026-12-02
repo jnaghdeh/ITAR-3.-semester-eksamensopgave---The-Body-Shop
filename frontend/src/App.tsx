@@ -34,6 +34,7 @@ import { MinVagtplanPage } from "./pages/MinVagtplanPage";
 import { PlanlaeggerPage } from "./pages/PlanlaeggerPage";
 import { TeamoversigtPage } from "./pages/TeamoversigtPage";
 import { UtilgaengelighedPage } from "./pages/UtilgaengelighedPage";
+import { VagtOgTeamChatPage } from "./pages/VagtOgTeamChatPage";
 
 function LoadingScreen() {
   return (
@@ -133,16 +134,7 @@ export default function App() {
                 element={<UtilgaengelighedPage />}
               />
               <Route path="/vagtbytte" element={<LedigeVagterOgByttePage />} />
-              <Route
-                path="/chat"
-                element={
-                  <PlaceholderPage
-                    title="Vagt- og teamchat"
-                    description="Kontekstbaseret vagtchat, butiksgruppechat og direkte beskeder."
-                    storyRef="US-14 & US-16"
-                  />
-                }
-              />
+              <Route path="/chat" element={<VagtOgTeamChatPage />} />
               <Route
                 path="/opslagstavle"
                 element={

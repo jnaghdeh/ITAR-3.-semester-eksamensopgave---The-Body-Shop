@@ -21,6 +21,7 @@ from bodyshift.business.exceptions import (
 )
 from bodyshift.business.models import AuthenticatedUser
 from bodyshift.business.services.auth_service import AuthService
+from bodyshift.business.services.chat_service import ChatService
 from bodyshift.business.services.employee_service import EmployeeService
 from bodyshift.business.services.health_service import HealthService
 from bodyshift.business.services.notification_service import NotificationService
@@ -90,6 +91,11 @@ def get_swap_service(request: Request) -> SwapService:
 def get_sick_leave_service(request: Request) -> SickLeaveService:
     """Return SickLeaveService wired in the composition root."""
     return request.app.state.sick_leave_service  # type: ignore[no-any-return]
+
+
+def get_chat_service(request: Request) -> ChatService:
+    """Return ChatService wired in the composition root."""
+    return request.app.state.chat_service  # type: ignore[no-any-return]
 
 
 def get_session_validator(request: Request) -> SessionValidator:
