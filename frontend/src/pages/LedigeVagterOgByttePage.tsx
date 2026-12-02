@@ -1213,7 +1213,7 @@ export function LedigeVagterOgByttePage() {
                 aria-hidden={true}
               />
               <h2 className="mt-3 text-base font-semibold text-stone-900">
-                Ingen ledige vagter lige nu
+                Der er ingen ledige vagter i øjeblikket
               </h2>
               <p className="mx-auto mt-1 max-w-md text-sm text-stone-600">
                 Når kolleger opslår en vagt, eller butikschefen frigiver en akut
@@ -1590,8 +1590,8 @@ export function LedigeVagterOgByttePage() {
                     <>
                       {eligibleOnly.length === 0 ? (
                         <div className="rounded-xl border border-amber-200 bg-amber-50 p-3.5 text-xs text-amber-950">
-                          Ingen kolleger opfylder alle arbejdstids- og
-                          kompetenceregler til denne vagt lige nu.
+                          Ingen ledige kolleger opfylder vagtens kompetence- og
+                          arbejdstidsregler.
                         </div>
                       ) : (
                         <div className="space-y-2">

@@ -13,7 +13,7 @@
  *   before dispatching an immutable `compliance_overrides` request.
  */
 
-import { useEffect, useState, type FormEvent } from "react";
+import { useEffect, useRef, useState, type FormEvent } from "react";
 import {
   AlertCircle,
   AlertTriangle,
@@ -100,12 +100,14 @@ export function ComplianceWarningModal({
   const [overrideConfirmed, setOverrideConfirmed] = useState(false);
   const [justification, setJustification] = useState("");
   const [localError, setLocalError] = useState<string | null>(null);
+  const closeButtonRef = useRef<HTMLButtonElement | null>(null);
 
   useEffect(() => {
     if (isOpen) {
       setOverrideConfirmed(false);
       setJustification("");
       setLocalError(null);
+      closeButtonRef.current?.focus();
     }
   }, [isOpen, warnings]);
 
@@ -179,7 +181,7 @@ export function ComplianceWarningModal({
         }}
       />
 
-      <div className="relative flex max-h-[90vh] w-full max-w-lg flex-col overflow-hidden rounded-2xl bg-white shadow-2xl">
+      <div className="origin-modal relative flex max-h-[90vh] w-full max-w-lg flex-col overflow-hidden rounded-2xl bg-white shadow-2xl">
         {/* Header */}
         <div className="flex items-start justify-between gap-3 border-b border-red-100 bg-red-50/80 px-5 py-4">
           <div className="flex items-start gap-3">
@@ -198,11 +200,12 @@ export function ComplianceWarningModal({
           </div>
 
           <button
+            ref={closeButtonRef}
             type="button"
             disabled={submitting}
             onClick={onCancel}
             aria-label="Luk regeladvarsel"
-            className="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-xl text-red-900 hover:bg-red-100 disabled:opacity-50"
+            className="inline-flex min-h-[44px] min-w-[44px] shrink-0 items-center justify-center rounded-xl text-red-900 hover:bg-red-100 disabled:opacity-50"
           >
             <X className="h-5 w-5" aria-hidden={true} />
           </button>

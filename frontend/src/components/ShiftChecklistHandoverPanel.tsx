@@ -351,14 +351,30 @@ export function ShiftChecklistHandoverPanel({
             id={`handover-note-${shift.id}`}
             rows={2}
             maxLength={1000}
+            enterKeyHint="send"
             value={noteDraft}
             onChange={(e) => setNoteDraft(e.target.value)}
+            onKeyDown={(e) => {
+              if (
+                e.key === "Enter" &&
+                !e.shiftKey &&
+                !e.nativeEvent.isComposing
+              ) {
+                e.preventDefault();
+                if (noteDraft.trim() && !submittingNote) {
+                  void handleSubmitNote(e);
+                }
+              }
+            }}
             placeholder="Skriv overleveringsnote til næste vagt (fx 'Mangler byttepenge i kasse 1')…"
-            className="w-full rounded-xl border border-stone-300 bg-white px-3 py-2 text-sm text-stone-900 placeholder:text-stone-400 focus:border-brand-700 focus:outline-none focus:ring-2 focus:ring-brand-200"
+            className="w-full rounded-xl border border-stone-300 bg-white px-3 py-2 text-sm text-stone-900 placeholder:text-stone-500 focus:border-brand-700 focus:outline-none focus:ring-2 focus:ring-brand-200"
           />
           <div className="flex items-center justify-between gap-2">
-            <span className="text-[11px] tabular-nums text-stone-500">
+            <span className="text-[11px] tabular-nums text-stone-600">
               {noteDraft.trim().length} / 1000 tegn
+              <span className="hidden sm:inline">
+                {" "}· Enter gemmer (Shift+Enter for linjeskift)
+              </span>
             </span>
             <button
               type="submit"

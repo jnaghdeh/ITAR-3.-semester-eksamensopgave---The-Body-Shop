@@ -148,6 +148,11 @@ export function AppShell() {
   );
   const pageTitle = currentNav?.label ?? "BodyShift";
 
+  // Keep SPA document title synced per route (WCAG 2.4.2 Page Titled)
+  useEffect(() => {
+    document.title = `${pageTitle} | BodyShift – The Body Shop`;
+  }, [pageTitle]);
+
   // Modal drawer keyboard handling: move initial focus inside, trap Tab, close on Escape,
   // and restore focus to the menu button on close.
   useEffect(() => {
@@ -230,6 +235,14 @@ export function AppShell() {
 
   return (
     <div className="flex min-h-screen bg-stone-50 text-stone-900">
+      {/* WCAG 2.4.1 Bypass Blocks — Danish skip link */}
+      <a
+        href="#hovedindhold"
+        className="sr-only focus:not-sr-only focus:fixed focus:left-3 focus:top-3 focus:z-[70] focus:inline-flex focus:min-h-[44px] focus:items-center focus:rounded-xl focus:bg-brand-900 focus:px-4 focus:py-2 focus:text-sm focus:font-semibold focus:text-white focus:shadow-lg"
+      >
+        Spring til hovedindhold
+      </a>
+
       {/* Desktop / Tablet Sidebar */}
       <aside
         aria-label="Hovednavigation"
@@ -297,7 +310,7 @@ export function AppShell() {
       {/* Main Column */}
       <div className="flex min-w-0 flex-1 flex-col">
         {/* Top Bar (Mobile + Desktop) */}
-        <header className="sticky top-0 z-30 flex h-14 items-center justify-between border-b border-stone-200 bg-white/95 px-4 backdrop-blur md:h-16 md:px-6">
+        <header className="safe-top sticky top-0 z-30 flex min-h-14 items-center justify-between border-b border-stone-200 bg-white/95 px-4 backdrop-blur md:min-h-16 md:px-6">
           <div className="flex min-w-0 items-center gap-3">
             <button
               ref={mobileMenuButtonRef}
@@ -329,15 +342,19 @@ export function AppShell() {
         <ConnectionBanner />
 
         {/* Page Content */}
-        <main className="mx-auto w-full max-w-6xl flex-1 px-4 py-5 pb-24 md:px-6 md:py-6 md:pb-8">
+        <main
+          id="hovedindhold"
+          tabIndex={-1}
+          className="pb-safe-nav mx-auto w-full max-w-6xl flex-1 px-4 py-5 focus:outline-none md:px-6 md:py-6 md:pb-8"
+        >
           <Outlet />
         </main>
       </div>
 
-      {/* Mobile Bottom Navigation Bar */}
+      {/* Mobile Bottom Navigation Bar (#4 Touch Target, #8 Safe Area, #17 Jakob's Law) */}
       <nav
         aria-label="Mobilnavigation"
-        className="fixed inset-x-0 bottom-0 z-30 border-t border-stone-200 bg-white/95 backdrop-blur md:hidden"
+        className="safe-bottom safe-x fixed inset-x-0 bottom-0 z-30 border-t border-stone-200 bg-white/95 backdrop-blur md:hidden"
       >
         <ul className="grid grid-cols-5">
           {MOBILE_BOTTOM_TABS.map((item) => {
@@ -350,8 +367,8 @@ export function AppShell() {
                     [
                       "flex min-h-[58px] flex-col items-center justify-center gap-1 px-1 py-2 text-[11px] font-medium transition",
                       isActive
-                        ? "text-brand-800"
-                        : "text-stone-500 hover:text-stone-900",
+                        ? "font-semibold text-brand-800"
+                        : "text-stone-600 hover:text-stone-900",
                     ].join(" ")
                   }
                 >
@@ -380,7 +397,7 @@ export function AppShell() {
           />
           <div
             ref={mobileDrawerRef}
-            className="relative flex w-72 max-w-[85vw] flex-col bg-brand-900 text-white shadow-2xl"
+            className="origin-drawer-left safe-top safe-bottom relative flex w-72 max-w-[85vw] flex-col bg-brand-900 text-white shadow-2xl"
           >
             <div className="flex h-14 items-center justify-between border-b border-brand-800 px-4">
               <div>
@@ -443,11 +460,11 @@ export function AppShell() {
         </div>
       )}
 
-      {/* Live Toast Stack (non-colour-only cues: icon + Danish label + border) */}
+      {/* Live Toast Stack (non-colour-only cues + #14 milestone flourish on success) */}
       {toasts.length > 0 && (
         <div
           aria-live="polite"
-          className="pointer-events-none fixed bottom-20 right-4 z-40 flex w-80 max-w-[calc(100vw-2rem)] flex-col gap-2 md:bottom-5"
+          className="bottom-safe-toast pointer-events-none fixed right-4 z-40 flex w-80 max-w-[calc(100vw-2rem)] flex-col gap-2 md:bottom-5"
         >
           {toasts.map((toast) => {
             const { labelDa, containerClass, badgeClass, Icon } =
@@ -456,7 +473,9 @@ export function AppShell() {
               <div
                 key={toast.id}
                 role={toast.variant === "error" || toast.variant === "warning" ? "alert" : "status"}
-                className={`pointer-events-auto rounded-2xl border p-3.5 shadow-lg ${containerClass}`}
+                className={`pointer-events-auto rounded-2xl border p-3.5 shadow-lg ${containerClass} ${
+                  toast.variant === "success" ? "milestone-toast" : ""
+                }`}
               >
                 <div className="flex items-start justify-between gap-2">
                   <div className="flex min-w-0 items-start gap-2.5">
@@ -483,7 +502,7 @@ export function AppShell() {
                             dismissToast(toast.id);
                             navigate(toast.linkPath!);
                           }}
-                          className="mt-2 inline-flex min-h-[32px] items-center text-xs font-semibold text-brand-800 underline hover:text-brand-950"
+                          className="hit-area-expand mt-2 inline-flex min-h-[36px] items-center text-xs font-semibold text-brand-800 underline hover:text-brand-950"
                         >
                           Åbn
                         </button>
@@ -494,7 +513,7 @@ export function AppShell() {
                     type="button"
                     onClick={() => dismissToast(toast.id)}
                     aria-label="Luk besked"
-                    className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-stone-500 hover:bg-black/5 hover:text-stone-800"
+                    className="hit-area-expand inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-lg text-stone-600 hover:bg-black/5 hover:text-stone-900"
                   >
                     <X className="h-4 w-4" aria-hidden={true} />
                   </button>

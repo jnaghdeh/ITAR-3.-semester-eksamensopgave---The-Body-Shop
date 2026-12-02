@@ -140,7 +140,7 @@ export function ShiftCard({
           {shift.shift_type_name_da}
         </span>
 
-        <span className="inline-flex items-center gap-1 text-xs font-semibold text-stone-900">
+        <span className="inline-flex items-center gap-1 text-xs font-semibold tabular-nums text-stone-900">
           <Clock className="h-3 w-3 text-stone-500" aria-hidden={true} />
           {startHhmm}–{endHhmm}
         </span>
@@ -159,7 +159,7 @@ export function ShiftCard({
         )}
 
         {shift.break_minutes > 0 && (
-          <span className="inline-flex items-center gap-1 text-[11px] text-stone-600">
+          <span className="inline-flex items-center gap-1 text-[11px] tabular-nums text-stone-600">
             <Coffee className="h-3 w-3 shrink-0" aria-hidden={true} />
             {shift.break_minutes} min.
           </span>
@@ -221,7 +221,7 @@ export function ShiftCard({
         <button
           type="button"
           onClick={() => onClick(shift)}
-          className="block w-full min-h-[44px] rounded-xl text-left focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand-700"
+          className="btn-tactile block w-full min-h-[44px] rounded-xl text-left focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand-700"
         >
           {content}
         </button>

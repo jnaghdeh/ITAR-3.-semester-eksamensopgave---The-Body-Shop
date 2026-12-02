@@ -1317,10 +1317,15 @@ export function VagtOgTeamChatPage() {
                       <textarea
                         rows={1}
                         maxLength={2000}
+                        enterKeyHint="send"
                         value={draftBody}
                         onChange={(e) => setDraftBody(e.target.value)}
                         onKeyDown={(e) => {
-                          if (e.key === "Enter" && !e.shiftKey) {
+                          if (
+                            e.key === "Enter" &&
+                            !e.shiftKey &&
+                            !e.nativeEvent.isComposing
+                          ) {
                             e.preventDefault();
                             if (draftBody.trim() && !isSending) {
                               void handleSendMessage(e);
@@ -1329,14 +1334,14 @@ export function VagtOgTeamChatPage() {
                         }}
                         disabled={isSending}
                         placeholder="Skriv en besked…"
-                        className="min-h-[44px] max-h-32 w-full resize-none rounded-xl border border-stone-300 bg-stone-50 px-3.5 py-2.5 text-sm text-stone-900 placeholder:text-stone-400 focus:border-brand-700 focus:bg-white focus:outline-none"
+                        className="min-h-[44px] max-h-32 w-full resize-none rounded-xl border border-stone-300 bg-stone-50 px-3.5 py-2.5 text-sm text-stone-900 placeholder:text-stone-500 focus:border-brand-700 focus:bg-white focus:outline-none"
                       />
                     </label>
                     <button
                       type="submit"
                       disabled={isSending || !draftBody.trim()}
                       aria-label="Send besked"
-                      className="inline-flex min-h-[44px] shrink-0 items-center justify-center gap-1.5 rounded-xl bg-brand-800 px-4 py-2 text-sm font-semibold text-white shadow-sm transition hover:bg-brand-900 disabled:cursor-not-allowed disabled:opacity-50"
+                      className="btn-tactile inline-flex min-h-[44px] shrink-0 items-center justify-center gap-1.5 rounded-xl bg-brand-800 px-4 py-2 text-sm font-semibold text-white shadow-sm transition hover:bg-brand-900 disabled:cursor-not-allowed disabled:opacity-50"
                     >
                       <Send className="h-4 w-4" aria-hidden={true} />
                       <span className="hidden sm:inline">
@@ -1344,6 +1349,9 @@ export function VagtOgTeamChatPage() {
                       </span>
                     </button>
                   </div>
+                  <p className="mt-1 hidden text-[11px] text-stone-500 sm:block">
+                    Tryk Enter for at sende · Shift+Enter for linjeskift
+                  </p>
                 </form>
               )}
             </>

@@ -167,7 +167,7 @@ export function NotificationBell() {
       >
         <Bell className="h-5 w-5" aria-hidden={true} />
         {unreadCount > 0 && (
-          <span className="absolute right-1.5 top-1.5 flex h-5 min-w-[20px] items-center justify-center rounded-full bg-red-600 px-1 text-[11px] font-semibold text-white">
+          <span className="absolute right-1.5 top-1.5 flex h-5 min-w-[20px] items-center justify-center rounded-full bg-red-600 px-1 text-[11px] font-semibold tabular-nums text-white">
             {unreadCount > 99 ? "99+" : unreadCount}
           </span>
         )}
@@ -177,7 +177,7 @@ export function NotificationBell() {
         <div
           role="dialog"
           aria-label="Notifikationscenter"
-          className="absolute right-0 top-12 z-40 w-80 max-w-[calc(100vw-2rem)] overflow-hidden rounded-2xl border border-stone-200 bg-white shadow-xl sm:w-96"
+          className="origin-popover absolute right-0 top-12 z-40 w-80 max-w-[calc(100vw-2rem)] overflow-hidden rounded-2xl border border-stone-200 bg-white shadow-xl sm:w-96"
         >
           <div className="flex items-center justify-between border-b border-stone-100 px-4 py-3">
             <div className="flex items-center gap-2">
@@ -185,7 +185,7 @@ export function NotificationBell() {
                 Notifikationer
               </span>
               {unreadCount > 0 && (
-                <span className="rounded-full bg-brand-100 px-2 py-0.5 text-[11px] font-semibold text-brand-900">
+                <span className="rounded-full bg-brand-100 px-2 py-0.5 text-[11px] font-semibold tabular-nums text-brand-900">
                   {unreadCount} ulæste
                 </span>
               )}
@@ -196,7 +196,7 @@ export function NotificationBell() {
                 onClick={() => void refreshNotifications()}
                 disabled={isLoading}
                 aria-label="Opdatér notifikationer"
-                className="inline-flex h-9 w-9 items-center justify-center rounded-lg text-stone-500 hover:bg-stone-100 hover:text-stone-800 disabled:opacity-50"
+                className="inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded-lg text-stone-600 hover:bg-stone-100 hover:text-stone-900 disabled:opacity-50"
               >
                 <RefreshCw
                   className={`h-4 w-4 ${isLoading ? "animate-spin" : ""}`}
@@ -210,7 +210,7 @@ export function NotificationBell() {
                   buttonRef.current?.focus();
                 }}
                 aria-label="Luk notifikationer"
-                className="inline-flex h-9 w-9 items-center justify-center rounded-lg text-stone-500 hover:bg-stone-100 hover:text-stone-800"
+                className="inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded-lg text-stone-600 hover:bg-stone-100 hover:text-stone-900"
               >
                 <X className="h-4 w-4" aria-hidden={true} />
               </button>
@@ -247,9 +247,12 @@ export function NotificationBell() {
                         {label}
                       </span>
                       <div className="flex items-center gap-1.5">
-                        <span className="text-[11px] text-stone-400">
+                        <time
+                          dateTime={item.created_at}
+                          className="text-[11px] tabular-nums text-stone-600"
+                        >
                           {formatDanishTimestamp(item.created_at)}
-                        </span>
+                        </time>
                         {!item.is_read && (
                           <span
                             aria-label="Ulæst"
@@ -277,7 +280,7 @@ export function NotificationBell() {
                 setOpen(false);
                 navigate("/indstillinger");
               }}
-              className="flex min-h-[40px] w-full items-center justify-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-semibold text-brand-800 transition hover:bg-brand-50"
+              className="flex min-h-[44px] w-full items-center justify-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-semibold text-brand-800 transition hover:bg-brand-50"
             >
               <Settings className="h-3.5 w-3.5" aria-hidden={true} />
               Notifikationsindstillinger &amp; fritidsro

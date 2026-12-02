@@ -1,4 +1,238 @@
-/* Phase 1 Setup (T005) minimal Tailwind CSS entrypoint. */
+/**
+ * Global design system, OKLCH colour tokens, typography, safe-area insets,
+ * WCAG 2.1 AA focus/contrast, and snappy interruptible motion primitives (T138).
+ *
+ * Implements the 19 UI design principles (`context/team/ui-designprincipper/designprincipper.md`)
+ * alongside Modern Web Guidance accessibility & motion standards:
+ * - #2 Kerning & #5 Leading: optical kerning, ligatures, readable unitless line-heights.
+ * - #3 Tabular numbers: fixed-width digits on `<time>`, numeric inputs, and `.tabular-nums`.
+ * - #4 Touch targets & #16 Bigger hit areas: `>= 44x44 px` targets + `.hit-area-expand`.
+ * - #6 Origin-aware, #10 Interruptible, #13 Snappy (< 300ms), #14 Exaggerated milestone feedback,
+ *   #18 Frequency of use (zero heavy animations on everyday controls; `prefers-reduced-motion` safe).
+ * - #7 OKLCH: perceptually uniform The Body Shop emerald palette (`>= 4.5:1` AA text contrast).
+ * - #8 Safe area: iOS notch & home-indicator inset helpers (`env(safe-area-inset-*)`).
+ */
+
 @tailwind base;
 @tailwind components;
 @tailwind utilities;
+
+:root {
+  color-scheme: light;
+
+  /* #7 OKLCH — Perceptually uniform The Body Shop emerald scale (L C H) */
+  --brand-50: 0.968 0.015 168;
+  --brand-100: 0.922 0.032 168;
+  --brand-200: 0.845 0.056 168;
+  --brand-300: 0.742 0.075 168;
+  --brand-400: 0.628 0.088 168;
+  --brand-500: 0.525 0.089 168;
+  --brand-600: 0.445 0.082 168;
+  --brand-700: 0.382 0.074 168;
+  --brand-800: 0.332 0.068 168;
+  --brand-900: 0.305 0.065 168;
+  --brand-950: 0.215 0.048 168;
+
+  /* #13 Snappy timing — strictly < 300ms */
+  --motion-snappy: 160ms;
+  --motion-modal: 220ms;
+  --motion-milestone: 260ms;
+  --ease-snappy: cubic-bezier(0.22, 1, 0.36, 1);
+  --ease-milestone: cubic-bezier(0.34, 1.38, 0.64, 1);
+}
+
+@layer base {
+  html {
+    /* #2 Kerning & #5 Leading */
+    font-kerning: normal;
+    font-feature-settings: "kern" 1, "liga" 1;
+    text-rendering: optimizeLegibility;
+    -webkit-text-size-adjust: 100%;
+    overflow-x: clip;
+  }
+
+  body {
+    line-height: 1.55;
+    overflow-x: clip;
+    accent-color: oklch(var(--brand-800));
+  }
+
+  /* #2 Kerning & #5 Leading on headings */
+  h1,
+  h2,
+  h3,
+  h4 {
+    letter-spacing: -0.015em;
+    line-height: 1.25;
+  }
+
+  /* #3 Tabular numbers on semantic time and numeric controls */
+  time,
+  input[type="time"],
+  input[type="date"],
+  input[type="datetime-local"],
+  input[type="month"],
+  input[type="number"] {
+    font-variant-numeric: tabular-nums;
+  }
+
+  /* Prevent iOS Safari zoom on coarse-pointer form inputs (Modern Web Guidance) */
+  @media (pointer: coarse) {
+    input:not([type="checkbox"]):not([type="radio"]),
+    select,
+    textarea {
+      font-size: max(1rem, 1em);
+    }
+  }
+
+  /* WCAG 2.1 AA high-contrast keyboard focus ring (`>= 3:1` non-text contrast) */
+  :where(a, button, input, select, textarea, summary, [tabindex]):focus-visible {
+    outline: 2.5px solid oklch(var(--brand-700));
+    outline-offset: 2px;
+  }
+
+  /* #10 Interruptible, #13 Snappy transitions on interactive controls */
+  button,
+  a {
+    transition-property: color, background-color, border-color, opacity, transform, box-shadow;
+    transition-duration: var(--motion-snappy);
+    transition-timing-function: var(--ease-snappy);
+  }
+}
+
+@layer utilities {
+  /* #8 Safe Area — iOS notch & home-indicator clearances */
+  .safe-top {
+    padding-top: env(safe-area-inset-top, 0px);
+  }
+
+  .safe-bottom {
+    padding-bottom: env(safe-area-inset-bottom, 0px);
+  }
+
+  .safe-x {
+    padding-left: env(safe-area-inset-left, 0px);
+    padding-right: env(safe-area-inset-right, 0px);
+  }
+
+  .pb-safe-nav {
+    padding-bottom: calc(5.5rem + env(safe-area-inset-bottom, 0px));
+  }
+
+  .bottom-safe-toast {
+    bottom: calc(5rem + env(safe-area-inset-bottom, 0px));
+  }
+
+  /* #16 Bigger hit areas — extends tappable zone beyond compact visual chrome */
+  .hit-area-expand {
+    position: relative;
+  }
+
+  .hit-area-expand::after {
+    content: "";
+    position: absolute;
+    inset: -6px;
+  }
+
+  /* #6 Origin-aware popover & modal transitions (< 300ms, interruptible) */
+  .origin-popover {
+    transform-origin: top right;
+    animation: bs-popover-in var(--motion-snappy) var(--ease-snappy) both;
+  }
+
+  .origin-drawer-left {
+    transform-origin: left center;
+    animation: bs-drawer-left-in var(--motion-modal) var(--ease-snappy) both;
+  }
+
+  .origin-modal {
+    transform-origin: center bottom;
+    animation: bs-modal-in var(--motion-modal) var(--ease-snappy) both;
+  }
+
+  @media (min-width: 640px) {
+    .origin-modal {
+      transform-origin: center center;
+    }
+  }
+
+  /* #12 Secondary action & #14 Exaggerated feedback for milestone confirmations */
+  .milestone-toast {
+    animation: bs-milestone-pop var(--motion-milestone) var(--ease-milestone) both;
+  }
+
+  /* #9 Affordance — crisp tactile press response without sluggish delay */
+  .btn-tactile:active:not(:disabled) {
+    transform: scale(0.98);
+  }
+}
+
+@keyframes bs-popover-in {
+  from {
+    opacity: 0;
+    transform: translateY(-4px) scale(0.96);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes bs-drawer-left-in {
+  from {
+    opacity: 0.7;
+    transform: translateX(-16px);
+  }
+  to {
+    opacity: 1;
+    transform: translateX(0);
+  }
+}
+
+@keyframes bs-modal-in {
+  from {
+    opacity: 0;
+    transform: translateY(8px) scale(0.97);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes bs-milestone-pop {
+  0% {
+    opacity: 0;
+    transform: translateY(8px) scale(0.94);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+/* Accessibility: honour prefers-reduced-motion strictly */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}
+
+/* Accessibility: Windows Forced Colors / High Contrast Mode resilience */
+@media (forced-colors: active) {
+  :where(a, button, input, select, textarea, [tabindex]):focus-visible {
+    outline: 3px solid Highlight;
+    outline-offset: 2px;
+  }
+
+  .origin-modal,
+  .origin-popover,
+  .origin-drawer-left {
+    border: 2px solid CanvasText;
+  }
+}

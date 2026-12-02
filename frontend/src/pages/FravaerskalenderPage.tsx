@@ -878,7 +878,7 @@ export function FravaerskalenderPage() {
             }
           }}
         >
-          <div className="w-full max-w-md rounded-2xl bg-white p-6 shadow-2xl">
+          <div className="origin-modal w-full max-w-md rounded-2xl bg-white p-6 shadow-2xl">
             <div className="flex items-start justify-between gap-2">
               <div>
                 <h2
@@ -898,7 +898,7 @@ export function FravaerskalenderPage() {
                 onClick={() => setRejectTarget(null)}
                 disabled={isSubmittingReject}
                 aria-label="Luk vindue"
-                className="inline-flex min-h-[40px] min-w-[40px] items-center justify-center rounded-xl text-stone-500 hover:bg-stone-100"
+                className="inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded-xl text-stone-600 hover:bg-stone-100"
               >
                 <X className="h-5 w-5" aria-hidden={true} />
               </button>
@@ -970,7 +970,7 @@ export function FravaerskalenderPage() {
             }
           }}
         >
-          <div className="w-full max-w-lg rounded-2xl bg-white p-6 shadow-2xl">
+          <div className="origin-modal w-full max-w-lg rounded-2xl bg-white p-6 shadow-2xl">
             <div className="flex items-start gap-3">
               <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-amber-100 text-amber-900">
                 <AlertTriangle className="h-5 w-5" aria-hidden={true} />

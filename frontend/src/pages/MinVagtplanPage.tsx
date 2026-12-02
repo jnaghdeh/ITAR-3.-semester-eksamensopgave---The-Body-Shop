@@ -844,11 +844,13 @@ export function MinVagtplanPage() {
             aria-hidden={true}
           />
           <h2 className="mt-3 text-base font-semibold text-stone-900">
-            {filter === "UPCOMING"
-              ? "Du har ingen kommende udgivne vagter"
-              : filter === "PAST"
-                ? "Ingen tidligere udgivne vagter"
-                : "Der er endnu ingen udgivne vagter"}
+            {shifts.length === 0
+              ? "Ingen udgivet vagtplan for denne periode endnu"
+              : filter === "UPCOMING"
+                ? "Du har ingen kommende udgivne vagter"
+                : filter === "PAST"
+                  ? "Ingen tidligere udgivne vagter"
+                  : "Ingen udgivet vagtplan for denne periode endnu"}
           </h2>
           <p className="mx-auto mt-1 max-w-md text-sm text-stone-600">
             {filter === "UPCOMING"
@@ -913,8 +915,8 @@ export function MinVagtplanPage() {
                   </span>
                 </div>
 
-                {/* Time, Net Duration & Break */}
-                <div className="mt-3 flex flex-wrap items-center gap-x-4 gap-y-1.5 text-sm text-stone-800">
+                {/* Time, Net Duration & Break (#3 Tabular Numbers) */}
+                <div className="mt-3 flex flex-wrap items-center gap-x-4 gap-y-1.5 text-sm tabular-nums text-stone-800">
                   <span className="inline-flex items-center gap-1.5 font-semibold text-stone-950">
                     <Clock
                       className="h-4 w-4 text-brand-700"
