@@ -31,6 +31,7 @@ from bodyshift.business.services.schedule_service import ScheduleService
 from bodyshift.business.services.sick_leave_service import SickLeaveService
 from bodyshift.business.services.store_settings_service import StoreSettingsService
 from bodyshift.business.services.swap_service import SwapService
+from bodyshift.business.services.time_tracking_service import TimeTrackingService
 from bodyshift.config import DEFAULT_SESSION_COOKIE_NAME, Settings
 from bodyshift.presentation.schemas.common import RoleEnum
 
@@ -102,6 +103,11 @@ def get_chat_service(request: Request) -> ChatService:
 def get_announcement_service(request: Request) -> AnnouncementService:
     """Return AnnouncementService wired in the composition root."""
     return request.app.state.announcement_service  # type: ignore[no-any-return]
+
+
+def get_time_tracking_service(request: Request) -> TimeTrackingService:
+    """Return TimeTrackingService wired in the composition root."""
+    return request.app.state.time_tracking_service  # type: ignore[no-any-return]
 
 
 def get_session_validator(request: Request) -> SessionValidator:

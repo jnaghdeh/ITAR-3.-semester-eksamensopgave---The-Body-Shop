@@ -458,3 +458,61 @@ class AnnouncementItem:
     read_by: tuple[AnnouncementReadReceiptItem, ...]
     unread_by: tuple[ColleagueSummary, ...]
     created_at: datetime
+
+
+@dataclass(frozen=True, slots=True)
+class TimeEntrySupplementBreakdownData:
+    """Supplement & gross-pay breakdown for a single closed time entry (US-19)."""
+
+    normal_hours: Decimal
+    evening_hours: Decimal
+    saturday_hours: Decimal
+    sunday_holiday_hours: Decimal
+    total_net_hours: Decimal
+    supplements_dkk: Decimal
+    gross_pay_dkk: Decimal
+
+
+@dataclass(frozen=True, slots=True)
+class TimeEntryItem:
+    """Domain representation of a persisted employee time entry (US-18, US-19)."""
+
+    id: UUID
+    employee_id: UUID
+    shift_id: UUID | None
+    pay_period: str
+    clock_in_at: datetime
+    clock_out_at: datetime | None
+    break_minutes: int
+    requested_clock_in_at: datetime | None
+    requested_clock_out_at: datetime | None
+    deviation_comment: str | None
+    manager_note: str | None
+    status: str
+    approval_source: str | None
+    approved_by: UUID | None
+    approved_at: datetime | None
+    created_at: datetime
+    updated_at: datetime
+
+
+@dataclass(frozen=True, slots=True)
+class TimeEntryDetailItem:
+    """Time entry enriched with planned shift context, employee name & optional supplements."""
+
+    entry: TimeEntryItem
+    employee_name: str | None = None
+    planned_starts_at: datetime | None = None
+    planned_ends_at: datetime | None = None
+    planned_break_minutes: int | None = None
+    supplements: TimeEntrySupplementBreakdownData | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class TimeControlPeriodData:
+    """Pay-period time overview for employee self-service or manager time control."""
+
+    pay_period: str
+    entries: tuple[TimeEntryDetailItem, ...]
+    can_export_payroll: bool
+    blocking_count: int

@@ -59,14 +59,14 @@ Eks. `speckit-implement T039-T046 - Kør relevante tests til sidst og giv mig en
   - *Phase 14 (`US-14`):* Kontekstbaseret vagtchat på enkelvagter, adgangsstyring, læsebeskyttet arkiv og direkte *"Overtag"*-knap + tests.
 - [X] **Batch 18 — `/speckit-implement T093-T098`**
   - *Phase 15 (`US-15`):* Dedikeret opslagstavle til officielle driftsbeskeder med målgruppevalg og læsekvitteringer + tests.
-- [ ] **Batch 19 — `/speckit-implement T099-T104`**
+- [X] **Batch 19 — `/speckit-implement T099-T104`**
   - *Phase 16 (`US-16`):* 1-til-1-beskeder, butiksgruppechat, brugerstyret fritidsro og W3C Web Push (VAPID) + tests.
 
 ---
 
 ## Del 4: Wave 1C — Tidsregistrering, løngrundlag & MVP-godkendelse (Must Have)
 
-- [ ] **Batch 20 — `/speckit-implement T105-T110`**
+- [X] **Batch 20 — `/speckit-implement T105-T110`**
   - *Phase 17 (`US-18`):* Aktiv ind-/udstempling, ±5 min auto-godkendelse, afvigelsesanmodninger og personlig mobil timeoversigt + tests.
 - [ ] **Batch 21 — `/speckit-implement T111-T117`**
   - *Phase 18 (`US-19`):* Timekontrol for butikschef, tillægsberegning (`+29`/`+52`/`+58 kr./t`), låst godkendelse og `salary.dk` UTF-8 BOM CSV-eksport + tests.

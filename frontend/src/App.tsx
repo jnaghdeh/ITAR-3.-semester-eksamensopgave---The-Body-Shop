@@ -33,6 +33,7 @@ import { MedarbejderePage } from "./pages/MedarbejderePage";
 import { MinVagtplanPage } from "./pages/MinVagtplanPage";
 import { OpslagstavlePage } from "./pages/OpslagstavlePage";
 import { PlanlaeggerPage } from "./pages/PlanlaeggerPage";
+import { StempelOgTimerPage } from "./pages/StempelOgTimerPage";
 import { TeamoversigtPage } from "./pages/TeamoversigtPage";
 import { UtilgaengelighedPage } from "./pages/UtilgaengelighedPage";
 import { VagtOgTeamChatPage } from "./pages/VagtOgTeamChatPage";
@@ -137,16 +138,7 @@ export default function App() {
               <Route path="/vagtbytte" element={<LedigeVagterOgByttePage />} />
               <Route path="/chat" element={<VagtOgTeamChatPage />} />
               <Route path="/opslagstavle" element={<OpslagstavlePage />} />
-              <Route
-                path="/timer"
-                element={
-                  <PlaceholderPage
-                    title="Stempel & mine timer"
-                    description="Stempel ind og ud, indsend afvigelser og se din månedlige timeoversigt."
-                    storyRef="US-18"
-                  />
-                }
-              />
+              <Route path="/timer" element={<StempelOgTimerPage />} />
               <Route
                 path="/indstillinger"
                 element={<IndstillingerPage />}

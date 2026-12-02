@@ -22,9 +22,12 @@ import type {
   ChatMessageRead,
   ChatThreadCreate,
   ChatThreadRead,
+  ClockInRequest,
+  ClockOutRequest,
   ColleagueResponseRequest,
   ComplianceWarning,
   CurrentUser,
+  DeviationSubmitRequest,
   EligibleColleagueRead,
   EmployeeColleagueSummary,
   EmployeeCreateRequest,
@@ -60,6 +63,8 @@ import type {
   SwapDecisionRequest,
   SwapRequestCreate,
   SwapRequestRead,
+  TimeControlPeriodResponse,
+  TimeEntryRead,
   UnavailabilityCreate,
   UnavailabilityRead,
   UnavailabilityUpdate,
@@ -870,4 +875,44 @@ export function markAnnouncementRead(
   announcementId: string
 ): Promise<AnnouncementRead> {
   return apiPost<AnnouncementRead>(`/announcements/${announcementId}/read`);
+}
+
+// =============================================================================
+// Digital time tracking & deviation endpoints (US-18)
+// =============================================================================
+
+export function fetchTimeEntries(
+  period: string,
+  signal?: AbortSignal
+): Promise<TimeControlPeriodResponse> {
+  return apiGet<TimeControlPeriodResponse>("/time-entries", {
+    query: { period },
+    signal,
+  });
+}
+
+export function clockInTimeEntry(
+  payload?: ClockInRequest
+): Promise<TimeEntryRead> {
+  return apiPost<TimeEntryRead>("/time-entries/clock-in", payload ?? {});
+}
+
+export function clockOutTimeEntry(
+  entryId: string,
+  payload?: ClockOutRequest
+): Promise<TimeEntryRead> {
+  return apiPost<TimeEntryRead>(
+    `/time-entries/${entryId}/clock-out`,
+    payload ?? {}
+  );
+}
+
+export function submitTimeEntryDeviation(
+  entryId: string,
+  payload: DeviationSubmitRequest
+): Promise<TimeEntryRead> {
+  return apiPost<TimeEntryRead>(
+    `/time-entries/${entryId}/deviation`,
+    payload
+  );
 }

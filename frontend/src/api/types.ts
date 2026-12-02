@@ -559,3 +559,75 @@ export interface WebSocketEnvelope<T = Record<string, unknown>> {
 export interface SessionRevokedPayload {
   reason_da?: string;
 }
+
+// =============================================================================
+// Digital time tracking & payroll control types (US-18, US-19)
+// =============================================================================
+
+export type TimeEntryStatus =
+  | "REGISTRERET"
+  | "AFVENTER_GODKENDELSE"
+  | "GODKENDT"
+  | "AFVIST_RETUR";
+
+export type ApprovalSource = "AUTO_WITHIN_5M" | "MANAGER_APPROVED";
+
+export type TimeEntryApproveDecision = "GODKEND" | "RETURNER";
+
+export interface ClockInRequest {
+  shift_id?: string | null;
+}
+
+export interface ClockOutRequest {
+  break_minutes?: number | null;
+}
+
+export interface DeviationSubmitRequest {
+  requested_clock_in_at: string;
+  requested_clock_out_at: string;
+  break_minutes?: number | null;
+  deviation_comment: string;
+}
+
+export interface TimeEntryRead {
+  id: string;
+  employee_id: string;
+  shift_id: string | null;
+  pay_period: string;
+  clock_in_at: string;
+  clock_out_at: string | null;
+  break_minutes: number;
+  requested_clock_in_at: string | null;
+  requested_clock_out_at: string | null;
+  deviation_comment: string | null;
+  manager_note: string | null;
+  status: TimeEntryStatus;
+  approval_source: ApprovalSource | null;
+  approved_by: string | null;
+  approved_at: string | null;
+}
+
+export interface TimeEntrySupplementBreakdown {
+  normal_hours: number;
+  evening_hours: number;
+  saturday_hours: number;
+  sunday_holiday_hours: number;
+  total_net_hours: number;
+  supplements_dkk: number;
+  gross_pay_dkk: number;
+}
+
+export interface TimeEntryDetailWithSupplements extends TimeEntryRead {
+  employee_name: string | null;
+  planned_starts_at: string | null;
+  planned_ends_at: string | null;
+  planned_break_minutes: number | null;
+  supplements: TimeEntrySupplementBreakdown | null;
+}
+
+export interface TimeControlPeriodResponse {
+  pay_period: string;
+  entries: TimeEntryDetailWithSupplements[];
+  can_export_payroll: boolean;
+  blocking_count: number;
+}
