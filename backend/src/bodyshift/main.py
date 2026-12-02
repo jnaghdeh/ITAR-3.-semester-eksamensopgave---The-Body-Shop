@@ -176,6 +176,7 @@ def create_app(
     application.include_router(unavailability_routes.router, prefix=API_V1_PREFIX)
     application.include_router(schedules_routes.router, prefix=API_V1_PREFIX)
     application.include_router(shifts_routes.router, prefix=API_V1_PREFIX)
+    application.include_router(shifts_routes.confirmations_router, prefix=API_V1_PREFIX)
 
     # Real-time WebSocket router (/ws)
     application.include_router(ws_routes.router)

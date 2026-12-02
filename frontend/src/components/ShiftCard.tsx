@@ -10,6 +10,7 @@ import {
   AlertTriangle,
   Clock,
   Coffee,
+  Hourglass,
   KeyRound,
   Moon,
   Package,
@@ -140,6 +141,16 @@ export function ShiftCard({ shift, compact = false, onClick }: ShiftCardProps) {
         <div className="mt-2 inline-flex items-center gap-1 rounded-full border border-purple-300 bg-purple-100 px-2 py-0.5 text-[11px] font-semibold text-purple-900">
           <AlertTriangle className="h-3 w-3 shrink-0" aria-hidden={true} />
           Sygemeldt – ikke dækket
+        </div>
+      )}
+
+      {shift.pending_confirmation_id && (
+        <div
+          title="Afventer medarbejderens accept"
+          className="mt-2 inline-flex items-center gap-1 rounded-full border border-amber-300 bg-amber-50 px-2 py-0.5 text-[11px] font-semibold text-amber-950"
+        >
+          <Hourglass className="h-3 w-3 shrink-0" aria-hidden={true} />
+          {compact ? "Afventer accept" : "Afventer medarbejderens accept"}
         </div>
       )}
 

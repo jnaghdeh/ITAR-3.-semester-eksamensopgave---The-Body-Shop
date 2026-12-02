@@ -269,6 +269,40 @@ export interface ScheduleValidateResponse {
   coverage_gaps: CoverageGapRead[];
 }
 
+export interface SchedulePublishRequest {
+  override?: OverrideInput | null;
+}
+
+export type ShiftChangeReasonType = "EMERGENCY_OVERRIDE" | "SHORT_NOTICE_EDIT";
+
+export type ShiftChangeStatus =
+  | "AFVENTER_MEDARBEJDER"
+  | "ACCEPTERET"
+  | "AFVIST";
+
+export type ShiftChangeDecision = "ACCEPTER" | "AFVIS";
+
+export interface ShiftChangeConfirmationRead {
+  id: string;
+  shift_id: string;
+  employee_id: string;
+  reason_type: ShiftChangeReasonType;
+  override_id: string | null;
+  previous_starts_at: string | null;
+  previous_ends_at: string | null;
+  new_starts_at: string;
+  new_ends_at: string;
+  status: ShiftChangeStatus;
+  employee_note: string | null;
+  responded_at: string | null;
+  created_at: string;
+}
+
+export interface ShiftChangeConfirmationRespondRequest {
+  decision: ShiftChangeDecision;
+  note?: string | null;
+}
+
 export interface ShiftUpsertRequest {
   shift_type_id: string;
   employee_id?: string | null;

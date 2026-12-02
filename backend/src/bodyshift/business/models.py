@@ -288,3 +288,22 @@ class ScheduleValidationResult:
     is_valid: bool
     warnings: tuple[ComplianceWarningData, ...]
     coverage_gaps: tuple[CoverageGap, ...]
+
+
+@dataclass(frozen=True, slots=True)
+class ShiftChangeConfirmationItem:
+    """Employee accept/decline confirmation request for overrides or <4w edits (FR-012, FR-013)."""
+
+    id: UUID
+    shift_id: UUID
+    employee_id: UUID
+    reason_type: str
+    override_id: UUID | None
+    previous_starts_at: datetime | None
+    previous_ends_at: datetime | None
+    new_starts_at: datetime
+    new_ends_at: datetime
+    status: str
+    employee_note: str | None
+    responded_at: datetime | None
+    created_at: datetime

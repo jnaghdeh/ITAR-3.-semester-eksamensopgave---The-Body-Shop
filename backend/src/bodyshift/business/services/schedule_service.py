@@ -1,4 +1,4 @@
-"""Schedule & shift management service (T042, US-04; T050, US-05; extended in T056/T061).
+"""Schedule & shift management service (T042, US-04; T050, US-05; T056, US-06; extended in T061).
 
 Layer 2 (business) ONLY: zero FastAPI, Pydantic, or psycopg imports.
 Enforces:
@@ -11,6 +11,11 @@ Enforces:
   `KEYHOLDER_COVERAGE` and pending `FERIEOENSKE` advisories in `ShiftDetail.warnings`, and
   logging `BUTIKSCHEF` emergency overrides immutably to `compliance_overrides` + creating
   `shift_change_confirmations` (`EMERGENCY_OVERRIDE`) & `CRITICAL_SHIFT` notifications
+- One-click SSOT schedule publishing (`UDGIVET`), linked planning-period transition (`PUBLISHED`),
+  `schedule.published` / `shift.updated` WebSocket broadcasts, automatic post-publish shift edit
+  & delete change notifications, `.ics` cancellation tombstones, pending swap cancellation
+  (`ANNULLERET`), `< 4 weeks` (`< 28 days`) short-notice edit `shift_change_confirmations`,
+  and employee `ACCEPTER` / `AFVIS` responses (`FR-012`, `FR-013`, `US-06`)
 - `409 Conflict` when deleting shifts referenced by `time_entries` or `sick_reports`.
 """
 
@@ -18,6 +23,7 @@ from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
 from datetime import UTC, date, datetime, time, timedelta
+from typing import Any
 from uuid import UUID
 from zoneinfo import ZoneInfo
 
@@ -41,9 +47,14 @@ from bodyshift.business.models import (
     ScheduleDetailData,
     ScheduleSummaryItem,
     ScheduleValidationResult,
+    ShiftChangeConfirmationItem,
     ShiftDetail,
     StoreOpeningHour,
     UnavailabilityItem,
+)
+from bodyshift.business.rules.competencies import (
+    check_day_keyholder_coverage,
+    check_nyansat_supervision_for_date,
 )
 from bodyshift.business.rules.engine import (
     CONTEXT_KLADDE_SHIFT_SAVE,
@@ -69,6 +80,7 @@ from bodyshift.data.db import (
 from bodyshift.data.records import (
     EmployeeRecord,
     ScheduleRecord,
+    ShiftChangeConfirmationRecord,
     ShiftRecord,
     ShiftTypeRecord,
     StoreOpeningHourRecord,
@@ -79,6 +91,8 @@ from bodyshift.data.uow import UnitOfWork, UnitOfWorkFactory
 
 ROLLING_COMPLIANCE_WINDOW_DAYS = 125
 MIN_OVERRIDE_JUSTIFICATION_LENGTH = 5
+SHORT_NOTICE_DAYS = 28
+VALID_CONFIRMATION_DECISIONS = frozenset({"ACCEPTER", "AFVIS"})
 
 
 def _to_schedule_summary(record: ScheduleRecord) -> ScheduleSummaryItem:
@@ -90,6 +104,26 @@ def _to_schedule_summary(record: ScheduleRecord) -> ScheduleSummaryItem:
         end_date=record.end_date,
         status=record.status,
         published_at=record.published_at,
+        created_at=record.created_at,
+    )
+
+
+def _to_confirmation_item(
+    record: ShiftChangeConfirmationRecord,
+) -> ShiftChangeConfirmationItem:
+    return ShiftChangeConfirmationItem(
+        id=record.id,
+        shift_id=record.shift_id,
+        employee_id=record.employee_id,
+        reason_type=record.reason_type,
+        override_id=record.override_id,
+        previous_starts_at=record.previous_starts_at,
+        previous_ends_at=record.previous_ends_at,
+        new_starts_at=record.new_starts_at,
+        new_ends_at=record.new_ends_at,
+        status=record.status,
+        employee_note=record.employee_note,
+        responded_at=record.responded_at,
         created_at=record.created_at,
     )
 
@@ -255,6 +289,79 @@ class ScheduleService:
         if value.tzinfo is None:
             return value.replace(tzinfo=self._tz).astimezone(UTC)
         return value.astimezone(UTC)
+
+    def _format_shift_window_da(
+        self,
+        starts_at: datetime,
+        ends_at: datetime,
+        local_date: date | None = None,
+    ) -> tuple[str, str]:
+        start_local = starts_at.astimezone(self._tz)
+        end_local = ends_at.astimezone(self._tz)
+        day = local_date or start_local.date()
+        return day.strftime("%d/%m/%Y"), (
+            f"{start_local.strftime('%H:%M')}–{end_local.strftime('%H:%M')}"
+        )
+
+    def _is_short_notice_edit(
+        self,
+        *,
+        previous_starts_at: datetime,
+        new_starts_at: datetime,
+        now_utc: datetime | None = None,
+    ) -> bool:
+        """Return True when either original or new shift start is < 28 days away in Copenhagen."""
+        now_local = (now_utc or datetime.now(UTC)).astimezone(self._tz)
+        threshold = timedelta(days=SHORT_NOTICE_DAYS)
+        orig_local = previous_starts_at.astimezone(self._tz)
+        new_local = new_starts_at.astimezone(self._tz)
+        return (orig_local - now_local) < threshold or (new_local - now_local) < threshold
+
+    def _emit_ws_event(
+        self,
+        event: str,
+        recipient_ids: Sequence[UUID] | None,
+        data: dict[str, Any],
+    ) -> None:
+        if self._notification_service is not None:
+            self._notification_service.emit_realtime_event(event, recipient_ids, data)
+
+    def _cancel_swaps_and_prepare_notifications(
+        self,
+        uow: UnitOfWork,
+        *,
+        shift_id: UUID,
+        date_str: str,
+        reason_da: str,
+    ) -> list[NotificationItem]:
+        cancelled = uow.schedules.cancel_pending_swaps_for_shift(shift_id)
+        if not cancelled or self._notification_service is None:
+            return []
+
+        affected_ids: list[UUID] = []
+        seen: set[UUID] = set()
+        for _swap_id, req_id, target_id in cancelled:
+            for emp_id in (req_id, target_id):
+                if emp_id is not None and emp_id not in seen:
+                    seen.add(emp_id)
+                    affected_ids.append(emp_id)
+
+        if not affected_ids:
+            return []
+
+        return self._notification_service.persist_in_uow(
+            uow,
+            [
+                NotificationInput(
+                    recipient_id=emp_id,
+                    category="SWAP_AND_SICK",
+                    title_da=f"Vagtbytte annulleret ({date_str})",
+                    body_da=reason_da,
+                    link_path="/vagtbytte",
+                )
+                for emp_id in affected_ids
+            ],
+        )
 
     def _rolling_window_bounds_utc(
         self,
@@ -508,6 +615,188 @@ class ScheduleService:
         except DataError as exc:
             raise BodyShiftError() from exc
 
+    def publish_schedule(
+        self,
+        schedule_id: UUID,
+        *,
+        manager_id: UUID,
+        actor_role: str = "BUTIKSCHEF",
+        override: OverrideRequestData | None = None,
+    ) -> ScheduleSummaryItem:
+        """Publish a KLADDE schedule as SSOT (UDGIVET), notifying staff & emitting WS (US-06)."""
+        notifications_to_dispatch: list[NotificationItem] = []
+
+        try:
+            with self._uow_factory() as uow:
+                schedule = uow.schedules.get_schedule(schedule_id)
+                if schedule is None:
+                    raise NotFoundError("Vagtplanen blev ikke fundet.")
+                if schedule.status == "UDGIVET":
+                    raise ConflictError(
+                        "Vagtplanen er allerede udgivet.",
+                        code="SCHEDULE_ALREADY_PUBLISHED",
+                    )
+
+                shifts = uow.schedules.list_shifts_for_schedule(schedule_id)
+                shift_types = {st.id: st for st in uow.store_settings.list_shift_types()}
+                employees = {
+                    emp.id: emp for emp in uow.employees.list_all_with_competencies()
+                }
+                opening_hours = [
+                    _to_opening_hour(item) for item in uow.store_settings.get_opening_hours()
+                ]
+
+                warnings, _gaps = self._run_schedule_compliance(
+                    uow,
+                    schedule=schedule,
+                    shifts=shifts,
+                    shift_types=shift_types,
+                    employees=employees,
+                    opening_hours=opening_hours,
+                    context=CONTEXT_SCHEDULE_PUBLISH,
+                )
+                blocking_warnings = [w for w in warnings if w.severity == "BLOCKING"]
+
+                override_justification = self._validate_override(
+                    blocking_warnings=blocking_warnings,
+                    override=override,
+                    actor_role=actor_role,
+                    manager_id=manager_id,
+                )
+
+                overridden_emp_ids: set[UUID] = set()
+                if override_justification is not None:
+                    pending_confs = uow.schedules.list_change_confirmations(
+                        status="AFVENTER_MEDARBEJDER",
+                        shift_ids=[s.id for s in shifts],
+                    )
+                    shifts_with_pending = {c.shift_id for c in pending_confs}
+
+                    for warn in blocking_warnings:
+                        inserted_ov = uow.schedules.insert_compliance_override(
+                            context_type="SCHEDULE_PUBLISH",
+                            schedule_id=schedule.id,
+                            shift_id=None,
+                            swap_request_id=None,
+                            rule_code=warn.rule_code,
+                            warning_message_da=warn.message_da,
+                            justification=override_justification,
+                            manager_id=manager_id,
+                        )
+                        if warn.employee_id is None:
+                            continue
+                        matching_shifts = [
+                            s
+                            for s in shifts
+                            if s.employee_id == warn.employee_id
+                            and (warn.local_date is None or s.local_date == warn.local_date)
+                        ]
+                        if not matching_shifts:
+                            matching_shifts = [
+                                s for s in shifts if s.employee_id == warn.employee_id
+                            ][:1]
+                        for affected_shift in matching_shifts:
+                            if affected_shift.id in shifts_with_pending:
+                                continue
+                            uow.schedules.create_change_confirmation(
+                                shift_id=affected_shift.id,
+                                employee_id=warn.employee_id,
+                                reason_type="EMERGENCY_OVERRIDE",
+                                override_id=inserted_ov.id,
+                                previous_starts_at=None,
+                                previous_ends_at=None,
+                                new_starts_at=affected_shift.starts_at,
+                                new_ends_at=affected_shift.ends_at,
+                            )
+                            shifts_with_pending.add(affected_shift.id)
+                            overridden_emp_ids.add(warn.employee_id)
+
+                published_at = datetime.now(UTC)
+                updated_schedule = uow.schedules.update_schedule_status(
+                    schedule_id,
+                    status="UDGIVET",
+                    published_by=manager_id,
+                    published_at=published_at,
+                )
+                if updated_schedule is None:
+                    raise NotFoundError("Vagtplanen blev ikke fundet.")
+
+                if schedule.planning_period_id is not None:
+                    uow.planning.update_period_status(
+                        schedule.planning_period_id,
+                        status="PUBLISHED",
+                    )
+
+                if self._notification_service is not None:
+                    assigned_emp_ids = {
+                        s.employee_id for s in shifts if s.employee_id is not None
+                    }
+                    recipient_ids = sorted(
+                        {
+                            emp.id
+                            for emp in employees.values()
+                            if emp.is_active
+                            and (emp.id != manager_id or emp.id in assigned_emp_ids)
+                        },
+                        key=str,
+                    )
+                    notif_inputs: list[NotificationInput] = []
+                    for emp_id in recipient_ids:
+                        if emp_id in overridden_emp_ids:
+                            body_da = (
+                                f"Vagtplanen \"{updated_schedule.name}\" er nu udgivet med "
+                                "nød-override på en af dine vagter. Åbn Min vagtplan for at "
+                                "se dine vagter og acceptere eller afvise vagten."
+                            )
+                        else:
+                            body_da = (
+                                f"Vagtplanen \"{updated_schedule.name}\" er nu udgivet. "
+                                "Se dine opdaterede vagter i Min vagtplan."
+                            )
+                        notif_inputs.append(
+                            NotificationInput(
+                                recipient_id=emp_id,
+                                category="CRITICAL_SHIFT",
+                                title_da=f"Ny vagtplan udgivet: {updated_schedule.name}",
+                                body_da=body_da,
+                                link_path="/min-vagtplan",
+                            )
+                        )
+                    notifications_to_dispatch.extend(
+                        self._notification_service.persist_in_uow(uow, notif_inputs)
+                    )
+
+                summary = _to_schedule_summary(updated_schedule)
+        except (
+            ComplianceViolationError,
+            ConflictError,
+            ForbiddenError,
+            NotFoundError,
+            ValidationError,
+        ):
+            raise
+        except DataUnavailableError as exc:
+            raise DatabaseUnavailableError() from exc
+        except DataError as exc:
+            raise BodyShiftError() from exc
+
+        if notifications_to_dispatch and self._notification_service is not None:
+            self._notification_service.dispatch_notifications(notifications_to_dispatch)
+        self._emit_ws_event(
+            "schedule.published",
+            None,
+            {
+                "schedule_id": str(summary.id),
+                "name": summary.name,
+                "start_date": summary.start_date.isoformat(),
+                "end_date": summary.end_date.isoformat(),
+                "published_at": (
+                    summary.published_at.isoformat() if summary.published_at is not None else None
+                ),
+            },
+        )
+        return summary
+
     def get_schedule_detail(
         self,
         caller: AuthenticatedUser,
@@ -739,6 +1028,7 @@ class ScheduleService:
                 )
 
                 pending_by_shift: dict[UUID, UUID] = {}
+                notified_emp_ids: set[UUID] = set()
                 if override_justification is not None and manager_id is not None:
                     conf_id, persisted_notifs = self._persist_shift_override_and_confirmation(
                         uow,
@@ -753,7 +1043,37 @@ class ScheduleService:
                     if conf_id is not None:
                         pending_by_shift[created.id] = conf_id
                     notifications_to_dispatch.extend(persisted_notifs)
+                    if created.employee_id is not None:
+                        notified_emp_ids.add(created.employee_id)
 
+                if (
+                    schedule.status == "UDGIVET"
+                    and created.employee_id is not None
+                    and created.employee_id not in notified_emp_ids
+                    and self._notification_service is not None
+                ):
+                    date_str, time_range = self._format_shift_window_da(
+                        created.starts_at, created.ends_at, created.local_date
+                    )
+                    notifications_to_dispatch.extend(
+                        self._notification_service.persist_in_uow(
+                            uow,
+                            [
+                                NotificationInput(
+                                    recipient_id=created.employee_id,
+                                    category="CRITICAL_SHIFT",
+                                    title_da=f"Ny vagt tilføjet ({date_str})",
+                                    body_da=(
+                                        f"Butikschefen har tilføjet en ny vagt til dig d. "
+                                        f"{date_str} ({time_range}) i den udgivne vagtplan."
+                                    ),
+                                    link_path="/min-vagtplan",
+                                )
+                            ],
+                        )
+                    )
+
+                is_published = schedule.status == "UDGIVET"
                 shifts_after = [*schedule_shifts, created]
                 result = _enrich_shift(
                     created,
@@ -782,6 +1102,17 @@ class ScheduleService:
 
         if notifications_to_dispatch and self._notification_service is not None:
             self._notification_service.dispatch_notifications(notifications_to_dispatch)
+        if is_published:
+            self._emit_ws_event(
+                "shift.updated",
+                None,
+                {
+                    "shift_id": str(result.id),
+                    "schedule_id": str(result.schedule_id),
+                    "action": "created",
+                    "version": result.version,
+                },
+            )
         return result
 
     def update_shift(
@@ -918,6 +1249,8 @@ class ScheduleService:
                     shift_ids=[updated.id],
                 )
                 pending_by_shift = {c.shift_id: c.id for c in pending_confs}
+                notified_emp_ids: set[UUID] = set()
+                created_override_conf = False
 
                 if override_justification is not None and manager_id is not None:
                     conf_id, persisted_notifs = self._persist_shift_override_and_confirmation(
@@ -932,7 +1265,154 @@ class ScheduleService:
                     )
                     if conf_id is not None:
                         pending_by_shift[updated.id] = conf_id
+                        created_override_conf = True
                     notifications_to_dispatch.extend(persisted_notifs)
+                    if updated.employee_id is not None:
+                        notified_emp_ids.add(updated.employee_id)
+
+                is_published = schedule.status == "UDGIVET"
+                if is_published:
+                    core_changed = (
+                        updated.starts_at != existing.starts_at
+                        or updated.ends_at != existing.ends_at
+                        or updated.employee_id != existing.employee_id
+                        or updated.shift_type_id != existing.shift_type_id
+                        or updated.break_minutes != existing.break_minutes
+                    )
+                    time_changed = (
+                        updated.starts_at != existing.starts_at
+                        or updated.ends_at != existing.ends_at
+                    )
+                    reassigned = updated.employee_id != existing.employee_id
+
+                    old_date_str, old_range = self._format_shift_window_da(
+                        existing.starts_at, existing.ends_at, existing.local_date
+                    )
+                    new_date_str, new_range = self._format_shift_window_da(
+                        updated.starts_at, updated.ends_at, updated.local_date
+                    )
+
+                    # 1. Emit .ics cancellation tombstone when removing/replacing previous assignee
+                    if existing.employee_id is not None and reassigned:
+                        uow.schedules.create_tombstone(
+                            shift_id=existing.id,
+                            employee_id=existing.employee_id,
+                            starts_at=existing.starts_at,
+                            ends_at=existing.ends_at,
+                            sequence=updated.version,
+                        )
+                        if self._notification_service is not None:
+                            notifications_to_dispatch.extend(
+                                self._notification_service.persist_in_uow(
+                                    uow,
+                                    [
+                                        NotificationInput(
+                                            recipient_id=existing.employee_id,
+                                            category="CRITICAL_SHIFT",
+                                            title_da=f"Vagt fjernet fra din plan ({old_date_str})",
+                                            body_da=(
+                                                f"Butikschefen har fjernet dig fra vagten d. "
+                                                f"{old_date_str} ({old_range}) i den udgivne "
+                                                "vagtplan."
+                                            ),
+                                            link_path="/min-vagtplan",
+                                        )
+                                    ],
+                                )
+                            )
+
+                    # 2. Cancel pending swap/claim requests when any core shift field changes
+                    if core_changed:
+                        notifications_to_dispatch.extend(
+                            self._cancel_swaps_and_prepare_notifications(
+                                uow,
+                                shift_id=updated.id,
+                                date_str=new_date_str,
+                                reason_da=(
+                                    f"En afventende bytteanmodning på vagten d. {old_date_str} "
+                                    "er blevet annulleret, fordi butikschefen ændrede vagten."
+                                ),
+                            )
+                        )
+
+                    # 3. < 4 weeks (< 28 days) published-shift time change requires accept/decline
+                    if (
+                        time_changed
+                        and not reassigned
+                        and updated.employee_id is not None
+                        and not created_override_conf
+                        and self._is_short_notice_edit(
+                            previous_starts_at=existing.starts_at,
+                            new_starts_at=updated.starts_at,
+                        )
+                    ):
+                        short_conf = uow.schedules.create_change_confirmation(
+                            shift_id=updated.id,
+                            employee_id=updated.employee_id,
+                            reason_type="SHORT_NOTICE_EDIT",
+                            override_id=None,
+                            previous_starts_at=existing.starts_at,
+                            previous_ends_at=existing.ends_at,
+                            new_starts_at=updated.starts_at,
+                            new_ends_at=updated.ends_at,
+                        )
+                        pending_by_shift[updated.id] = short_conf.id
+                        if self._notification_service is not None:
+                            notifications_to_dispatch.extend(
+                                self._notification_service.persist_in_uow(
+                                    uow,
+                                    [
+                                        NotificationInput(
+                                            recipient_id=updated.employee_id,
+                                            category="CRITICAL_SHIFT",
+                                            title_da=(
+                                                f"Vagtændring med kort varsel ({new_date_str})"
+                                            ),
+                                            body_da=(
+                                                f"Butikschefen har ændret din udgivne vagt fra "
+                                                f"{old_date_str} ({old_range}) til {new_date_str} "
+                                                f"({new_range}) med under 4 ugers varsel. "
+                                                "Åbn Min vagtplan for at acceptere eller afvise."
+                                            ),
+                                            link_path="/min-vagtplan",
+                                        )
+                                    ],
+                                )
+                            )
+                            notified_emp_ids.add(updated.employee_id)
+
+                    # 4. Standard change/assignment notification for published shift edits
+                    if (
+                        updated.employee_id is not None
+                        and updated.employee_id not in notified_emp_ids
+                        and self._notification_service is not None
+                    ):
+                        if reassigned:
+                            title_da = f"Ny vagt tildelt ({new_date_str})"
+                            body_da = (
+                                f"Butikschefen har tildelt dig vagten d. {new_date_str} "
+                                f"({new_range}) i den udgivne vagtplan."
+                            )
+                        else:
+                            title_da = f"Din vagt er ændret ({new_date_str})"
+                            body_da = (
+                                f"Butikschefen har opdateret din udgivne vagt d. {new_date_str} "
+                                f"(ny tid: {new_range}, pause: {updated.break_minutes} min.)."
+                            )
+                        notifications_to_dispatch.extend(
+                            self._notification_service.persist_in_uow(
+                                uow,
+                                [
+                                    NotificationInput(
+                                        recipient_id=updated.employee_id,
+                                        category="CRITICAL_SHIFT",
+                                        title_da=title_da,
+                                        body_da=body_da,
+                                        link_path="/min-vagtplan",
+                                    )
+                                ],
+                            )
+                        )
 
                 shifts_after = [
                     updated if s.id == updated.id else s for s in schedule_shifts
@@ -964,20 +1444,149 @@ class ScheduleService:
 
         if notifications_to_dispatch and self._notification_service is not None:
             self._notification_service.dispatch_notifications(notifications_to_dispatch)
+        if is_published:
+            self._emit_ws_event(
+                "shift.updated",
+                None,
+                {
+                    "shift_id": str(result.id),
+                    "schedule_id": str(result.schedule_id),
+                    "action": "updated",
+                    "version": result.version,
+                },
+            )
         return result
 
     def delete_shift(self, shift_id: UUID) -> None:
-        """Delete a shift, returning 409 Conflict if linked time_entries/sick_reports exist."""
+        """Delete a shift, enforcing FR-012/FR-013 checks, swap cancellation & tombstones."""
+        notifications_to_dispatch: list[NotificationItem] = []
+        ws_payload: dict[str, Any] | None = None
+
         try:
             with self._uow_factory() as uow:
                 existing = uow.schedules.get_shift(shift_id, for_update=True)
                 if existing is None:
                     raise NotFoundError("Vagten blev ikke fundet.")
 
+                schedule = uow.schedules.get_schedule(existing.schedule_id)
+                is_published = schedule is not None and schedule.status == "UDGIVET"
+
+                if (
+                    is_published
+                    and existing.employee_id is not None
+                    and not existing.is_sick_reported
+                ):
+                    schedule_shifts = uow.schedules.list_shifts_for_schedule(existing.schedule_id)
+                    shift_types = {st.id: st for st in uow.store_settings.list_shift_types()}
+                    employees = {
+                        e.id: _to_rule_employee(e)
+                        for e in uow.employees.list_all_with_competencies()
+                    }
+                    opening_hours = [
+                        _to_opening_hour(item) for item in uow.store_settings.get_opening_hours()
+                    ]
+                    before_shifts = [_to_rule_shift(s, shift_types) for s in schedule_shifts]
+                    after_shifts = [s for s in before_shifts if s.id != shift_id]
+
+                    before_keys = {
+                        (w.rule_code, w.employee_id, w.local_date, w.message_da)
+                        for w in [
+                            *check_day_keyholder_coverage(
+                                local_date=existing.local_date,
+                                shifts=before_shifts,
+                                employees=employees,
+                                opening_hours=opening_hours,
+                                day_severity="BLOCKING",
+                                store_timezone=self._store_timezone,
+                            ),
+                            *check_nyansat_supervision_for_date(
+                                local_date=existing.local_date,
+                                shifts=before_shifts,
+                                employees=employees,
+                                store_timezone=self._store_timezone,
+                            ),
+                        ]
+                    }
+                    after_warnings = [
+                        *check_day_keyholder_coverage(
+                            local_date=existing.local_date,
+                            shifts=after_shifts,
+                            employees=employees,
+                            opening_hours=opening_hours,
+                            day_severity="BLOCKING",
+                            store_timezone=self._store_timezone,
+                        ),
+                        *check_nyansat_supervision_for_date(
+                            local_date=existing.local_date,
+                            shifts=after_shifts,
+                            employees=employees,
+                            store_timezone=self._store_timezone,
+                        ),
+                    ]
+                    new_violations = [
+                        w
+                        for w in after_warnings
+                        if (w.rule_code, w.employee_id, w.local_date, w.message_da)
+                        not in before_keys
+                    ]
+                    if new_violations:
+                        raise ComplianceViolationError(new_violations)
+
+                date_str, time_range = self._format_shift_window_da(
+                    existing.starts_at, existing.ends_at, existing.local_date
+                )
+
+                # Cancel pending swaps BEFORE deleting (captures participants before CASCADE)
+                if is_published:
+                    notifications_to_dispatch.extend(
+                        self._cancel_swaps_and_prepare_notifications(
+                            uow,
+                            shift_id=shift_id,
+                            date_str=date_str,
+                            reason_da=(
+                                f"En afventende bytteanmodning på vagten d. {date_str} "
+                                "er blevet annulleret, fordi vagten blev slettet af butikschefen."
+                            ),
+                        )
+                    )
+
                 deleted = uow.schedules.delete_shift(shift_id)
                 if not deleted:
                     raise NotFoundError("Vagten blev ikke fundet.")
-        except NotFoundError:
+
+                if is_published:
+                    if existing.employee_id is not None:
+                        uow.schedules.create_tombstone(
+                            shift_id=existing.id,
+                            employee_id=existing.employee_id,
+                            starts_at=existing.starts_at,
+                            ends_at=existing.ends_at,
+                            sequence=existing.version + 1,
+                        )
+                        if self._notification_service is not None:
+                            notifications_to_dispatch.extend(
+                                self._notification_service.persist_in_uow(
+                                    uow,
+                                    [
+                                        NotificationInput(
+                                            recipient_id=existing.employee_id,
+                                            category="CRITICAL_SHIFT",
+                                            title_da=f"Vagt slettet ({date_str})",
+                                            body_da=(
+                                                f"Din udgivne vagt d. {date_str} ({time_range}) "
+                                                "er blevet fjernet af butikschefen."
+                                            ),
+                                            link_path="/min-vagtplan",
+                                        )
+                                    ],
+                                )
+                            )
+                    ws_payload = {
+                        "shift_id": str(existing.id),
+                        "schedule_id": str(existing.schedule_id),
+                        "action": "deleted",
+                    }
+        except (ComplianceViolationError, NotFoundError):
             raise
         except ForeignKeyViolationError as exc:
             raise ConflictError(
@@ -989,3 +1598,246 @@ class ScheduleService:
             raise DatabaseUnavailableError() from exc
         except DataError as exc:
             raise BodyShiftError() from exc
+
+        if notifications_to_dispatch and self._notification_service is not None:
+            self._notification_service.dispatch_notifications(notifications_to_dispatch)
+        if ws_payload is not None:
+            self._emit_ws_event("shift.updated", None, ws_payload)
+
+    def list_change_confirmations(
+        self,
+        caller: AuthenticatedUser,
+    ) -> list[ShiftChangeConfirmationItem]:
+        """List shift-change confirmations (all store items for manager; own items for staff)."""
+        emp_filter = None if caller.role == "BUTIKSCHEF" else caller.id
+        try:
+            with self._uow_factory() as uow:
+                records = uow.schedules.list_change_confirmations(employee_id=emp_filter)
+                return [_to_confirmation_item(rec) for rec in records]
+        except DataUnavailableError as exc:
+            raise DatabaseUnavailableError() from exc
+        except DataError as exc:
+            raise BodyShiftError() from exc
+
+    def respond_to_change_confirmation(
+        self,
+        caller: AuthenticatedUser,
+        confirmation_id: UUID,
+        *,
+        decision: str,
+        note: str | None = None,
+    ) -> ShiftChangeConfirmationItem:
+        """Accept or decline an EMERGENCY_OVERRIDE or SHORT_NOTICE_EDIT confirmation (FR-012)."""
+        if decision not in VALID_CONFIRMATION_DECISIONS:
+            raise ValidationError("Ugyldigt svar. Vælg venligst ACCEPTER eller AFVIS.")
+
+        clean_note = note.strip() if note is not None and note.strip() else None
+        notifications_to_dispatch: list[NotificationItem] = []
+        ws_payload: dict[str, Any] | None = None
+
+        try:
+            with self._uow_factory() as uow:
+                conf = uow.schedules.get_change_confirmation(confirmation_id)
+                if conf is None:
+                    raise NotFoundError("Bekræftelsesanmodningen blev ikke fundet.")
+                if conf.employee_id != caller.id:
+                    raise ForbiddenError(
+                        "Du kan kun besvare dine egne vagtbekræftelser.",
+                        code="FORBIDDEN_OWNERSHIP",
+                    )
+                if conf.status != "AFVENTER_MEDARBEJDER":
+                    raise ConflictError(
+                        "Denne vagtbekræftelse er allerede besvaret.",
+                        code="CONFIRMATION_ALREADY_DECIDED",
+                    )
+
+                shift = uow.schedules.get_shift(conf.shift_id, for_update=True)
+                if shift is None:
+                    raise NotFoundError("Vagten blev ikke fundet.")
+                schedule = uow.schedules.get_schedule(shift.schedule_id)
+                is_published = schedule is not None and schedule.status == "UDGIVET"
+
+                employees = uow.employees.list_all_with_competencies()
+                active_manager_ids = [
+                    emp.id for emp in employees if emp.is_active and emp.role == "BUTIKSCHEF"
+                ]
+
+                date_str, time_range = self._format_shift_window_da(
+                    shift.starts_at, shift.ends_at, shift.local_date
+                )
+                note_suffix = f" Kommentar: \"{clean_note}\"" if clean_note else ""
+
+                if decision == "ACCEPTER":
+                    updated_conf = uow.schedules.update_change_confirmation_status(
+                        confirmation_id,
+                        status="ACCEPTERET",
+                        employee_note=clean_note,
+                    )
+                    if updated_conf is None:
+                        raise NotFoundError("Bekræftelsesanmodningen blev ikke fundet.")
+
+                    if self._notification_service is not None and active_manager_ids:
+                        notifications_to_dispatch.extend(
+                            self._notification_service.persist_in_uow(
+                                uow,
+                                [
+                                    NotificationInput(
+                                        recipient_id=mgr_id,
+                                        category="CRITICAL_SHIFT",
+                                        title_da=(
+                                            f"{caller.full_name} har accepteret vagtændring "
+                                            f"({date_str})"
+                                        ),
+                                        body_da=(
+                                            f"{caller.full_name} har accepteret vagten d. "
+                                            f"{date_str} ({time_range}).{note_suffix}"
+                                        ),
+                                        link_path="/planlaegger",
+                                    )
+                                    for mgr_id in active_manager_ids
+                                ],
+                            )
+                        )
+                    ws_payload = {
+                        "shift_id": str(shift.id),
+                        "schedule_id": str(shift.schedule_id),
+                        "action": "confirmation_accepted",
+                        "version": shift.version,
+                    }
+                else:
+                    updated_conf = uow.schedules.update_change_confirmation_status(
+                        confirmation_id,
+                        status="AFVIST",
+                        employee_note=clean_note,
+                    )
+                    if updated_conf is None:
+                        raise NotFoundError("Bekræftelsesanmodningen blev ikke fundet.")
+
+                    reverted = False
+                    updated_shift: ShiftRecord | None = None
+
+                    if (
+                        conf.reason_type == "SHORT_NOTICE_EDIT"
+                        and conf.previous_starts_at is not None
+                        and conf.previous_ends_at is not None
+                    ):
+                        # Check whether reverting to prior times would cause a double-booking
+                        overlapping = [
+                            s
+                            for s in uow.schedules.list_shifts_in_window(
+                                conf.previous_starts_at,
+                                conf.previous_ends_at,
+                                employee_id=conf.employee_id,
+                            )
+                            if s.id != shift.id and not s.is_sick_reported
+                        ]
+                        if not overlapping:
+                            prev_local_date = conf.previous_starts_at.astimezone(self._tz).date()
+                            updated_shift = uow.schedules.update_shift(
+                                shift.id,
+                                local_date=prev_local_date,
+                                starts_at=conf.previous_starts_at,
+                                ends_at=conf.previous_ends_at,
+                                increment_version=True,
+                            )
+                            reverted = True
+
+                    if not reverted:
+                        # EMERGENCY_OVERRIDE decline OR SHORT_NOTICE_EDIT revert collision:
+                        # unassign employee (creating "Ikke dækket" gap) + .ics tombstone
+                        updated_shift = uow.schedules.update_shift(
+                            shift.id,
+                            employee_id=None,
+                            increment_version=True,
+                        )
+                        if is_published and updated_shift is not None:
+                            uow.schedules.create_tombstone(
+                                shift_id=shift.id,
+                                employee_id=conf.employee_id,
+                                starts_at=shift.starts_at,
+                                ends_at=shift.ends_at,
+                                sequence=updated_shift.version,
+                            )
+
+                    notifications_to_dispatch.extend(
+                        self._cancel_swaps_and_prepare_notifications(
+                            uow,
+                            shift_id=shift.id,
+                            date_str=date_str,
+                            reason_da=(
+                                f"En afventende bytteanmodning på vagten d. {date_str} er "
+                                "annulleret, fordi medarbejderen afviste vagtændringen."
+                            ),
+                        )
+                    )
+
+                    if self._notification_service is not None and active_manager_ids:
+                        if reverted and conf.previous_starts_at and conf.previous_ends_at:
+                            prev_d, prev_r = self._format_shift_window_da(
+                                conf.previous_starts_at, conf.previous_ends_at
+                            )
+                            mgr_title = (
+                                f"Vagtændring afvist af {caller.full_name} ({prev_d})"
+                            )
+                            mgr_body = (
+                                f"{caller.full_name} har afvist varselsændringen (< 4 uger). "
+                                f"Vagten er automatisk tilbageført til {prev_d} ({prev_r})."
+                                f"{note_suffix}"
+                            )
+                        elif conf.reason_type == "EMERGENCY_OVERRIDE":
+                            mgr_title = (
+                                f"Akut: {caller.full_name} afviste nød-override ({date_str})"
+                            )
+                            mgr_body = (
+                                f"{caller.full_name} har afvist vagten d. {date_str} "
+                                f"({time_range}) efter nød-override. Vagten er nu Ikke dækket."
+                                f"{note_suffix}"
+                            )
+                        else:
+                            mgr_title = (
+                                f"Akut: {caller.full_name} afviste vagtændring ({date_str})"
+                            )
+                            mgr_body = (
+                                f"{caller.full_name} har afvist varselsændringen (< 4 uger) d. "
+                                f"{date_str}, og det oprindelige tidspunkt overlapper nu en anden "
+                                f"vagt. Vagten er derfor markeret som Ikke dækket.{note_suffix}"
+                            )
+
+                        notifications_to_dispatch.extend(
+                            self._notification_service.persist_in_uow(
+                                uow,
+                                [
+                                    NotificationInput(
+                                        recipient_id=mgr_id,
+                                        category="CRITICAL_SHIFT",
+                                        title_da=mgr_title,
+                                        body_da=mgr_body,
+                                        link_path="/planlaegger",
+                                    )
+                                    for mgr_id in active_manager_ids
+                                ],
+                            )
+                        )
+
+                    ws_payload = {
+                        "shift_id": str(shift.id),
+                        "schedule_id": str(shift.schedule_id),
+                        "action": "confirmation_declined",
+                        "version": (
+                            updated_shift.version if updated_shift is not None else shift.version
+                        ),
+                    }
+
+                item = _to_confirmation_item(updated_conf)
+        except (ConflictError, ForbiddenError, NotFoundError, ValidationError):
+            raise
+        except DataUnavailableError as exc:
+            raise DatabaseUnavailableError() from exc
+        except DataError as exc:
+            raise BodyShiftError() from exc
+
+        if notifications_to_dispatch and self._notification_service is not None:
+            self._notification_service.dispatch_notifications(notifications_to_dispatch)
+        if ws_payload is not None:
+            self._emit_ws_event("shift.updated", None, ws_payload)
+        return item

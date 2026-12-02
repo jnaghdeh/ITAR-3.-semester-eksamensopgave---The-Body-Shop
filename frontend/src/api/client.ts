@@ -31,8 +31,11 @@ import type {
   PlanningPeriodRead,
   ScheduleCreate,
   ScheduleDetail,
+  SchedulePublishRequest,
   ScheduleSummary,
   ScheduleValidateResponse,
+  ShiftChangeConfirmationRead,
+  ShiftChangeConfirmationRespondRequest,
   ShiftRead,
   ShiftUpsertRequest,
   StoreSettingsRead,
@@ -587,6 +590,34 @@ export function validateSchedule(
   scheduleId: string
 ): Promise<ScheduleValidateResponse> {
   return apiPost<ScheduleValidateResponse>(`/schedules/${scheduleId}/validate`);
+}
+
+export function publishSchedule(
+  scheduleId: string,
+  payload?: SchedulePublishRequest
+): Promise<ScheduleSummary> {
+  return apiPost<ScheduleSummary>(
+    `/schedules/${scheduleId}/publish`,
+    payload ?? {}
+  );
+}
+
+export function fetchShiftChangeConfirmations(
+  signal?: AbortSignal
+): Promise<ShiftChangeConfirmationRead[]> {
+  return apiGet<ShiftChangeConfirmationRead[]>("/shift-change-confirmations", {
+    signal,
+  });
+}
+
+export function respondToShiftChangeConfirmation(
+  confirmationId: string,
+  payload: ShiftChangeConfirmationRespondRequest
+): Promise<ShiftChangeConfirmationRead> {
+  return apiPost<ShiftChangeConfirmationRead>(
+    `/shift-change-confirmations/${confirmationId}/respond`,
+    payload
+  );
 }
 
 export function createShift(

@@ -1,14 +1,14 @@
-"""Schedule REST routes (`/api/v1/schedules`, T043, T051, US-04, US-05).
+"""Schedule REST routes (`/api/v1/schedules`, T043, T051, T057, US-04–US-06).
 
-Layer 1 (presentation) ONLY: delegates draft visibility, gap evaluation, validation & CRUD
-to ScheduleService.
+Layer 1 (presentation) ONLY: delegates draft visibility, gap evaluation, validation,
+publishing & CRUD to ScheduleService.
 """
 
 from __future__ import annotations
 
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, status
+from fastapi import APIRouter, Body, Depends, status
 
 from bodyshift.business.models import (
     AuthenticatedUser,
@@ -47,6 +47,7 @@ from bodyshift.presentation.schemas.schedules import (
     CoverageGapTypeEnum,
     ScheduleCreate,
     ScheduleDetail,
+    SchedulePublishRequest,
     ScheduleStatusEnum,
     ScheduleSummary,
     ScheduleValidateResponse,
@@ -257,6 +258,47 @@ def validate_schedule(
         warnings=[_to_warning_dto(w) for w in result.warnings],
         coverage_gaps=[_to_gap_dto(g) for g in result.coverage_gaps],
     )
+
+
+@router.post(
+    "/{schedule_id}/publish",
+    response_model=ScheduleSummary,
+    summary=(
+        "Publish validated (or overridden) schedule as SSOT and notify staff "
+        "(Butikschef only, US-06)"
+    ),
+    responses={
+        401: {"model": ErrorResponse, "description": "Unauthorized"},
+        403: {"model": ErrorResponse, "description": "Forbidden (requires Butikschef)"},
+        404: {"model": ErrorResponse, "description": "Schedule not found"},
+        409: {
+            "model": ComplianceConflictError,
+            "description": "Unresolved compliance violations block publication",
+        },
+        422: {"model": ErrorResponse, "description": "Validation error"},
+    },
+)
+def publish_schedule(
+    schedule_id: UUID,
+    payload: SchedulePublishRequest | None = Body(default=None),
+    manager: AuthenticatedUser = Depends(require_manager),
+    service: ScheduleService = Depends(get_schedule_service),
+) -> ScheduleSummary:
+    override_data = (
+        OverrideRequestData(
+            override_confirmed=payload.override.override_confirmed,
+            justification=payload.override.justification,
+        )
+        if payload is not None and payload.override is not None
+        else None
+    )
+    published = service.publish_schedule(
+        schedule_id,
+        manager_id=manager.id,
+        actor_role=manager.role,
+        override=override_data,
+    )
+    return _to_summary_dto(published)
 
 
 @router.post(

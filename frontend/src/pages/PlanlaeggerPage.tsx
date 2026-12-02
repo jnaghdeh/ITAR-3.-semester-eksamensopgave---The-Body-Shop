@@ -26,9 +26,11 @@ import {
   ChevronRight,
   ChevronUp,
   FileEdit,
+  Hourglass,
   KeyRound,
   Plus,
   RefreshCw,
+  Send,
   Settings,
   ShieldAlert,
   ShieldCheck,
@@ -45,6 +47,7 @@ import {
   fetchScheduleDetail,
   fetchSchedules,
   fetchStoreSettings,
+  publishSchedule,
   updateShift,
   validateSchedule,
 } from "../api/client";
@@ -67,6 +70,7 @@ import {
   getComplianceRuleMeta,
 } from "../components/ComplianceWarningModal";
 import { ShiftCard, formatShiftTimeDa } from "../components/ShiftCard";
+import { useNotifications } from "../context/NotificationContext";
 
 type ViewMode = "DAY" | "WEEK" | "MONTH";
 
@@ -144,6 +148,26 @@ function formatMonthHeadingDa(dateStr: string): string {
   }).format(parseIsoDate(dateStr));
 }
 
+function formatPublishedAtDa(iso: string | null): string {
+  if (!iso) {
+    return "";
+  }
+  try {
+    return new Intl.DateTimeFormat("da-DK", {
+      timeZone: "Europe/Copenhagen",
+      day: "2-digit",
+      month: "short",
+      hour: "2-digit",
+      minute: "2-digit",
+      hour12: false,
+    })
+      .format(new Date(iso))
+      .replace(".", ":");
+  } catch {
+    return "";
+  }
+}
+
 function unavailCoversDay(rec: UnavailabilityRead, dayStr: string): boolean {
   const dayStart = new Date(
     ...((dayStr.split("-").map(Number) as [number, number, number]).map(
@@ -209,6 +233,8 @@ function GapBadge({
 }
 
 export function PlanlaeggerPage() {
+  const { subscribeWsEvent } = useNotifications();
+
   const [schedules, setSchedules] = useState<ScheduleSummary[]>([]);
   const [selectedScheduleId, setSelectedScheduleId] = useState<string>("");
   const [detail, setDetail] = useState<ScheduleDetail | null>(null);
@@ -269,6 +295,17 @@ export function PlanlaeggerPage() {
   } | null>(null);
   const [overrideSubmitting, setOverrideSubmitting] = useState(false);
   const [overrideError, setOverrideError] = useState<string | null>(null);
+
+  // One-click SSOT publish & pre-publish override flow (US-06, T058)
+  const [publishing, setPublishing] = useState(false);
+  const [pendingPublishOverride, setPendingPublishOverride] = useState<
+    ComplianceWarning[] | null
+  >(null);
+  const [publishOverrideSubmitting, setPublishOverrideSubmitting] =
+    useState(false);
+  const [publishOverrideError, setPublishOverrideError] = useState<
+    string | null
+  >(null);
 
   const loadBootstrap = useCallback(async (signal?: AbortSignal) => {
     setLoading(true);
@@ -359,11 +396,36 @@ export function PlanlaeggerPage() {
   }, [loadDetail, selectedScheduleId]);
 
   useEffect(() => {
+    if (!selectedScheduleId) {
+      return;
+    }
+    return subscribeWsEvent((envelope) => {
+      if (
+        envelope.event === "schedule.published" ||
+        envelope.event === "shift.updated"
+      ) {
+        const eventScheduleId =
+          typeof envelope.data?.schedule_id === "string"
+            ? envelope.data.schedule_id
+            : null;
+        if (!eventScheduleId || eventScheduleId === selectedScheduleId) {
+          void loadDetail(selectedScheduleId, undefined, false);
+        }
+        if (envelope.event === "schedule.published") {
+          void fetchSchedules()
+            .then((list) => setSchedules(list))
+            .catch(() => undefined);
+        }
+      }
+    });
+  }, [loadDetail, selectedScheduleId, subscribeWsEvent]);
+
+  useEffect(() => {
     const handleKeyDown = (event: KeyboardEvent) => {
       if (event.key !== "Escape") {
         return;
       }
-      if (pendingComplianceOverride) {
+      if (pendingComplianceOverride || pendingPublishOverride) {
         // ComplianceWarningModal handles its own Escape dismissal.
         return;
       }
@@ -381,6 +443,7 @@ export function PlanlaeggerPage() {
   }, [
     drawerOpen,
     pendingComplianceOverride,
+    pendingPublishOverride,
     scheduleModalOpen,
     scheduleSubmitting,
     shiftSubmitting,
@@ -430,6 +493,13 @@ export function PlanlaeggerPage() {
 
   const advisoryWarnings = useMemo(
     () => (detail?.warnings ?? []).filter((w) => w.severity !== "BLOCKING"),
+    [detail]
+  );
+
+  const pendingConfirmationCount = useMemo(
+    () =>
+      (detail?.shifts ?? []).filter((s) => s.pending_confirmation_id !== null)
+        .length,
     [detail]
   );
 
@@ -564,14 +634,16 @@ export function PlanlaeggerPage() {
         setFeedbackBanner(
           detail.status === "KLADDE"
             ? "Vagten er opdateret i kladden (ingen medarbejdernotifikationer sendt)."
-            : "Vagten er opdateret."
+            : savedShift.pending_confirmation_id
+              ? "Vagten er opdateret i den udgivne plan. Da varslet er under 4 uger, afventer vagten nu medarbejderens accept."
+              : "Vagten er opdateret i den udgivne plan, og berørte medarbejdere har fået besked."
         );
       } else {
         savedShift = await createShift(detail.id, payload);
         setFeedbackBanner(
           detail.status === "KLADDE"
             ? "Vagten er gemt i kladden (ingen medarbejdernotifikationer sendt)."
-            : "Vagten er oprettet."
+            : "Vagten er tilføjet til den udgivne vagtplan, og medarbejderen har fået besked."
         );
       }
       setDraftSaveWarnings(savedShift.warnings ?? []);
@@ -698,6 +770,84 @@ export function PlanlaeggerPage() {
     }
   };
 
+  const applyPublishedSummary = useCallback(
+    async (published: ScheduleSummary, withOverride: boolean) => {
+      setSchedules((prev) =>
+        prev.map((item) => (item.id === published.id ? published : item))
+      );
+      setDraftSaveWarnings([]);
+      setComplianceExpanded(false);
+      setFeedbackBanner(
+        withOverride
+          ? `Vagtplanen "${published.name}" er udgivet med logget nød-override som fælles sandhedskilde (SSOT). Alle medarbejdere har fået besked.`
+          : `Vagtplanen "${published.name}" er nu udgivet som fælles sandhedskilde (SSOT). Alle medarbejdere har fået besked.`
+      );
+      await loadDetail(published.id, undefined, false);
+    },
+    [loadDetail]
+  );
+
+  const handlePublishSchedule = async () => {
+    if (!detail || detail.status === "UDGIVET") {
+      return;
+    }
+    setPublishing(true);
+    setErrorMsg(null);
+    setPublishOverrideError(null);
+    try {
+      const published = await publishSchedule(detail.id);
+      await applyPublishedSummary(published, false);
+    } catch (err) {
+      if (
+        err instanceof ApiError &&
+        err.status === 409 &&
+        err.warnings.length > 0
+      ) {
+        setDetail((prev) =>
+          prev && prev.id === detail.id
+            ? { ...prev, warnings: err.warnings }
+            : prev
+        );
+        setComplianceExpanded(true);
+        setPendingPublishOverride(err.warnings);
+      } else {
+        setErrorMsg(
+          err instanceof ApiError
+            ? err.detail
+            : "Kunne ikke udgive vagtplanen. Prøv igen."
+        );
+      }
+    } finally {
+      setPublishing(false);
+    }
+  };
+
+  const handleConfirmPublishOverride = async (override: OverrideInput) => {
+    if (!detail) {
+      return;
+    }
+    setPublishOverrideSubmitting(true);
+    setPublishOverrideError(null);
+    try {
+      const published = await publishSchedule(detail.id, { override });
+      setPendingPublishOverride(null);
+      await applyPublishedSummary(published, true);
+    } catch (err) {
+      if (err instanceof ApiError) {
+        if (err.status === 409 && err.warnings.length > 0) {
+          setPendingPublishOverride(err.warnings);
+        }
+        setPublishOverrideError(err.detail);
+      } else {
+        setPublishOverrideError(
+          "Kunne ikke udgive vagtplanen med nød-override. Prøv igen."
+        );
+      }
+    } finally {
+      setPublishOverrideSubmitting(false);
+    }
+  };
+
   const handleDeleteShift = async () => {
     if (!editingShift || !detail) {
       return;
@@ -783,6 +933,17 @@ export function PlanlaeggerPage() {
             >
               <Plus className="h-4 w-4" aria-hidden={true} />
               Tilføj vagt
+            </button>
+          )}
+          {detail && detail.status === "KLADDE" && (
+            <button
+              type="button"
+              disabled={publishing}
+              onClick={() => void handlePublishSchedule()}
+              className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl bg-emerald-700 px-4 py-2 text-xs font-semibold text-white shadow-sm hover:bg-emerald-800 disabled:opacity-60"
+            >
+              <Send className="h-4 w-4" aria-hidden={true} />
+              {publishing ? "Udgiver…" : "Udgiv vagtplan"}
             </button>
           )}
         </div>
@@ -910,8 +1071,21 @@ export function PlanlaeggerPage() {
                     <>
                       <CheckCircle2 className="h-3.5 w-3.5" aria-hidden={true} />
                       Udgivet (SSOT)
+                      {detail.published_at
+                        ? ` · ${formatPublishedAtDa(detail.published_at)}`
+                        : ""}
                     </>
                   )}
+                </span>
+              )}
+
+              {detail && pendingConfirmationCount > 0 && (
+                <span className="inline-flex items-center gap-1.5 rounded-full border border-amber-300 bg-amber-50 px-3 py-1 text-xs font-semibold text-amber-950">
+                  <Hourglass className="h-3.5 w-3.5" aria-hidden={true} />
+                  {pendingConfirmationCount}{" "}
+                  {pendingConfirmationCount === 1
+                    ? "vagt afventer medarbejderens accept"
+                    : "vagter afventer medarbejderens accept"}
                 </span>
               )}
             </div>
@@ -1061,8 +1235,9 @@ export function PlanlaeggerPage() {
                         aria-hidden={true}
                       />
                       <span className="font-semibold text-emerald-950">
-                        Regelkontrol: Alle arbejdstids- og kompetenceregler er
-                        overholdt
+                        {detail.status === "KLADDE"
+                          ? "Klar til udgivelse: Alle arbejdstids- og kompetenceregler er overholdt"
+                          : "Regelkontrol: Alle arbejdstids- og kompetenceregler er overholdt"}
                       </span>
                     </>
                   )}
@@ -1377,6 +1552,9 @@ export function PlanlaeggerPage() {
                   const sickCount = dayGaps.filter(
                     (g) => g.gap_type === "SICK_UNCOVERED"
                   ).length;
+                  const pendingAcceptCount = dayShifts.filter(
+                    (s) => s.pending_confirmation_id !== null
+                  ).length;
 
                   return (
                     <button
@@ -1438,6 +1616,15 @@ export function PlanlaeggerPage() {
                             >
                               <AlertTriangle className="h-2.5 w-2.5" aria-hidden={true} />
                               {sickCount}
+                            </span>
+                          )}
+                          {pendingAcceptCount > 0 && (
+                            <span
+                              title="Afventer medarbejderens accept"
+                              className="inline-flex items-center gap-0.5 rounded bg-amber-100 px-1.5 py-0.5 text-[10px] font-semibold text-amber-950"
+                            >
+                              <Hourglass className="h-2.5 w-2.5" aria-hidden={true} />
+                              {pendingAcceptCount}
                             </span>
                           )}
                         </div>
@@ -1663,6 +1850,19 @@ export function PlanlaeggerPage() {
                 <X className="h-5 w-5" aria-hidden={true} />
               </button>
             </div>
+
+            {editingShift?.pending_confirmation_id && (
+              <div
+                role="status"
+                className="mt-4 flex items-start gap-2 rounded-xl border border-amber-300 bg-amber-50 px-3.5 py-3 text-xs text-amber-950"
+              >
+                <Hourglass className="mt-0.5 h-4 w-4 shrink-0" aria-hidden={true} />
+                <span>
+                  Denne vagt <strong>afventer medarbejderens accept</strong>{" "}
+                  efter nød-override eller varselsændring (&lt; 4 uger).
+                </span>
+              </div>
+            )}
 
             {shiftFormError && (
               <div
@@ -1938,6 +2138,25 @@ export function PlanlaeggerPage() {
           }
         }}
         onConfirmOverride={handleConfirmShiftOverride}
+      />
+
+      {/* Pre-Publish Compliance Conflict & Override Modal (T058, US-06) */}
+      <ComplianceWarningModal
+        isOpen={pendingPublishOverride !== null}
+        title="Vagtplanen kan ikke udgives pga. regelbrud"
+        subtitle="Løs de blokerende regelbrud før udgivelse, eller gennemfør en logget nød-override som butikschef."
+        warnings={pendingPublishOverride ?? []}
+        canManagerOverride={true}
+        submitting={publishOverrideSubmitting}
+        errorMessage={publishOverrideError}
+        confirmLabel="Udgiv vagtplan med nød-override"
+        onCancel={() => {
+          if (!publishOverrideSubmitting) {
+            setPendingPublishOverride(null);
+            setPublishOverrideError(null);
+          }
+        }}
+        onConfirmOverride={handleConfirmPublishOverride}
       />
     </div>
   );
