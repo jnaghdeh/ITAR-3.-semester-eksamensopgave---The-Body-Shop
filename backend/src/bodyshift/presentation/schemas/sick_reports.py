@@ -14,6 +14,8 @@ from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from bodyshift.presentation.schemas.schedules import ShiftRead
+
 
 class SickReportStatusEnum(StrEnum):
     AFVENTER_CHEF = "AFVENTER_CHEF"
@@ -73,3 +75,11 @@ class SickReportRead(BaseModel):
     released_as_open_at: datetime | None = None
     released_by: UUID | None = None
     reported_at: datetime
+
+
+class SickShiftReleaseResponse(BaseModel):
+    """Response DTO for 1-click sick shift release as 'Ledig grundet Sygdom' (US-13)."""
+
+    sick_report: SickReportRead
+    shift: ShiftRead
+    notified_employee_ids: list[UUID]

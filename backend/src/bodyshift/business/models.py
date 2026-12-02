@@ -375,3 +375,12 @@ class SickReportItem:
     released_as_open_at: datetime | None
     released_by: UUID | None
     reported_at: datetime
+
+
+@dataclass(frozen=True, slots=True)
+class SickShiftReleaseResult:
+    """Result of manager 1-click release of an approved sick shift (US-13, FR-023)."""
+
+    sick_report: SickReportItem
+    shift: ShiftDetail
+    notified_employee_ids: tuple[UUID, ...]

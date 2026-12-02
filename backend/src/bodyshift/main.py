@@ -93,14 +93,16 @@ def wire_application_services(
         notification_service=notification_service,
         store_timezone=settings.store_timezone,
     )
-    app.state.swap_service = SwapService(
+    swap_service = SwapService(
         uow_factory,
         notification_service=notification_service,
         store_timezone=settings.store_timezone,
     )
+    app.state.swap_service = swap_service
     app.state.sick_leave_service = SickLeaveService(
         uow_factory,
         notification_service=notification_service,
+        swap_service=swap_service,
         store_timezone=settings.store_timezone,
     )
 

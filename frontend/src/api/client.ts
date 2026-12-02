@@ -45,6 +45,7 @@ import type {
   SickReportCreate,
   SickReportRead,
   SickReportReviewRequest,
+  SickShiftReleaseResponse,
   StoreSettingsRead,
   StoreSettingsUpdate,
   SwapDecisionRequest,
@@ -753,5 +754,13 @@ export function reviewSickReport(
   return apiPost<SickReportRead>(
     `/sick-reports/${sickReportId}/review`,
     payload
+  );
+}
+
+export function releaseSickShift(
+  sickReportId: string
+): Promise<SickShiftReleaseResponse> {
+  return apiPost<SickShiftReleaseResponse>(
+    `/sick-reports/${sickReportId}/release-shift`
   );
 }

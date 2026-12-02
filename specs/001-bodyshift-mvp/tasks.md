@@ -294,13 +294,13 @@ description: "Actionable, dependency-ordered task list for BodyShift MVP impleme
 
 ### Implementation for User Story US-13
 
-- [ ] T083 [US-13] Implement `release_sick_shift` in `backend/src/bodyshift/business/services/sick_leave_service.py`: verify `sick_report.status == 'GODKENDT'` (returning `409 Conflict` if still `AFVENTER_CHEF` or `AFVIST`), mark `shifts.open_status='LEDIG_GRUNDET_SYGDOM'`, record `released_as_open_at=NOW()` and `released_by=manager_id` on `sick_reports`, call `swap_service.get_eligible_colleagues` (7-rule compliance + competency filter), dispatch urgent `SWAP_AND_SICK` notifications exclusively to eligible colleagues, and broadcast `shift.updated` over WebSocket
-- [ ] T084 [US-13] Implement `POST /api/v1/sick-reports/{sick_report_id}/release-shift` (`BUTIKSCHEF` only) in `backend/src/bodyshift/presentation/api/routes/sick_reports.py`
-- [ ] T085 [US-13] Add urgent manager *Akut sygdom* banner with 1-click *Frigiv akut vagt* button and red *"Ledig grundet Sygdom"* badge in *Ledige vagter* in `frontend/src/pages/LedigeVagterOgByttePage.tsx` and `frontend/src/pages/PlanlaeggerPage.tsx`
+- [X] T083 [US-13] Implement `release_sick_shift` in `backend/src/bodyshift/business/services/sick_leave_service.py`: verify `sick_report.status == 'GODKENDT'` (returning `409 Conflict` if still `AFVENTER_CHEF` or `AFVIST`), mark `shifts.open_status='LEDIG_GRUNDET_SYGDOM'`, record `released_as_open_at=NOW()` and `released_by=manager_id` on `sick_reports`, call `swap_service.get_eligible_colleagues` (7-rule compliance + competency filter), dispatch urgent `SWAP_AND_SICK` notifications exclusively to eligible colleagues, and broadcast `shift.updated` over WebSocket
+- [X] T084 [US-13] Implement `POST /api/v1/sick-reports/{sick_report_id}/release-shift` (`BUTIKSCHEF` only) in `backend/src/bodyshift/presentation/api/routes/sick_reports.py`
+- [X] T085 [US-13] Add urgent manager *Akut sygdom* banner with 1-click *Frigiv akut vagt* button and red *"Ledig grundet Sygdom"* badge in *Ledige vagter* in `frontend/src/pages/LedigeVagterOgByttePage.tsx` and `frontend/src/pages/PlanlaeggerPage.tsx`
 
 ### Tests for User Story US-13
 
-- [ ] T086 [US-13] Expand `backend/tests/integration/test_swaps_sick.py` verifying 1-click `LEDIG_GRUNDET_SYGDOM` release, exclusive notification targeting to compliant/qualified colleagues only, ineligible claim rejection, and full claim → manager-approval → schedule-updated cycle
+- [X] T086 [US-13] Expand `backend/tests/integration/test_swaps_sick.py` verifying 1-click `LEDIG_GRUNDET_SYGDOM` release, exclusive notification targeting to compliant/qualified colleagues only, ineligible claim rejection, and full claim → manager-approval → schedule-updated cycle
 
 **Checkpoint**: Epic `E3` (`US-10`–`US-13`) is complete and independently verified.
 

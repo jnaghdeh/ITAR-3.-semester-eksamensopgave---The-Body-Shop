@@ -1,4 +1,4 @@
-"""Acute sickness reporting & manager review service (T079, US-12, FR-022).
+"""Acute sickness reporting, manager review & 1-click shift release (T079, T083, US-12, US-13).
 
 Layer 2 (business) ONLY: zero FastAPI, Pydantic, or psycopg imports.
 Enforces:
@@ -13,6 +13,11 @@ Enforces:
 - Manager review (`GODKEND` / `AFVIS`) with a strict 15-minute reversal grace
   window (blocked with `409 Conflict` once expired or if the shift has already
   been claimed/reassigned to a colleague).
+- 1-click release (`release_sick_shift`, FR-023): verifies `GODKENDT` status,
+  sets `shifts.open_status='LEDIG_GRUNDET_SYGDOM'`, records `released_as_open_at`
+  and `released_by`, filters candidates via `swap_service.get_eligible_colleagues`
+  (all 7 compliance & competency rules), dispatches urgent `SWAP_AND_SICK` alerts
+  exclusively to eligible colleagues, and broadcasts `shift.updated` over WebSocket.
 - Strict GDPR health-note privacy: `sick_reports.note` is ONLY visible to the
   reporting employee and `BUTIKSCHEF`, and never broadcast over WebSockets or
   projected to unrelated colleagues.
@@ -22,7 +27,7 @@ from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
 from datetime import UTC, date, datetime, time, timedelta
-from typing import Any
+from typing import TYPE_CHECKING, Any
 from uuid import UUID
 from zoneinfo import ZoneInfo
 
@@ -36,11 +41,14 @@ from bodyshift.business.exceptions import (
 )
 from bodyshift.business.models import (
     AuthenticatedUser,
+    ColleagueSummary,
     ComplianceWarningData,
     CoverageGap,
     NotificationInput,
     NotificationItem,
+    ShiftDetail,
     SickReportItem,
+    SickShiftReleaseResult,
     StoreOpeningHour,
 )
 from bodyshift.business.rules.competencies import (
@@ -63,6 +71,9 @@ from bodyshift.data.records import (
     StoreOpeningHourRecord,
 )
 from bodyshift.data.uow import UnitOfWork, UnitOfWorkFactory
+
+if TYPE_CHECKING:
+    from bodyshift.business.services.swap_service import SwapService
 
 REVERSAL_GRACE_WINDOW = timedelta(minutes=15)
 VALID_REVIEW_DECISIONS = frozenset({"GODKEND", "AFVIS"})
@@ -130,18 +141,83 @@ def _to_sick_report_item(
     )
 
 
+def _to_colleague_summary(record: EmployeeRecord) -> ColleagueSummary:
+    return ColleagueSummary(
+        id=record.id,
+        full_name=record.full_name,
+        role=record.role,
+        competencies=record.competencies,
+        is_active=record.is_active,
+    )
+
+
+def _enrich_shift(
+    shift: ShiftRecord,
+    *,
+    shift_types_by_id: Mapping[UUID, ShiftTypeRecord],
+    employees_by_id: Mapping[UUID, EmployeeRecord],
+    day_shifts: Sequence[ShiftRecord],
+    pending_confirmation_id: UUID | None = None,
+) -> ShiftDetail:
+    st = shift_types_by_id[shift.shift_type_id]
+    emp_rec = (
+        employees_by_id.get(shift.employee_id)
+        if shift.employee_id is not None
+        else None
+    )
+    employee_summary = (
+        _to_colleague_summary(emp_rec) if emp_rec is not None else None
+    )
+
+    co_workers: list[ColleagueSummary] = []
+    seen_ids: set[UUID] = set()
+    for other in day_shifts:
+        if other.id == shift.id or other.employee_id is None or other.is_sick_reported:
+            continue
+        if other.employee_id == shift.employee_id or other.employee_id in seen_ids:
+            continue
+        if other.starts_at < shift.ends_at and other.ends_at > shift.starts_at:
+            other_emp = employees_by_id.get(other.employee_id)
+            if other_emp is not None:
+                seen_ids.add(other.employee_id)
+                co_workers.append(_to_colleague_summary(other_emp))
+
+    return ShiftDetail(
+        id=shift.id,
+        schedule_id=shift.schedule_id,
+        shift_type_id=shift.shift_type_id,
+        shift_type_code=st.code,
+        shift_type_name_da=st.name_da,
+        color_hex=st.color_hex,
+        employee=employee_summary,
+        local_date=shift.local_date,
+        starts_at=shift.starts_at,
+        ends_at=shift.ends_at,
+        break_minutes=shift.break_minutes,
+        open_status=shift.open_status,
+        is_sick_reported=shift.is_sick_reported,
+        notes=shift.notes,
+        co_workers=tuple(co_workers),
+        warnings=(),
+        pending_confirmation_id=pending_confirmation_id,
+        version=shift.version,
+    )
+
+
 class SickLeaveService:
-    """Business logic for acute sickness reporting and manager approval (US-12)."""
+    """Business logic for acute sickness reporting, approval & 1-click release (US-12, US-13)."""
 
     def __init__(
         self,
         uow_factory: UnitOfWorkFactory,
         *,
         notification_service: NotificationService | None = None,
+        swap_service: SwapService | None = None,
         store_timezone: str = "Europe/Copenhagen",
     ) -> None:
         self._uow_factory = uow_factory
         self._notification_service = notification_service
+        self._swap_service = swap_service
         self._store_timezone = store_timezone
         self._tz = ZoneInfo(store_timezone)
 
@@ -707,3 +783,188 @@ class SickLeaveService:
             self._emit_realtime_event("shift.updated", None, ws_payload)
 
         return result_item
+
+    def release_sick_shift(
+        self,
+        actor: AuthenticatedUser,
+        sick_report_id: UUID,
+    ) -> SickShiftReleaseResult:
+        """One-click release of an approved sick shift as `LEDIG_GRUNDET_SYGDOM` (US-13, FR-023).
+
+        - Verifies `actor.role == 'BUTIKSCHEF'` (`403` otherwise).
+        - Verifies `sick_report.status == 'GODKENDT'` (`409` if `AFVENTER_CHEF` or `AFVIST`)
+          and that the shift has not already been released, ended, or taken over.
+        - Atomically sets `shifts.open_status = 'LEDIG_GRUNDET_SYGDOM'` and records
+          `released_as_open_at = NOW()` + `released_by = actor.id` on `sick_reports`.
+        - Evaluates all 7 labour-law and competency rules via
+          `swap_service.get_eligible_colleagues` and dispatches urgent `SWAP_AND_SICK`
+          notifications EXCLUSIVELY to eligible colleagues.
+        - Broadcasts `shift.updated` over WebSocket (GDPR: zero health note in payload).
+        """
+        if actor.role != "BUTIKSCHEF":
+            raise ForbiddenError()
+        if self._swap_service is None:
+            raise BodyShiftError("Vagtbytteservice er ikke tilgængelig.")
+
+        now_utc = datetime.now(UTC)
+
+        try:
+            with self._uow_factory() as uow:
+                report = uow.sick_reports.get_by_id(sick_report_id, for_update=True)
+                if report is None:
+                    raise NotFoundError("Sygemeldingen blev ikke fundet.")
+
+                if report.status != "GODKENDT":
+                    raise ConflictError(
+                        "Sygemeldingen skal være godkendt, før vagten kan frigives "
+                        "som Ledig grundet Sygdom.",
+                        code="SICK_REPORT_NOT_APPROVED",
+                    )
+
+                if report.released_as_open_at is not None:
+                    raise ConflictError(
+                        "Vagten er allerede frigivet som Ledig grundet Sygdom.",
+                        code="SHIFT_ALREADY_RELEASED",
+                    )
+
+                shift = uow.schedules.get_shift(report.shift_id, for_update=True)
+                if shift is None:
+                    raise NotFoundError("Den tilknyttede vagt blev ikke fundet.")
+
+                schedule = uow.schedules.get_schedule(shift.schedule_id)
+                if schedule is None or schedule.status != "UDGIVET":
+                    raise ConflictError(
+                        "Kun vagter i en udgivet vagtplan kan frigives som ledige.",
+                        code="SHIFT_NOT_PUBLISHED",
+                    )
+
+                if shift.ends_at <= now_utc:
+                    raise ConflictError(
+                        "Vagten er allerede afsluttet og kan ikke frigives.",
+                        code="SHIFT_ALREADY_ENDED",
+                    )
+
+                if shift.employee_id != report.employee_id or not shift.is_sick_reported:
+                    raise ConflictError(
+                        "Vagten er allerede dækket eller ændret og kan ikke frigives.",
+                        code="SICK_REPORT_SHIFT_CLAIMED",
+                    )
+
+                if shift.open_status == "LEDIG_GRUNDET_SYGDOM":
+                    raise ConflictError(
+                        "Vagten er allerede frigivet som Ledig grundet Sygdom.",
+                        code="SHIFT_ALREADY_RELEASED",
+                    )
+
+                updated_shift = uow.schedules.update_shift(
+                    shift.id,
+                    open_status="LEDIG_GRUNDET_SYGDOM",
+                    increment_version=True,
+                )
+                assert updated_shift is not None
+
+                updated_report = uow.sick_reports.mark_released(
+                    report.id,
+                    released_by=actor.id,
+                    released_as_open_at=now_utc,
+                )
+                assert updated_report is not None
+
+                shift_types_by_id = {
+                    st.id: st for st in uow.store_settings.list_shift_types()
+                }
+                employees_by_id = {
+                    emp.id: emp for emp in uow.employees.list_all_with_competencies()
+                }
+                win_start = datetime.combine(
+                    updated_shift.local_date - timedelta(days=1),
+                    time.min,
+                    tzinfo=self._tz,
+                ).astimezone(UTC)
+                win_end = datetime.combine(
+                    updated_shift.local_date + timedelta(days=2),
+                    time.min,
+                    tzinfo=self._tz,
+                ).astimezone(UTC)
+                day_shifts = uow.schedules.list_shifts_in_window(
+                    win_start,
+                    win_end,
+                    schedule_status="UDGIVET",
+                )
+                pending_confs = uow.schedules.list_change_confirmations(
+                    status="AFVENTER_MEDARBEJDER"
+                )
+                pending_conf_id = next(
+                    (c.id for c in pending_confs if c.shift_id == updated_shift.id),
+                    None,
+                )
+
+                shift_detail = _enrich_shift(
+                    updated_shift,
+                    shift_types_by_id=shift_types_by_id,
+                    employees_by_id=employees_by_id,
+                    day_shifts=day_shifts,
+                    pending_confirmation_id=pending_conf_id,
+                )
+                report_item = _to_sick_report_item(updated_report, viewer=actor)
+        except DataUnavailableError as exc:
+            raise DatabaseUnavailableError() from exc
+        except DataError as exc:
+            raise BodyShiftError() from exc
+
+        # Evaluate 7-rule compliance + competency eligibility via SwapService (T083)
+        eligible_candidates = self._swap_service.get_eligible_colleagues(
+            actor,
+            shift_detail.id,
+        )
+        notified_ids = [
+            cand.employee.id
+            for cand in eligible_candidates
+            if cand.is_eligible and cand.employee.id != actor.id
+        ]
+
+        date_str = self._fmt_date_da(shift_detail.local_date)
+        time_str = self._fmt_time_range_da(shift_detail.starts_at, shift_detail.ends_at)
+
+        if notified_ids and self._notification_service is not None:
+            notif_inputs = [
+                NotificationInput(
+                    recipient_id=emp_id,
+                    category="SWAP_AND_SICK",
+                    title_da=f"Akut ledig vagt grundet sygdom ({date_str})",
+                    body_da=(
+                        f"{shift_detail.shift_type_name_da} d. {date_str} ({time_str}) "
+                        f"er frigivet som Ledig grundet Sygdom. Du opfylder alle krav og "
+                        f"kan overtage vagten direkte under Ledige vagter."
+                    ),
+                    link_path="/vagtbytte",
+                )
+                for emp_id in notified_ids
+            ]
+            self._notification_service.create_and_dispatch(notif_inputs)
+
+        self._emit_realtime_event(
+            "shift.updated",
+            None,
+            {
+                "shift_id": str(shift_detail.id),
+                "schedule_id": str(shift_detail.schedule_id),
+                "local_date": shift_detail.local_date.isoformat(),
+                "is_sick_reported": shift_detail.is_sick_reported,
+                "open_status": shift_detail.open_status,
+                "sick_report_id": str(report_item.id),
+                "sick_report_status": report_item.status,
+                "released_as_open_at": (
+                    report_item.released_as_open_at.isoformat()
+                    if report_item.released_as_open_at is not None
+                    else None
+                ),
+                "notified_employee_ids": [str(uid) for uid in notified_ids],
+            },
+        )
+
+        return SickShiftReleaseResult(
+            sick_report=report_item,
+            shift=shift_detail,
+            notified_employee_ids=tuple(notified_ids),
+        )

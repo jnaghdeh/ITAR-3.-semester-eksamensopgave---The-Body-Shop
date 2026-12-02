@@ -412,6 +412,12 @@ export interface SickReportRead {
   reported_at: string;
 }
 
+export interface SickShiftReleaseResponse {
+  sick_report: SickReportRead;
+  shift: ShiftRead;
+  notified_employee_ids: string[];
+}
+
 export type NotificationCategory =
   | "CRITICAL_SHIFT"
   | "SWAP_AND_SICK"

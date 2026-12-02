@@ -137,12 +137,17 @@ export function ShiftCard({ shift, compact = false, onClick }: ShiftCardProps) {
         </div>
       )}
 
-      {shift.is_sick_reported && (
+      {shift.open_status === "LEDIG_GRUNDET_SYGDOM" ? (
+        <div className="mt-2 inline-flex items-center gap-1 rounded-full border border-red-300 bg-red-100 px-2 py-0.5 text-[11px] font-semibold text-red-900">
+          <AlertTriangle className="h-3 w-3 shrink-0" aria-hidden={true} />
+          Ledig grundet Sygdom
+        </div>
+      ) : shift.is_sick_reported ? (
         <div className="mt-2 inline-flex items-center gap-1 rounded-full border border-purple-300 bg-purple-100 px-2 py-0.5 text-[11px] font-semibold text-purple-900">
           <AlertTriangle className="h-3 w-3 shrink-0" aria-hidden={true} />
           Sygemeldt – ikke dækket
         </div>
-      )}
+      ) : null}
 
       {shift.pending_confirmation_id && (
         <div

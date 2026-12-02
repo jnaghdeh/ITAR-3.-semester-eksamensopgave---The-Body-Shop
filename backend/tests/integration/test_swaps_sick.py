@@ -1,4 +1,4 @@
-"""Integration tests for US-10, US-11 & US-12 swaps, approvals & acute sickness (T072, T076, T082).
+"""Integration tests for US-10–US-13 swaps, approvals & acute sickness (T072, T076, T082, T086).
 
 Verifies:
 - US-10: Smart colleague filtering (`REST_11H`, `KEYHOLDER_COVERAGE`, `NYANSAT_SUPERVISION`,
@@ -16,6 +16,10 @@ Verifies:
   manager `/review` approval setting `is_sick_reported=true` & FR-010/FR-011 gap/rule
   re-evaluation, 15-minute reversal grace window vs. `409` expiry & colleague-takeover lock,
   direct Butikschef registration (`GODKENDT`), and GDPR privacy of `sick_reports.note`.
+- US-13: One-click release of approved sick shift as `LEDIG_GRUNDET_SYGDOM`, `409` blocking
+  when unapproved/rejected/already-released, exclusive urgent `SWAP_AND_SICK` notification
+  targeting ONLY compliant & qualified colleagues, `409` ineligible claim rejection, and
+  full `SICK_SHIFT_CLAIM` -> manager approval -> team-wide schedule update cycle.
 """
 
 from __future__ import annotations
@@ -1631,3 +1635,270 @@ async def test_us12_manager_review_15min_grace_window_claim_lock_and_direct_regi
     )
     assert claimed_undo_res.status_code == 409
     assert claimed_undo_res.json()["code"] == "SICK_REPORT_SHIFT_CLAIMED"
+
+
+@pytest.mark.asyncio
+async def test_us13_one_click_release_targeted_notifications_ineligible_block_and_full_claim_cycle(
+    started_app: object,
+    async_client: httpx.AsyncClient,
+    manager_client: httpx.AsyncClient,
+    employee_client: httpx.AsyncClient,
+    db_schema: DbHandle,
+    test_settings: Settings,
+) -> None:
+    """US-13: 1-click LEDIG_GRUNDET_SYGDOM release, exclusive alerts, 409 block & claim approval."""
+    # 1. Auth & RBAC guards on /release-shift
+    dummy_id = "00000000-0000-0000-0000-000000000001"
+    assert (
+        await async_client.post(f"/api/v1/sick-reports/{dummy_id}/release-shift")
+    ).status_code == 401
+    assert (
+        await employee_client.post(f"/api/v1/sick-reports/{dummy_id}/release-shift")
+    ).status_code == 403
+
+    anna_id = _lookup_employee_id(db_schema, DEMO_EMAILS["anna"])
+    jasmina_id = _lookup_employee_id(db_schema, DEMO_EMAILS["jasmina"])
+    freja_id = _lookup_employee_id(db_schema, DEMO_EMAILS["freja"])
+    maja_id = _lookup_employee_id(db_schema, DEMO_EMAILS["maja"])
+    sofie_id = _lookup_employee_id(db_schema, DEMO_EMAILS["sofie"])  # NYANSAT only
+
+    # Create a dedicated keyholder colleague who reports acute sickness on a sole keyholder shift
+    kh_create = await manager_client.post(
+        "/api/v1/employees",
+        json={
+            "full_name": "Clara Nøglebærer",
+            "email": "clara.keyholder@bodyshift.dk",
+            "role": "BUTIKSMEDARBEJDER",
+            "contract_weekly_hours": 30,
+            "hourly_wage_dkk": 175,
+            "competencies": ["AABNE_LUKKEANSVARLIG", "ERFAREN"],
+        },
+    )
+    assert kh_create.status_code == 201
+    clara_id = UUID(kh_create.json()["employee"]["id"])
+
+    # Clear Clara's must_change_password so Clara can call /sick-reports directly
+    with db_schema.uow_factory() as uow, uow.conn.cursor() as cur:
+        cur.execute(
+            "UPDATE employees SET must_change_password = FALSE WHERE id = %s",
+            (clara_id,),
+        )
+
+    settings_res = await manager_client.get("/api/v1/store-settings")
+    shift_types = {st["code"]: st["id"] for st in settings_res.json()["shift_types"]}
+
+    prev_day = _next_open_weekday(175)
+    while (
+        prev_day.weekday() >= 4
+        or is_closed_danish_holiday(prev_day + timedelta(days=1))
+        or is_new_years_eve(prev_day + timedelta(days=1))
+    ):
+        prev_day += timedelta(days=1)
+    day = prev_day + timedelta(days=1)
+
+    sched = (
+        await manager_client.post(
+            "/api/v1/schedules",
+            json={
+                "name": "US13 Release Sick Shift Test",
+                "start_date": prev_day.isoformat(),
+                "end_date": day.isoformat(),
+            },
+        )
+    ).json()
+    sched_id = sched["id"]
+
+    # prev_day:
+    # - Anna (keyholder): 10:00-19:00
+    # - Maja (keyholder): 15:00-23:30 -> violates 11h rest for `day` 10:00 shift (10h30m < 11h)
+    assert (
+        await manager_client.post(
+            f"/api/v1/schedules/{sched_id}/shifts",
+            json={
+                "shift_type_id": shift_types["AABNEVAGT"],
+                "employee_id": str(anna_id),
+                "starts_at": _cph_iso(prev_day, 10, 0),
+                "ends_at": _cph_iso(prev_day, 19, 0),
+                "break_minutes": 30,
+            },
+        )
+    ).status_code == 201
+    assert (
+        await manager_client.post(
+            f"/api/v1/schedules/{sched_id}/shifts",
+            json={
+                "shift_type_id": shift_types["LUKKEVAGT"],
+                "employee_id": str(maja_id),
+                "starts_at": _cph_iso(prev_day, 15, 0),
+                "ends_at": _cph_iso(prev_day, 23, 30),
+                "break_minutes": 30,
+            },
+        )
+    ).status_code == 201
+
+    # day:
+    # - Clara is the SOLE opening + closing keyholder (10:00-19:00).
+    # - Only Jasmina (free keyholder, compliant) is eligible!
+    # - Maja (keyholder) violates REST_11H; Freja & Sofie lack AABNE_LUKKEANSVARLIG.
+    clara_shift = (
+        await manager_client.post(
+            f"/api/v1/schedules/{sched_id}/shifts",
+            json={
+                "shift_type_id": shift_types["AABNEVAGT"],
+                "employee_id": str(clara_id),
+                "starts_at": _cph_iso(day, 10, 0),
+                "ends_at": _cph_iso(day, 19, 0),
+                "break_minutes": 30,
+            },
+        )
+    ).json()
+    assert (
+        await manager_client.post(f"/api/v1/schedules/{sched_id}/publish")
+    ).status_code == 200
+
+    # 2. Clara submits sick report (AFVENTER_CHEF)
+    async with _make_client_for(
+        started_app, db_schema, test_settings, "clara.keyholder@bodyshift.dk"
+    ) as clara_client:
+        rep_res = await clara_client.post(
+            "/api/v1/sick-reports",
+            json={"shift_ids": [clara_shift["id"]], "note": "Akut influenza"},
+        )
+    assert rep_res.status_code == 201
+    report_id = rep_res.json()[0]["id"]
+
+    # 3. Releasing BEFORE manager approval (AFVENTER_CHEF) MUST return 409 Conflict
+    unapproved_release = await manager_client.post(
+        f"/api/v1/sick-reports/{report_id}/release-shift"
+    )
+    assert unapproved_release.status_code == 409
+    assert unapproved_release.json()["code"] == "SICK_REPORT_NOT_APPROVED"
+
+    # Rejecting and attempting release (AFVIST) MUST also return 409 Conflict
+    assert (
+        await manager_client.post(
+            f"/api/v1/sick-reports/{report_id}/review",
+            json={"decision": "AFVIS"},
+        )
+    ).status_code == 200
+    rejected_release = await manager_client.post(
+        f"/api/v1/sick-reports/{report_id}/release-shift"
+    )
+    assert rejected_release.status_code == 409
+    assert rejected_release.json()["code"] == "SICK_REPORT_NOT_APPROVED"
+
+    # 4. Manager approves sick report within 15m -> GODKENDT
+    assert (
+        await manager_client.post(
+            f"/api/v1/sick-reports/{report_id}/review",
+            json={"decision": "GODKEND"},
+        )
+    ).status_code == 200
+
+    # Snapshot notification counts before release
+    with db_schema.uow_factory() as uow:
+        jasmina_before = len(uow.notifications.list_for_employee(jasmina_id, limit=50))
+        freja_before = len(uow.notifications.list_for_employee(freja_id, limit=50))
+        maja_before = len(uow.notifications.list_for_employee(maja_id, limit=50))
+        sofie_before = len(uow.notifications.list_for_employee(sofie_id, limit=50))
+
+    # 5. One-click release as "Ledig grundet Sygdom"
+    release_res = await manager_client.post(
+        f"/api/v1/sick-reports/{report_id}/release-shift"
+    )
+    assert release_res.status_code == 200
+    released = release_res.json()
+    assert released["sick_report"]["released_by"] == str(anna_id)
+    assert released["sick_report"]["released_as_open_at"] is not None
+    assert released["shift"]["id"] == clara_shift["id"]
+    assert released["shift"]["open_status"] == "LEDIG_GRUNDET_SYGDOM"
+    assert released["shift"]["is_sick_reported"] is True
+
+    # Exclusive notification targeting: ONLY Jasmina (free keyholder) is notified!
+    assert released["notified_employee_ids"] == [str(jasmina_id)]
+
+    with db_schema.uow_factory() as uow:
+        jasmina_notifs = uow.notifications.list_for_employee(jasmina_id, limit=50)
+        assert len(jasmina_notifs) == jasmina_before + 1
+        assert any(
+            n.category == "SWAP_AND_SICK"
+            and "ledig grundet sygdom" in n.body_da.lower()
+            for n in jasmina_notifs
+        )
+        # Ineligible colleagues MUST receive ZERO notifications
+        assert len(uow.notifications.list_for_employee(freja_id, limit=50)) == freja_before
+        assert len(uow.notifications.list_for_employee(maja_id, limit=50)) == maja_before
+        assert len(uow.notifications.list_for_employee(sofie_id, limit=50)) == sofie_before
+
+    # Double release -> 409 Conflict (SHIFT_ALREADY_RELEASED)
+    dup_release = await manager_client.post(
+        f"/api/v1/sick-reports/{report_id}/release-shift"
+    )
+    assert dup_release.status_code == 409
+    assert dup_release.json()["code"] == "SHIFT_ALREADY_RELEASED"
+
+    # 6. Ineligible colleague (Sofie: NYANSAT, non-keyholder) sees disabled card & gets 409 claim
+    async with _make_client_for(
+        started_app, db_schema, test_settings, DEMO_EMAILS["sofie"]
+    ) as sofie_client:
+        sofie_open = await sofie_client.get("/api/v1/shifts/open")
+        assert sofie_open.status_code == 200
+        sofie_entry = next(
+            item for item in sofie_open.json() if item["shift"]["id"] == clara_shift["id"]
+        )
+        assert sofie_entry["shift"]["open_status"] == "LEDIG_GRUNDET_SYGDOM"
+        assert sofie_entry["is_eligible"] is False
+        assert len(sofie_entry["ineligible_reasons_da"]) >= 1
+
+        sofie_claim = await sofie_client.post(
+            "/api/v1/swap-requests",
+            json={
+                "request_type": "SICK_SHIFT_CLAIM",
+                "source_shift_id": clara_shift["id"],
+            },
+        )
+        assert sofie_claim.status_code == 409
+        assert sofie_claim.json()["code"] == "COMPLIANCE_VIOLATION"
+
+    # 7. Eligible colleague (Jasmina) claims -> AFVENTER_CHEF -> Anna approves -> schedule updated
+    async with _make_client_for(
+        started_app, db_schema, test_settings, DEMO_EMAILS["jasmina"]
+    ) as jasmina_client:
+        jasmina_open = await jasmina_client.get("/api/v1/shifts/open")
+        assert jasmina_open.status_code == 200
+        jas_entry = next(
+            item for item in jasmina_open.json() if item["shift"]["id"] == clara_shift["id"]
+        )
+        assert jas_entry["shift"]["open_status"] == "LEDIG_GRUNDET_SYGDOM"
+        assert jas_entry["is_eligible"] is True
+
+        jas_claim = await jasmina_client.post(
+            "/api/v1/swap-requests",
+            json={
+                "request_type": "SICK_SHIFT_CLAIM",
+                "source_shift_id": clara_shift["id"],
+                "note": "Jeg kan godt træde til!",
+            },
+        )
+        assert jas_claim.status_code == 201
+        claim_data = jas_claim.json()
+        assert claim_data["request_type"] == "SICK_SHIFT_CLAIM"
+        assert claim_data["status"] == "AFVENTER_CHEF"
+
+    # Manager 1-click approval updates published schedule atomically
+    approve_claim = await manager_client.post(
+        f"/api/v1/swap-requests/{claim_data['id']}/manager-decision",
+        json={"decision": "GODKEND"},
+    )
+    assert approve_claim.status_code == 200
+    assert approve_claim.json()["status"] == "GODKENDT"
+
+    # Team-wide published schedule reflects Jasmina as active owner with zero sick/keyholder gaps
+    final_detail = (await manager_client.get(f"/api/v1/schedules/{sched_id}")).json()
+    updated_shift = next(
+        s for s in final_detail["shifts"] if s["id"] == clara_shift["id"]
+    )
+    assert updated_shift["employee"]["id"] == str(jasmina_id)
+    assert updated_shift["open_status"] == "NONE"
+    assert updated_shift["is_sick_reported"] is False
+    assert final_detail["coverage_gaps"] == []

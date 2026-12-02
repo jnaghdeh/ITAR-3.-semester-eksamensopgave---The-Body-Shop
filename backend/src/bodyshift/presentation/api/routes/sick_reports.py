@@ -13,6 +13,7 @@ from fastapi import APIRouter, Depends, status
 
 from bodyshift.business.models import AuthenticatedUser, SickReportItem
 from bodyshift.business.services.sick_leave_service import SickLeaveService
+from bodyshift.presentation.api.routes.schedules import to_shift_dto
 from bodyshift.presentation.deps import (
     get_sick_leave_service,
     require_active_password,
@@ -24,6 +25,7 @@ from bodyshift.presentation.schemas.sick_reports import (
     SickReportRead,
     SickReportReviewRequest,
     SickReportStatusEnum,
+    SickShiftReleaseResponse,
 )
 
 router = APIRouter(prefix="/sick-reports", tags=["sick-reports"])
@@ -133,3 +135,37 @@ def review_sick_report(
         decision=payload.decision.value,
     )
     return to_sick_report_dto(updated)
+
+
+@router.post(
+    "/{sick_report_id}/release-shift",
+    response_model=SickShiftReleaseResponse,
+    summary=(
+        "One-click release of sick shift as 'Ledig grundet Sygdom' notifying only "
+        "free, qualified, rule-compliant staff (Butikschef only, US-13)"
+    ),
+    responses={
+        401: {"model": ErrorResponse, "description": "Unauthorized"},
+        403: {"model": ErrorResponse, "description": "Forbidden (Butikschef only)"},
+        404: {"model": ErrorResponse, "description": "Sick report or shift not found"},
+        409: {
+            "model": ErrorResponse,
+            "description": (
+                "Sick report is not approved (AFVENTER_CHEF or AFVIST) or shift is "
+                "already released (FR-023)"
+            ),
+        },
+        422: {"model": ErrorResponse, "description": "Validation error"},
+    },
+)
+def release_sick_shift(
+    sick_report_id: UUID,
+    current_user: AuthenticatedUser = Depends(require_manager),
+    service: SickLeaveService = Depends(get_sick_leave_service),
+) -> SickShiftReleaseResponse:
+    result = service.release_sick_shift(current_user, sick_report_id)
+    return SickShiftReleaseResponse(
+        sick_report=to_sick_report_dto(result.sick_report),
+        shift=to_shift_dto(result.shift),
+        notified_employee_ids=list(result.notified_employee_ids),
+    )
