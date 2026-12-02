@@ -1,0 +1,20 @@
+- 1. Enter to submit.
+- 2. Kerning - Spacing between a pair of letters..
+- 3. Tabular numbers - Every digit is the same width.
+- 4. Touch Target - The tappable area, not just the icon.
+- 5. Leading - The space between lines of text.
+- 6. Origin-aware animation - animates out of what you clicked.
+- 7. OKLCH - Colour where equal lightness looks equal.
+- 8. Safe area - Screen area clear of the notch and home bar.
+- 9. Affordance - A visual cue for how to use something.
+- 10. Interruptible animation - can change course mid-animation
+- 11. Staging the focus - Direct the eye to one thing at a time.
+- 12. Secondary action - A small flourish that backs up the main one.
+- 13. Snappy timing - Duration sets the feel. Keep UI under 300ms.
+- 14. Exaggerated feedback - Push it past real so the moment lands.
+- 15. Overall appeal - The sum of every detail, done with care.
+- 16. Bigger hit areas - The clickable zone can be bigger than it looks.
+- 17. Jakob's law - People expect your app to work like the others.
+- 18. Frequency of use - The more it's used, the less it should animate.
+- 19. Gestalt principles - Explains how the human brain naturally organizes individual visual elements into unified, meaningful wholes rather than seeing separate parts.
+
