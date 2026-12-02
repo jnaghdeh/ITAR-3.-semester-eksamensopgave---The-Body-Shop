@@ -84,9 +84,8 @@ class ComplianceWarning(BaseModel):
 class ComplianceConflictError(BaseModel):
     """HTTP 409 Conflict payload emitted when compliance rules block an action."""
 
-    code: str = Field(default="COMPLIANCE_VIOLATION", examples=["COMPLIANCE_VIOLATION"])
+    code: str = Field(examples=["COMPLIANCE_VIOLATION"])
     detail: str = Field(
-        default="Handlingen blev blokeret pga. regel- eller kompetencebrud.",
         examples=["Handlingen blev blokeret pga. regel- eller kompetencebrud."],
     )
     warnings: list[ComplianceWarning]

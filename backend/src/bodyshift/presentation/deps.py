@@ -26,6 +26,7 @@ from bodyshift.business.services.chat_service import ChatService
 from bodyshift.business.services.employee_service import EmployeeService
 from bodyshift.business.services.health_service import HealthService
 from bodyshift.business.services.notification_service import NotificationService
+from bodyshift.business.services.payroll_service import PayrollService
 from bodyshift.business.services.planning_service import PlanningService
 from bodyshift.business.services.schedule_service import ScheduleService
 from bodyshift.business.services.sick_leave_service import SickLeaveService
@@ -108,6 +109,11 @@ def get_announcement_service(request: Request) -> AnnouncementService:
 def get_time_tracking_service(request: Request) -> TimeTrackingService:
     """Return TimeTrackingService wired in the composition root."""
     return request.app.state.time_tracking_service  # type: ignore[no-any-return]
+
+
+def get_payroll_service(request: Request) -> PayrollService:
+    """Return PayrollService wired in the composition root."""
+    return request.app.state.payroll_service  # type: ignore[no-any-return]
 
 
 def get_session_validator(request: Request) -> SessionValidator:

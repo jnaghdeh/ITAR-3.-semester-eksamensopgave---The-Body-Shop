@@ -16,6 +16,7 @@ Covers `FR-029` & `FR-030`:
 
 from __future__ import annotations
 
+import time as monotonic_time
 from collections.abc import Callable
 from datetime import UTC, date, datetime, time, timedelta
 from decimal import Decimal
@@ -28,6 +29,7 @@ import pytest
 from fastapi import FastAPI
 
 from bodyshift.business.exceptions import ValidationError
+from bodyshift.business.exporters.salary_csv import UTF8_BOM_BYTES
 from bodyshift.business.models import AuthenticatedUser
 from tests.conftest import DEMO_EMAILS
 from tests.conftest import TestDatabaseHandle as DbHandle
@@ -594,3 +596,197 @@ async def test_cross_employee_isolation_and_role_scoped_period_overview(
     assert a_data["entries"][0]["employee_id"] == str(freja.id)
     assert a_data["blocking_count"] == 1
     assert a_data["can_export_payroll"] is False
+
+
+@pytest.mark.asyncio
+async def test_manager_approve_adjust_return_and_payroll_export_gate_and_csv(
+    db_schema: DbHandle,
+    started_app: FastAPI,
+    async_client: httpx.AsyncClient,
+    login_as: Callable[..., Any],
+) -> None:
+    """US-19 (T117): hard-block 409, approve/adjust/return audit trail, RBAC 403 & <3s CSV."""
+    freja = _lookup_employee(db_schema, DEMO_EMAILS["freja"])
+    jasmina = _lookup_employee(db_schema, DEMO_EMAILS["jasmina"])
+    anna = _lookup_employee(db_schema, DEMO_EMAILS["anna"])
+    svc = started_app.state.time_tracking_service
+
+    # Use an unseeded month 2026-10 for deterministic payroll totals
+    # 1. Freja: open clock-in (missing clock-out) on Wed 2026-10-07 14:00
+    open_day = date(2026, 10, 7)
+    open_start = datetime.combine(open_day, time(14, 0), tzinfo=CPH_TZ).astimezone(UTC)
+    open_entry = svc.clock_in(freja, shift_id=None, now_utc=open_start)
+
+    # 2. Jasmina: closed >=6h shift with 0 min break (triggers break_warning_da) + deviation
+    sat_day = date(2026, 10, 10)  # Saturday
+    sat_start = datetime.combine(sat_day, time(12, 0), tzinfo=CPH_TZ).astimezone(UTC)
+    sat_end = datetime.combine(sat_day, time(18, 0), tzinfo=CPH_TZ).astimezone(UTC)
+    jasmina_ci = svc.clock_in(jasmina, shift_id=None, now_utc=sat_start)
+    jasmina_co = svc.clock_out(jasmina, jasmina_ci.id, break_minutes=0, now_utc=sat_end)
+    assert jasmina_co.status == "AFVENTER_GODKENDELSE"
+
+    # 3. Deactivate Jasmina later AFTER approving her shift to confirm deactivated-with-hours export
+    # First verify unauthenticated 401 & employee 403 on approve & export
+    assert (
+        await async_client.post(
+            f"/api/v1/time-entries/{jasmina_co.id}/approve",
+            json={"decision": "GODKEND"},
+        )
+    ).status_code == 401
+    assert (await async_client.get("/api/v1/payroll/export?period=2026-10")).status_code == 401
+
+    await login_as(async_client, DEMO_EMAILS["freja"])
+    emp_approve = await async_client.post(
+        f"/api/v1/time-entries/{jasmina_co.id}/approve",
+        json={"decision": "GODKEND"},
+    )
+    assert emp_approve.status_code == 403
+    assert emp_approve.json()["code"] == "FORBIDDEN_ROLE"
+
+    emp_export = await async_client.get("/api/v1/payroll/export?period=2026-10")
+    assert emp_export.status_code == 403
+    assert emp_export.json()["code"] == "FORBIDDEN_ROLE"
+
+    # Manager Anna views 2026-10 time control with supplements & break warning
+    await login_as(async_client, DEMO_EMAILS["anna"])
+    overview_resp = await async_client.get("/api/v1/time-entries?period=2026-10")
+    assert overview_resp.status_code == 200
+    overview = overview_resp.json()
+    assert overview["blocking_count"] == 2
+    assert overview["can_export_payroll"] is False
+
+    by_id = {row["id"]: row for row in overview["entries"]}
+    assert by_id[str(jasmina_co.id)]["supplements"] is not None
+    assert by_id[str(jasmina_co.id)]["supplements"]["saturday_hours"] == 3.0
+    assert by_id[str(jasmina_co.id)]["break_warning_da"] is not None
+    assert by_id[str(open_entry.id)]["supplements"] is None
+
+    # Export is hard-blocked (409 PAYROLL_EXPORT_BLOCKED) listing both unresolved entries
+    blocked_resp = await async_client.get("/api/v1/payroll/export?period=2026-10")
+    assert blocked_resp.status_code == 409
+    blocked_body = blocked_resp.json()
+    assert blocked_body["code"] == "PAYROLL_EXPORT_BLOCKED"
+    blocked_ids = {item["entry_id"] for item in blocked_body["blocking_entries"]}
+    assert blocked_ids == {str(open_entry.id), str(jasmina_co.id)}
+
+    # Manager returns Jasmina's entry (AFVIST_RETUR) -> audit log + employee notification
+    return_resp = await async_client.post(
+        f"/api/v1/time-entries/{jasmina_co.id}/approve",
+        json={
+            "decision": "RETURNER",
+            "manager_note": "Bekræft venligst 30 min. pause på lørdagsvagten.",
+        },
+    )
+    assert return_resp.status_code == 200
+    assert return_resp.json()["status"] == "AFVIST_RETUR"
+
+    with db_schema.uow_factory() as uow:
+        jasmina_notifs = uow.notifications.list_for_employee(jasmina.id)
+        assert any(
+            n.category == "TIME_AND_PAYROLL" and n.link_path == "/timer"
+            for n in jasmina_notifs
+        )
+
+    # Export STILL blocked while Jasmina's entry is AFVIST_RETUR
+    still_blocked = await async_client.get("/api/v1/payroll/export?period=2026-10")
+    assert still_blocked.status_code == 409
+
+    # Manager adjusts & approves Jasmina's shift (sets 30 min break) -> MANAGER_ADJUSTED_APPROVED
+    adj_jasmina = await async_client.post(
+        f"/api/v1/time-entries/{jasmina_co.id}/approve",
+        json={
+            "decision": "GODKEND",
+            "adjusted_break_minutes": 30,
+            "manager_note": "Tilføjet 30 min. pause efter aftale",
+        },
+    )
+    assert adj_jasmina.status_code == 200
+    assert adj_jasmina.json()["status"] == "GODKENDT"
+    assert adj_jasmina.json()["approval_source"] == "MANAGER_APPROVED"
+    assert adj_jasmina.json()["break_minutes"] == 30
+
+    # Open entry cannot be 1-click approved without end time (422)
+    open_no_end = await async_client.post(
+        f"/api/v1/time-entries/{open_entry.id}/approve",
+        json={"decision": "GODKEND"},
+    )
+    assert open_no_end.status_code == 422
+
+    # Manager adjusts & approves Freja's open entry (14:00–20:00, 30 min break)
+    open_end = datetime.combine(open_day, time(20, 0), tzinfo=CPH_TZ).astimezone(UTC)
+    adj_freja = await async_client.post(
+        f"/api/v1/time-entries/{open_entry.id}/approve",
+        json={
+            "decision": "GODKEND",
+            "adjusted_clock_in_at": open_start.isoformat(),
+            "adjusted_clock_out_at": open_end.isoformat(),
+            "adjusted_break_minutes": 30,
+            "manager_note": "Manuel lukning af glemt udstempling",
+        },
+    )
+    assert adj_freja.status_code == 200
+    assert adj_freja.json()["status"] == "GODKENDT"
+    assert adj_freja.json()["approval_source"] == "MANAGER_APPROVED"
+
+    # Verify immutable audit trails for both entries
+    with db_schema.uow_factory() as uow:
+        j_logs = uow.time_entries.list_audit_logs(jasmina_co.id)
+        assert [log.action for log in j_logs] == [
+            "CLOCK_IN",
+            "CLOCK_OUT_DEVIATION",
+            "MANAGER_REJECTED_RETURN",
+            "MANAGER_ADJUSTED_APPROVED",
+        ]
+        f_logs = uow.time_entries.list_audit_logs(open_entry.id)
+        assert [log.action for log in f_logs] == ["CLOCK_IN", "MANAGER_ADJUSTED_APPROVED"]
+        assert f_logs[1].actor_id == anna.id
+
+    # Deactivate Jasmina before export -> must still be included in CSV (>0 approved hours)
+    deact_resp = await async_client.post(f"/api/v1/employees/{jasmina.id}/deactivate")
+    assert deact_resp.status_code == 200
+
+    # Period is now unblocked -> export CSV in < 3 seconds
+    t0 = monotonic_time.perf_counter()
+    export_resp = await async_client.get("/api/v1/payroll/export?period=2026-10")
+    elapsed = monotonic_time.perf_counter() - t0
+    assert export_resp.status_code == 200
+    assert elapsed < 3.0
+    assert export_resp.headers["content-type"].startswith("text/csv")
+    assert (
+        export_resp.headers["content-disposition"]
+        == 'attachment; filename="bodyshift-loengrundlag-2026-10.csv"'
+    )
+    assert export_resp.content.startswith(UTF8_BOM_BYTES)
+
+    decoded = export_resp.content.decode("utf-8-sig")
+    lines = [line for line in decoded.split("\r\n") if line]
+    assert lines[0] == (
+        "MedarbejderID;Navn;E-mail;Lønperiode;Normaltimer;Aftentimer;"
+        "Lørdagstimer;Søn- og helligdagstimer;Timeløn (DKK);Tillæg (DKK);Bruttoløn (DKK)"
+    )
+    assert len(lines) == 3  # Header + Freja + deactivated Jasmina (0-hour employees excluded)
+    assert freja.email in decoded
+    assert jasmina.email in decoded
+    assert anna.email not in decoded  # 0 approved hours in 2026-10
+
+    # Verify immutable payroll_exports audit row persisted
+    with db_schema.uow_factory() as uow:
+        export_row = uow.time_entries.get_payroll_export("2026-10")
+        assert export_row is not None
+        assert export_row.exported_by == anna.id
+        assert export_row.employee_count == 2
+        assert export_row.total_gross_dkk > Decimal("0.00")
+        assert export_row.csv_sha256 == export_resp.headers["x-payroll-sha256"]
+
+    # Re-exporting returns byte-identical frozen snapshot
+    second_export = await async_client.get("/api/v1/payroll/export?period=2026-10")
+    assert second_export.status_code == 200
+    assert second_export.content == export_resp.content
+
+    # Post-export manager modification is locked with 409 PAYROLL_PERIOD_LOCKED
+    post_export_edit = await async_client.post(
+        f"/api/v1/time-entries/{open_entry.id}/approve",
+        json={"decision": "RETURNER", "manager_note": "For sent"},
+    )
+    assert post_export_edit.status_code == 409
+    assert post_export_edit.json()["code"] == "PAYROLL_PERIOD_LOCKED"

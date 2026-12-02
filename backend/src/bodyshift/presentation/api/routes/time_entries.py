@@ -19,6 +19,7 @@ from bodyshift.business.services.time_tracking_service import TimeTrackingServic
 from bodyshift.presentation.deps import (
     get_time_tracking_service,
     require_active_password,
+    require_manager,
 )
 from bodyshift.presentation.schemas.common import ErrorResponse
 from bodyshift.presentation.schemas.time_entries import (
@@ -27,6 +28,7 @@ from bodyshift.presentation.schemas.time_entries import (
     ClockOutRequest,
     DeviationSubmitRequest,
     TimeControlPeriodResponse,
+    TimeEntryApproveRequest,
     TimeEntryDetailWithSupplements,
     TimeEntryRead,
     TimeEntryStatusEnum,
@@ -100,6 +102,7 @@ def _to_time_entry_detail_dto(detail: TimeEntryDetailItem) -> TimeEntryDetailWit
         planned_ends_at=detail.planned_ends_at,
         planned_break_minutes=detail.planned_break_minutes,
         supplements=supplements_dto,
+        break_warning_da=detail.break_warning_da,
     )
 
 
@@ -215,5 +218,38 @@ def submit_deviation(
         requested_clock_out_at=payload.requested_clock_out_at,
         break_minutes=payload.break_minutes,
         deviation_comment=payload.deviation_comment,
+    )
+    return _to_time_entry_dto(updated)
+
+
+@router.post(
+    "/{entry_id}/approve",
+    response_model=TimeEntryRead,
+    summary=(
+        "Approve, adjust & approve, or return time entry with immutable audit trail "
+        "(Butikschef only, US-19, FR-031)"
+    ),
+    responses={
+        401: {"model": ErrorResponse, "description": "Unauthorized"},
+        403: {"model": ErrorResponse, "description": "Forbidden (Butikschef only)"},
+        404: {"model": ErrorResponse, "description": "Time entry not found"},
+        409: {"model": ErrorResponse, "description": "Pay period locked by payroll export"},
+        422: {"model": ErrorResponse, "description": "Validation error"},
+    },
+)
+def approve_or_return_time_entry(
+    entry_id: UUID,
+    payload: TimeEntryApproveRequest,
+    current_user: AuthenticatedUser = Depends(require_manager),
+    service: TimeTrackingService = Depends(get_time_tracking_service),
+) -> TimeEntryRead:
+    updated = service.approve_or_return_entry(
+        current_user,
+        entry_id,
+        decision=payload.decision.value,
+        adjusted_clock_in_at=payload.adjusted_clock_in_at,
+        adjusted_clock_out_at=payload.adjusted_clock_out_at,
+        adjusted_break_minutes=payload.adjusted_break_minutes,
+        manager_note=payload.manager_note,
     )
     return _to_time_entry_dto(updated)

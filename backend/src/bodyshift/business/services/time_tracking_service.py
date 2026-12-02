@@ -18,6 +18,7 @@ Enforces:
 from __future__ import annotations
 
 from datetime import UTC, datetime
+from decimal import Decimal
 from typing import Any
 from uuid import UUID
 from zoneinfo import ZoneInfo
@@ -30,6 +31,7 @@ from bodyshift.business.exceptions import (
     NotFoundError,
     ValidationError,
 )
+from bodyshift.business.exporters.salary_csv import calculate_entry_supplements
 from bodyshift.business.models import (
     AuthenticatedUser,
     NotificationInput,
@@ -45,7 +47,7 @@ from bodyshift.data.db import (
     ForeignKeyViolationError,
     UniqueViolationError,
 )
-from bodyshift.data.records import ShiftRecord, TimeEntryRecord
+from bodyshift.data.records import EmployeeRecord, ShiftRecord, TimeEntryRecord
 from bodyshift.data.repositories.time_entry_repo import PAY_PERIOD_PATTERN
 from bodyshift.data.uow import UnitOfWorkFactory
 
@@ -55,6 +57,10 @@ SIX_HOURS_SECONDS = 6 * 3600.0
 DEFAULT_LONG_SHIFT_BREAK_MINUTES = 30
 MAX_BREAK_MINUTES = 239
 MIN_DEVIATION_COMMENT_LEN = 3
+DEFAULT_EVENING_SUPPLEMENT_DKK = Decimal("29.00")
+DEFAULT_SATURDAY_SUPPLEMENT_DKK = Decimal("52.00")
+DEFAULT_SUNDAY_HOLIDAY_SUPPLEMENT_DKK = Decimal("58.00")
+VALID_MANAGER_DECISIONS = frozenset({"GODKEND", "RETURNER"})
 
 BLOCKING_TIME_ENTRY_STATUSES = frozenset(
     {"REGISTRERET", "AFVENTER_GODKENDELSE", "AFVIST_RETUR"}
@@ -190,6 +196,7 @@ class TimeTrackingService:
     ) -> None:
         self._uow_factory = uow_factory
         self._notification_service = notification_service
+        self._store_timezone = store_timezone
         self._tz = ZoneInfo(store_timezone)
 
     def _derive_pay_period(self, ts_utc: datetime) -> str:
@@ -533,7 +540,11 @@ class TimeTrackingService:
         caller: AuthenticatedUser,
         pay_period: str,
     ) -> TimeControlPeriodData:
-        """List time entries for `pay_period` (`YYYY-MM`) scoped by caller role."""
+        """List time entries for `pay_period` (`YYYY-MM`) scoped by caller role.
+
+        Employees receive their own entries; `BUTIKSCHEF` receives all store entries enriched
+        with `salary_csv.py` supplement & gross-pay breakdowns and `>= 6h` break warnings (`US-19`).
+        """
         period = _validate_pay_period(pay_period)
         is_manager = caller.role == MANAGER_ROLE
 
@@ -544,10 +555,23 @@ class TimeTrackingService:
                     employee_id=None if is_manager else caller.id,
                 )
 
-                employees_by_id: dict[UUID, str] = {caller.id: caller.full_name}
+                employee_names_by_id: dict[UUID, str] = {caller.id: caller.full_name}
+                employees_by_id: dict[UUID, EmployeeRecord] = {}
+                evening_rate = DEFAULT_EVENING_SUPPLEMENT_DKK
+                saturday_rate = DEFAULT_SATURDAY_SUPPLEMENT_DKK
+                sunday_holiday_rate = DEFAULT_SUNDAY_HOLIDAY_SUPPLEMENT_DKK
+                effective_tz = self._store_timezone
+
                 if is_manager:
                     for emp in uow.employees.list_all_with_competencies():
-                        employees_by_id[emp.id] = emp.full_name
+                        employee_names_by_id[emp.id] = emp.full_name
+                        employees_by_id[emp.id] = emp
+                    settings_row = uow.store_settings.get_settings()
+                    if settings_row is not None:
+                        evening_rate = settings_row.supplement_evening_dkk
+                        saturday_rate = settings_row.supplement_saturday_dkk
+                        sunday_holiday_rate = settings_row.supplement_sunday_holiday_dkk
+                        effective_tz = settings_row.timezone or self._store_timezone
 
                 shifts_by_id: dict[UUID, ShiftRecord] = {}
                 for rec in records:
@@ -571,16 +595,48 @@ class TimeTrackingService:
                 details: list[TimeEntryDetailItem] = []
                 for rec in records:
                     shift = shifts_by_id.get(rec.shift_id) if rec.shift_id is not None else None
+                    supplements = None
+                    break_warning_da = None
+
+                    if rec.clock_out_at is not None:
+                        gross_seconds = (
+                            rec.clock_out_at.astimezone(UTC)
+                            - rec.clock_in_at.astimezone(UTC)
+                        ).total_seconds()
+                        if (
+                            gross_seconds >= SIX_HOURS_SECONDS
+                            and rec.break_minutes < DEFAULT_LONG_SHIFT_BREAK_MINUTES
+                        ):
+                            break_warning_da = (
+                                f"Vagt på mindst 6 timer har kun {rec.break_minutes} min. "
+                                "pause (lovpligtig pause er mindst 30 min.)."
+                            )
+
+                        if is_manager:
+                            emp_rec = employees_by_id.get(rec.employee_id)
+                            if emp_rec is not None:
+                                supplements = calculate_entry_supplements(
+                                    clock_in_at=rec.clock_in_at,
+                                    clock_out_at=rec.clock_out_at,
+                                    break_minutes=rec.break_minutes,
+                                    hourly_wage_dkk=emp_rec.hourly_wage_dkk,
+                                    supplement_evening_dkk=evening_rate,
+                                    supplement_saturday_dkk=saturday_rate,
+                                    supplement_sunday_holiday_dkk=sunday_holiday_rate,
+                                    store_timezone=effective_tz,
+                                )
+
                     details.append(
                         TimeEntryDetailItem(
                             entry=_to_time_entry_item(rec),
-                            employee_name=employees_by_id.get(rec.employee_id),
+                            employee_name=employee_names_by_id.get(rec.employee_id),
                             planned_starts_at=shift.starts_at if shift is not None else None,
                             planned_ends_at=shift.ends_at if shift is not None else None,
                             planned_break_minutes=(
                                 shift.break_minutes if shift is not None else None
                             ),
-                            supplements=None,
+                            supplements=supplements,
+                            break_warning_da=break_warning_da,
                         )
                     )
 
@@ -596,6 +652,206 @@ class TimeTrackingService:
             raise DatabaseUnavailableError() from exc
         except DataError as exc:
             raise BodyShiftError() from exc
+
+    def approve_or_return_entry(
+        self,
+        manager: AuthenticatedUser,
+        entry_id: UUID,
+        *,
+        decision: str,
+        adjusted_clock_in_at: datetime | None = None,
+        adjusted_clock_out_at: datetime | None = None,
+        adjusted_break_minutes: int | None = None,
+        manager_note: str | None = None,
+        now_utc: datetime | None = None,
+    ) -> TimeEntryItem:
+        """Approve, adjust & approve, or return a time entry with immutable audit log (`US-19`)."""
+        if manager.role != MANAGER_ROLE:
+            raise ForbiddenError()
+
+        normalized_decision = decision.strip().upper()
+        if normalized_decision not in VALID_MANAGER_DECISIONS:
+            raise ValidationError(
+                "Ugyldig beslutning. Vælg enten 'GODKEND' eller 'RETURNER'."
+            )
+
+        if adjusted_break_minutes is not None:
+            _validate_break_minutes_range(adjusted_break_minutes)
+
+        cleaned_note = manager_note.strip() if manager_note else None
+        if cleaned_note == "":
+            cleaned_note = None
+
+        decision_utc = _resolve_now_utc(now_utc)
+        created_notifications = []
+
+        try:
+            with self._uow_factory() as uow:
+                existing = uow.time_entries.get_by_id(entry_id, for_update=True)
+                if existing is None:
+                    raise NotFoundError("Tidsregistreringen blev ikke fundet.")
+
+                if uow.time_entries.get_payroll_export(existing.pay_period) is not None:
+                    raise ConflictError(
+                        "Lønperioden er allerede eksporteret og låst. "
+                        "Tidsregistreringer kan ikke længere ændres.",
+                        code="PAYROLL_PERIOD_LOCKED",
+                    )
+
+                if normalized_decision == "GODKEND":
+                    has_adjustment = (
+                        adjusted_clock_in_at is not None
+                        or adjusted_clock_out_at is not None
+                        or adjusted_break_minutes is not None
+                    )
+                    final_in_utc = (
+                        _ensure_utc(adjusted_clock_in_at, "Justeret starttidspunkt")
+                        if adjusted_clock_in_at is not None
+                        else (existing.requested_clock_in_at or existing.clock_in_at).astimezone(
+                            UTC
+                        )
+                    )
+                    raw_out = (
+                        _ensure_utc(adjusted_clock_out_at, "Justeret sluttidspunkt")
+                        if adjusted_clock_out_at is not None
+                        else (existing.requested_clock_out_at or existing.clock_out_at)
+                    )
+                    if raw_out is None:
+                        raise ValidationError(
+                            "En åben indstempling uden udstemplingstidspunkt kan ikke godkendes "
+                            "uden et justeret sluttidspunkt."
+                        )
+                    final_out_utc = raw_out.astimezone(UTC)
+
+                    gross_seconds = (final_out_utc - final_in_utc).total_seconds()
+                    if gross_seconds <= 0:
+                        raise ValidationError(
+                            "Sluttidspunktet skal ligge efter starttidspunktet."
+                        )
+
+                    final_break = (
+                        adjusted_break_minutes
+                        if adjusted_break_minutes is not None
+                        else existing.break_minutes
+                    )
+                    if final_break * 60 >= gross_seconds:
+                        raise ValidationError(
+                            "Pausetiden kan ikke være lige så lang som eller længere end "
+                            "den samlede arbejdstid."
+                        )
+
+                    audit_action = (
+                        "MANAGER_ADJUSTED_APPROVED"
+                        if has_adjustment
+                        else "MANAGER_APPROVED"
+                    )
+                    updated = uow.time_entries.apply_manager_decision(
+                        existing.id,
+                        status="GODKENDT",
+                        approved_by=manager.id,
+                        approval_source="MANAGER_APPROVED",
+                        approved_at=decision_utc,
+                        manager_note=cleaned_note,
+                        clock_in_at=final_in_utc,
+                        clock_out_at=final_out_utc,
+                        break_minutes=final_break,
+                    )
+                    if updated is None:
+                        raise NotFoundError("Tidsregistreringen blev ikke fundet.")
+
+                    uow.time_entries.insert_audit_log(
+                        time_entry_id=updated.id,
+                        actor_id=manager.id,
+                        action=audit_action,
+                        previous_snapshot=_snapshot_entry(existing),
+                        new_snapshot=_snapshot_entry(updated),
+                    )
+
+                    if (
+                        self._notification_service is not None
+                        and existing.employee_id != manager.id
+                    ):
+                        local_day = final_in_utc.astimezone(self._tz).strftime("%d/%m-%Y")
+                        body_msg = (
+                            f"Dine timer for {local_day} er justeret og godkendt af "
+                            f"{manager.full_name}."
+                            if has_adjustment
+                            else f"Dine timer for {local_day} er godkendt af {manager.full_name}."
+                        )
+                        if cleaned_note:
+                            body_msg = f"{body_msg} Note: {cleaned_note[:140]}"
+                        created_notifications = self._notification_service.persist_in_uow(
+                            uow,
+                            [
+                                NotificationInput(
+                                    recipient_id=existing.employee_id,
+                                    category="TIME_AND_PAYROLL",
+                                    title_da="Tidsregistrering godkendt",
+                                    body_da=body_msg,
+                                    link_path="/timer",
+                                )
+                            ],
+                        )
+                else:
+                    updated = uow.time_entries.apply_manager_decision(
+                        existing.id,
+                        status="AFVIST_RETUR",
+                        approved_by=None,
+                        approval_source=None,
+                        approved_at=None,
+                        manager_note=cleaned_note,
+                    )
+                    if updated is None:
+                        raise NotFoundError("Tidsregistreringen blev ikke fundet.")
+
+                    uow.time_entries.insert_audit_log(
+                        time_entry_id=updated.id,
+                        actor_id=manager.id,
+                        action="MANAGER_REJECTED_RETURN",
+                        previous_snapshot=_snapshot_entry(existing),
+                        new_snapshot=_snapshot_entry(updated),
+                    )
+
+                    if (
+                        self._notification_service is not None
+                        and existing.employee_id != manager.id
+                    ):
+                        local_day = existing.clock_in_at.astimezone(self._tz).strftime(
+                            "%d/%m-%Y"
+                        )
+                        note_suffix = (
+                            f" Begrundelse: {cleaned_note[:160]}"
+                            if cleaned_note
+                            else " Ret venligst tiderne og indsend igen."
+                        )
+                        created_notifications = self._notification_service.persist_in_uow(
+                            uow,
+                            [
+                                NotificationInput(
+                                    recipient_id=existing.employee_id,
+                                    category="TIME_AND_PAYROLL",
+                                    title_da="Tidsregistrering returneret",
+                                    body_da=(
+                                        f"{manager.full_name} har returneret din "
+                                        f"tidsregistrering for {local_day}.{note_suffix}"
+                                    ),
+                                    link_path="/timer",
+                                )
+                            ],
+                        )
+        except BodyShiftError:
+            raise
+        except CheckViolationError as exc:
+            raise ValidationError("Ugyldige oplysninger ved godkendelse.") from exc
+        except DataUnavailableError as exc:
+            raise DatabaseUnavailableError() from exc
+        except DataError as exc:
+            raise BodyShiftError() from exc
+
+        if self._notification_service is not None and created_notifications:
+            self._notification_service.dispatch_notifications(created_notifications)
+
+        return _to_time_entry_item(updated)
 
     def list_my_entries(
         self,

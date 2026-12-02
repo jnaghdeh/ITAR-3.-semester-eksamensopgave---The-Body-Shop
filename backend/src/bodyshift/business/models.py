@@ -506,6 +506,7 @@ class TimeEntryDetailItem:
     planned_ends_at: datetime | None = None
     planned_break_minutes: int | None = None
     supplements: TimeEntrySupplementBreakdownData | None = None
+    break_warning_da: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -516,3 +517,17 @@ class TimeControlPeriodData:
     entries: tuple[TimeEntryDetailItem, ...]
     can_export_payroll: bool
     blocking_count: int
+
+
+@dataclass(frozen=True, slots=True)
+class PayrollExportData:
+    """Immutable `salary.dk` CSV export payload & metadata (`US-19`, FR-032)."""
+
+    pay_period: str
+    filename: str
+    csv_bytes: bytes
+    csv_sha256: str
+    employee_count: int
+    total_gross_dkk: Decimal
+    exported_at: datetime
+    was_already_exported: bool

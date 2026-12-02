@@ -28,6 +28,7 @@ import { NotificationProvider } from "./context/NotificationContext";
 import { ChangePasswordPage } from "./pages/ChangePasswordPage";
 import { IndstillingerPage } from "./pages/IndstillingerPage";
 import { LedigeVagterOgByttePage } from "./pages/LedigeVagterOgByttePage";
+import { LoenkontrolOgEksportPage } from "./pages/LoenkontrolOgEksportPage";
 import { LoginPage } from "./pages/LoginPage";
 import { MedarbejderePage } from "./pages/MedarbejderePage";
 import { MinVagtplanPage } from "./pages/MinVagtplanPage";
@@ -169,11 +170,7 @@ export default function App() {
                 path="/loenkontrol"
                 element={
                   <RequireManager>
-                    <PlaceholderPage
-                      title="Lønkontrol & salary.dk eksport"
-                      description="Kontrollér registrerede timer, beregn tillæg og eksportér løngrundlag til salary.dk."
-                      storyRef="US-19"
-                    />
+                    <LoenkontrolOgEksportPage />
                   </RequireManager>
                 }
               />

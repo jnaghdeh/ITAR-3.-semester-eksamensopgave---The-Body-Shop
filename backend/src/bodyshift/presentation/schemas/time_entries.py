@@ -5,7 +5,7 @@ Layer 1 (presentation) ONLY: matches `specs/001-bodyshift-mvp/contracts/openapi.
 
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import date, datetime
 from enum import StrEnum
 from uuid import UUID
 
@@ -136,6 +136,7 @@ class TimeEntryDetailWithSupplements(TimeEntryRead):
     planned_ends_at: datetime | None = None
     planned_break_minutes: int | None = None
     supplements: TimeEntrySupplementBreakdown | None = None
+    break_warning_da: str | None = None
 
 
 class TimeControlPeriodResponse(BaseModel):
@@ -145,3 +146,23 @@ class TimeControlPeriodResponse(BaseModel):
     entries: list[TimeEntryDetailWithSupplements]
     can_export_payroll: bool
     blocking_count: int
+
+
+class PayrollBlockingEntry(BaseModel):
+    """Unresolved time entry blocking `salary.dk` payroll CSV export (`FR-032`)."""
+
+    entry_id: UUID
+    employee_id: UUID
+    employee_name: str
+    local_date: date
+    clock_in_at: datetime
+    status: TimeEntryStatusEnum
+    reason_da: str
+
+
+class PayrollExportBlockedError(BaseModel):
+    """HTTP `409 Conflict` payload when unresolved time entries block payroll export."""
+
+    code: str = Field(examples=["PAYROLL_EXPORT_BLOCKED"])
+    detail: str
+    blocking_entries: list[PayrollBlockingEntry]

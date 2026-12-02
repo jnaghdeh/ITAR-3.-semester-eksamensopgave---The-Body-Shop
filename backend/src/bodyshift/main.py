@@ -20,6 +20,7 @@ from bodyshift.business.services.chat_service import ChatService
 from bodyshift.business.services.employee_service import EmployeeService
 from bodyshift.business.services.health_service import HealthService
 from bodyshift.business.services.notification_service import NotificationService
+from bodyshift.business.services.payroll_service import PayrollService
 from bodyshift.business.services.planning_service import PlanningService
 from bodyshift.business.services.schedule_service import ScheduleService
 from bodyshift.business.services.session_service import SessionService
@@ -38,6 +39,7 @@ from bodyshift.presentation.api.routes import chat as chat_routes
 from bodyshift.presentation.api.routes import employees as employees_routes
 from bodyshift.presentation.api.routes import health as health_routes
 from bodyshift.presentation.api.routes import notifications as notifications_routes
+from bodyshift.presentation.api.routes import payroll as payroll_routes
 from bodyshift.presentation.api.routes import planning_periods as planning_periods_routes
 from bodyshift.presentation.api.routes import schedules as schedules_routes
 from bodyshift.presentation.api.routes import shifts as shifts_routes
@@ -131,6 +133,10 @@ def wire_application_services(
     app.state.time_tracking_service = TimeTrackingService(
         uow_factory,
         notification_service=notification_service,
+        store_timezone=settings.store_timezone,
+    )
+    app.state.payroll_service = PayrollService(
+        uow_factory,
         store_timezone=settings.store_timezone,
     )
 
@@ -229,6 +235,7 @@ def create_app(
     application.include_router(notifications_routes.router, prefix=API_V1_PREFIX)
     application.include_router(calendar_routes.router, prefix=API_V1_PREFIX)
     application.include_router(time_entries_routes.router, prefix=API_V1_PREFIX)
+    application.include_router(payroll_routes.router, prefix=API_V1_PREFIX)
 
     # Real-time WebSocket router (/ws)
     application.include_router(ws_routes.router)

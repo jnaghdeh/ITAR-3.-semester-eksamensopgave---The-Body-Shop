@@ -617,12 +617,21 @@ export interface TimeEntrySupplementBreakdown {
   gross_pay_dkk: number;
 }
 
+export interface TimeEntryApproveRequest {
+  decision: TimeEntryApproveDecision;
+  adjusted_clock_in_at?: string | null;
+  adjusted_clock_out_at?: string | null;
+  adjusted_break_minutes?: number | null;
+  manager_note?: string | null;
+}
+
 export interface TimeEntryDetailWithSupplements extends TimeEntryRead {
   employee_name: string | null;
   planned_starts_at: string | null;
   planned_ends_at: string | null;
   planned_break_minutes: number | null;
   supplements: TimeEntrySupplementBreakdown | null;
+  break_warning_da?: string | null;
 }
 
 export interface TimeControlPeriodResponse {
@@ -630,4 +639,20 @@ export interface TimeControlPeriodResponse {
   entries: TimeEntryDetailWithSupplements[];
   can_export_payroll: boolean;
   blocking_count: number;
+}
+
+export interface PayrollBlockingEntry {
+  entry_id: string;
+  employee_id: string;
+  employee_name: string;
+  local_date: string;
+  clock_in_at: string;
+  status: TimeEntryStatus;
+  reason_da: string;
+}
+
+export interface PayrollExportBlockedError {
+  code: string;
+  detail: string;
+  blocking_entries: PayrollBlockingEntry[];
 }

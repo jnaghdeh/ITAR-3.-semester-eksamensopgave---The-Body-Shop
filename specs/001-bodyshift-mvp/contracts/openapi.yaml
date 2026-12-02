@@ -1697,6 +1697,10 @@ components:
             supplements:
               $ref: '#/components/schemas/TimeEntrySupplementBreakdown'
               nullable: true
+            break_warning_da:
+              type: string
+              nullable: true
+              description: Warning flagged when gross duration >= 6h has break_minutes < 30 (US-19).
 
     TimeControlPeriodResponse:
       type: object

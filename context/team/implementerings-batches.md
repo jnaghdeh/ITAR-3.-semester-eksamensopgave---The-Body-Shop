@@ -5,7 +5,7 @@ Denne liste indeholder samtlige **140 tasks (`T001`–`T140`)** fra `specs/001-b
 Kør én batch ad gangen, gennemse diff'et, kør de relevante tests, og commit før næste batch startes.
 
 Skriv altid dette efter `/speckit-implement TXXX-TXXX`:
-`Kør relevante tests til sidst og giv mig en kort oversigt over ændrede filer, testresultat og hvad jeg evt. bør tjekke manuelt i browseren, før jeg committer.``
+`Kør relevante tests til sidst og giv mig en kort oversigt over ændrede filer, testresultat og hvad jeg evt. bør tjekke manuelt i browseren, før jeg committer.`
 
 Eks. `speckit-implement T039-T046 - Kør relevante tests til sidst og giv mig en kort oversigt over ændrede filer, testresultat og hvad jeg evt. bør tjekke manuelt i browseren, før jeg committer.`
 
@@ -68,7 +68,7 @@ Eks. `speckit-implement T039-T046 - Kør relevante tests til sidst og giv mig en
 
 - [X] **Batch 20 — `/speckit-implement T105-T110`**
   - *Phase 17 (`US-18`):* Aktiv ind-/udstempling, ±5 min auto-godkendelse, afvigelsesanmodninger og personlig mobil timeoversigt + tests.
-- [ ] **Batch 21 — `/speckit-implement T111-T117`**
+- [X] **Batch 21 — `/speckit-implement T111-T117`**
   - *Phase 18 (`US-19`):* Timekontrol for butikschef, tillægsberegning (`+29`/`+52`/`+58 kr./t`), låst godkendelse og `salary.dk` UTF-8 BOM CSV-eksport + tests.
 - [ ] **Batch 22 — `/speckit-implement T134-T135`**
   - *MVP-gate (Wave 1C Checkpoint):* OpenAPI 3.0.3-kontrakttest (`test_openapi_sync.py`) og komplet `401`/`403`/GDPR/`503`-sikkerhedssuite (`test_rbac_gdpr_revocation.py`).

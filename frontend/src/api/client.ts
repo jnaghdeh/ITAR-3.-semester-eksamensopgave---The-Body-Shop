@@ -42,6 +42,7 @@ import type {
   NotificationRead,
   OpenShiftRead,
   PasswordResetResponse,
+  PayrollBlockingEntry,
   PlanningPeriodCreate,
   PlanningPeriodRead,
   PushSubscriptionCreate,
@@ -64,6 +65,7 @@ import type {
   SwapRequestCreate,
   SwapRequestRead,
   TimeControlPeriodResponse,
+  TimeEntryApproveRequest,
   TimeEntryRead,
   UnavailabilityCreate,
   UnavailabilityRead,
@@ -915,4 +917,126 @@ export function submitTimeEntryDeviation(
     `/time-entries/${entryId}/deviation`,
     payload
   );
+}
+
+// =============================================================================
+// Manager time control & salary.dk payroll CSV export (US-19)
+// =============================================================================
+
+export class PayrollExportBlockedApiError extends ApiError {
+  readonly blockingEntries: PayrollBlockingEntry[];
+
+  constructor(
+    detail: string,
+    blockingEntries: PayrollBlockingEntry[],
+    code = "PAYROLL_EXPORT_BLOCKED"
+  ) {
+    super({ status: 409, code, detail });
+    this.name = "PayrollExportBlockedApiError";
+    this.blockingEntries = blockingEntries;
+  }
+}
+
+export function approveOrReturnTimeEntry(
+  entryId: string,
+  payload: TimeEntryApproveRequest
+): Promise<TimeEntryRead> {
+  return apiPost<TimeEntryRead>(`/time-entries/${entryId}/approve`, payload);
+}
+
+export interface PayrollCsvDownloadResult {
+  blob: Blob;
+  filename: string;
+  sha256: string | null;
+}
+
+export async function downloadPayrollCsv(
+  period: string,
+  signal?: AbortSignal
+): Promise<PayrollCsvDownloadResult> {
+  const requestSeq = ++nextRequestSeq;
+  const url = buildUrl("/payroll/export", { period });
+  let response: Response;
+  try {
+    response = await fetch(url, {
+      method: "GET",
+      credentials: "include",
+      headers: {
+        Accept: "text/csv, application/json",
+      },
+      signal,
+    });
+  } catch (err) {
+    if (err instanceof DOMException && err.name === "AbortError") {
+      throw err;
+    }
+    reportApiOutage(DEFAULT_NETWORK_ERROR_DA, 0, requestSeq);
+    throw new ApiError({
+      status: 0,
+      code: "NETWORK_ERROR",
+      detail: DEFAULT_NETWORK_ERROR_DA,
+      isServiceOutage: true,
+    });
+  }
+
+  if (response.ok) {
+    clearApiOutage(requestSeq);
+    const blob = await response.blob();
+    const disposition = response.headers.get("Content-Disposition") ?? "";
+    const match = /filename="?([^";\n]+)"?/i.exec(disposition);
+    const filename = match?.[1] ?? `bodyshift-loengrundlag-${period}.csv`;
+    const sha256 = response.headers.get("X-Payroll-SHA256");
+    return { blob, filename, sha256 };
+  }
+
+  let parsed: Record<string, unknown> | null = null;
+  try {
+    const text = await response.text();
+    if (text.trim().length > 0) {
+      parsed = JSON.parse(text) as Record<string, unknown>;
+    }
+  } catch {
+    parsed = null;
+  }
+
+  const code =
+    typeof parsed?.code === "string"
+      ? parsed.code
+      : `HTTP_${response.status}`;
+  const detail =
+    typeof parsed?.detail === "string"
+      ? parsed.detail
+      : response.status >= 500
+        ? DEFAULT_OUTAGE_MESSAGE_DA
+        : DEFAULT_UNEXPECTED_ERROR_DA;
+
+  if (response.status === 401) {
+    emitAuthEvent("unauthorized", detail);
+  } else if (response.status === 403 && code === "PASSWORD_CHANGE_REQUIRED") {
+    emitAuthEvent("password_change_required", detail);
+  }
+
+  const isServiceOutage =
+    response.status === 502 ||
+    response.status === 503 ||
+    response.status === 504;
+  if (isServiceOutage) {
+    reportApiOutage(detail, response.status, requestSeq);
+  }
+
+  if (response.status === 409 && Array.isArray(parsed?.blocking_entries)) {
+    throw new PayrollExportBlockedApiError(
+      detail,
+      parsed.blocking_entries as PayrollBlockingEntry[],
+      code
+    );
+  }
+
+  throw new ApiError({
+    status: response.status,
+    code,
+    detail,
+    isServiceOutage,
+    rawBody: parsed,
+  });
 }
