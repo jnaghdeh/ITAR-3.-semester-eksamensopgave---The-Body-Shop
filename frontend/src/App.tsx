@@ -21,11 +21,11 @@ import {
   Routes,
   useLocation,
 } from "react-router-dom";
-import { Construction } from "lucide-react";
 import { AppShell } from "./components/AppShell";
 import { AuthProvider, useAuth } from "./context/AuthContext";
 import { NotificationProvider } from "./context/NotificationContext";
 import { ChangePasswordPage } from "./pages/ChangePasswordPage";
+import { FravaerskalenderPage } from "./pages/FravaerskalenderPage";
 import { IndstillingerPage } from "./pages/IndstillingerPage";
 import { LedigeVagterOgByttePage } from "./pages/LedigeVagterOgByttePage";
 import { LoenkontrolOgEksportPage } from "./pages/LoenkontrolOgEksportPage";
@@ -85,27 +85,6 @@ function RequirePasswordChange({ children }: { children: ReactNode }) {
   return <>{children}</>;
 }
 
-function PlaceholderPage({
-  title,
-  description,
-  storyRef,
-}: {
-  title: string;
-  description: string;
-  storyRef: string;
-}) {
-  return (
-    <section className="rounded-2xl border border-dashed border-stone-300 bg-white p-6 shadow-sm">
-      <div className="inline-flex items-center gap-1.5 rounded-full bg-amber-100 px-3 py-1 text-xs font-semibold text-amber-900">
-        <Construction className="h-3.5 w-3.5" aria-hidden={true} />
-        Under opbygning · Pladsholder ({storyRef})
-      </div>
-      <h2 className="mt-3 text-lg font-semibold text-brand-900">{title}</h2>
-      <p className="mt-1.5 text-sm text-stone-600">{description}</p>
-    </section>
-  );
-}
-
 export default function App() {
   return (
     <BrowserRouter>
@@ -158,11 +137,7 @@ export default function App() {
                 path="/fravaer"
                 element={
                   <RequireManager>
-                    <PlaceholderPage
-                      title="Fraværskalender"
-                      description="Samlet overblik over ferieønsker, godkendt fravær og nøglebærer-overlap."
-                      storyRef="US-09"
-                    />
+                    <FravaerskalenderPage />
                   </RequireManager>
                 }
               />

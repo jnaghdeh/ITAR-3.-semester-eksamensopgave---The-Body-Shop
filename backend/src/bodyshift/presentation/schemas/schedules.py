@@ -244,3 +244,16 @@ class ShiftUpsertRequest(BaseModel):
         if self.ends_at <= self.starts_at:
             raise ValueError("Sluttidspunktet skal ligge efter starttidspunktet.")
         return self
+
+
+class VacationConflictError(BaseModel):
+    """HTTP `409 Conflict` payload when approving a vacation overlaps existing shifts."""
+
+    code: str = Field(examples=["VACATION_SHIFT_CONFLICT"])
+    detail: str = Field(
+        examples=[
+            "Ferieønsket overlapper eksisterende vagter. "
+            "Bekræft for at fjerne tildelingen på disse vagter."
+        ]
+    )
+    conflicting_shifts: list[ShiftRead]

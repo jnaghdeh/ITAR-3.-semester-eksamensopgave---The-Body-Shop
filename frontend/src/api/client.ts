@@ -54,6 +54,10 @@ import type {
   ShiftChangeConfirmationRead,
   ShiftChangeConfirmationRespondRequest,
   ShiftRead,
+  ShiftTemplateApplyRequest,
+  ShiftTemplateApplyResponse,
+  ShiftTemplateCreateFromSchedule,
+  ShiftTemplateRead,
   ShiftUpsertRequest,
   SickReportCreate,
   SickReportRead,
@@ -64,11 +68,13 @@ import type {
   SwapDecisionRequest,
   SwapRequestCreate,
   SwapRequestRead,
+  TeamAbsenceCalendarResponse,
   TimeControlPeriodResponse,
   TimeEntryApproveRequest,
   TimeEntryRead,
   UnavailabilityCreate,
   UnavailabilityRead,
+  UnavailabilityReviewRequest,
   UnavailabilityUpdate,
   VapidPublicKeyResponse,
 } from "./types";
@@ -625,6 +631,26 @@ export function deleteUnavailability(recordId: string): Promise<void> {
   return apiDelete<void>(`/unavailability/${recordId}`);
 }
 
+export function fetchTeamAbsenceCalendar(
+  params?: { start_date?: string; end_date?: string },
+  signal?: AbortSignal
+): Promise<TeamAbsenceCalendarResponse> {
+  return apiGet<TeamAbsenceCalendarResponse>("/unavailability/calendar", {
+    query: params,
+    signal,
+  });
+}
+
+export function reviewVacationWish(
+  recordId: string,
+  payload: UnavailabilityReviewRequest
+): Promise<UnavailabilityRead> {
+  return apiPost<UnavailabilityRead>(
+    `/unavailability/${recordId}/review`,
+    payload
+  );
+}
+
 // =============================================================================
 // Schedules & shifts endpoints (US-04)
 // =============================================================================
@@ -1039,4 +1065,34 @@ export async function downloadPayrollCsv(
     isServiceOutage,
     rawBody: parsed,
   });
+}
+
+// =============================================================================
+// Reusable 1/2/4-week shift template endpoints (US-08)
+// =============================================================================
+
+export function fetchTemplates(
+  signal?: AbortSignal
+): Promise<ShiftTemplateRead[]> {
+  return apiGet<ShiftTemplateRead[]>("/templates", { signal });
+}
+
+export function createTemplateFromSchedule(
+  payload: ShiftTemplateCreateFromSchedule
+): Promise<ShiftTemplateRead> {
+  return apiPost<ShiftTemplateRead>("/templates", payload);
+}
+
+export function deleteTemplate(templateId: string): Promise<void> {
+  return apiDelete<void>(`/templates/${templateId}`);
+}
+
+export function applyTemplateToDraft(
+  templateId: string,
+  payload: ShiftTemplateApplyRequest
+): Promise<ShiftTemplateApplyResponse> {
+  return apiPost<ShiftTemplateApplyResponse>(
+    `/templates/${templateId}/apply`,
+    payload
+  );
 }

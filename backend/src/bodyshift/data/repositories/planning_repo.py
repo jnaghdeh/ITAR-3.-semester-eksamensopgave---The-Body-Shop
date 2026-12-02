@@ -317,6 +317,8 @@ class PlanningRepository:
         ends_at: datetime | None = None,
         status: str | None = None,
         note: Any = _UNSET,
+        reviewed_by: Any = _UNSET,
+        reviewed_at: Any = _UNSET,
     ) -> UnavailabilityRecord | None:
         assignments: list[str] = []
         params: list[Any] = []
@@ -340,6 +342,12 @@ class PlanningRepository:
         if note is not _UNSET:
             assignments.append("note = %s")
             params.append(note)
+        if reviewed_by is not _UNSET:
+            assignments.append("reviewed_by = %s")
+            params.append(reviewed_by)
+        if reviewed_at is not _UNSET:
+            assignments.append("reviewed_at = %s")
+            params.append(reviewed_at)
 
         def _exec() -> UnavailabilityRecord | None:
             if assignments:

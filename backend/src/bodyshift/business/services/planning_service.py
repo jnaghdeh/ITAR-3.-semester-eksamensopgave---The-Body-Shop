@@ -12,7 +12,8 @@ Enforces:
 
 from __future__ import annotations
 
-from datetime import UTC, date, datetime, timedelta
+from collections import defaultdict
+from datetime import UTC, date, datetime, time, timedelta
 from typing import Any
 from uuid import UUID
 from zoneinfo import ZoneInfo
@@ -22,27 +23,38 @@ from bodyshift.business.exceptions import (
     DatabaseUnavailableError,
     ForbiddenError,
     NotFoundError,
+    VacationShiftConflictError,
     ValidationError,
 )
 from bodyshift.business.models import (
     AuthenticatedUser,
     NotificationInput,
+    NotificationItem,
     PlanningPeriod,
+    SickReportItem,
+    TeamAbsenceCalendarData,
     UnavailabilityItem,
 )
 from bodyshift.business.services.notification_service import NotificationService
+from bodyshift.business.services.schedule_service import _enrich_shift
 from bodyshift.data.db import (
     CheckViolationError,
     DataError,
     DataUnavailableError,
     ForeignKeyViolationError,
 )
-from bodyshift.data.records import PlanningPeriodRecord, UnavailabilityRecord
+from bodyshift.data.records import (
+    PlanningPeriodRecord,
+    SickReportRecord,
+    UnavailabilityRecord,
+)
 from bodyshift.data.uow import UnitOfWork, UnitOfWorkFactory
 
 _UNSET: Any = object()
 
 VALID_RECORD_TYPES = frozenset({"UTILGAENGELIGHED", "FERIEOENSKE"})
+VALID_REVIEW_DECISIONS = frozenset({"GODKEND", "AFVIS"})
+KEYHOLDER_COMPETENCY = "AABNE_LUKKEANSVARLIG"
 
 DEADLINE_LOCKED_MSG_DA = (
     "Deadlinen for indmelding af utilgængelighed i denne planlægningsperiode er udløbet. "
@@ -106,6 +118,44 @@ def _to_unavailability(record: UnavailabilityRecord) -> UnavailabilityItem:
         reviewed_at=record.reviewed_at,
         created_at=record.created_at,
     )
+
+
+def _to_sick_report_item(
+    record: SickReportRecord,
+    *,
+    employee_name: str | None = None,
+) -> SickReportItem:
+    return SickReportItem(
+        id=record.id,
+        shift_id=record.shift_id,
+        employee_id=record.employee_id,
+        employee_name=record.employee_name or employee_name,
+        status=record.status,
+        note=record.note,
+        reviewed_by=record.reviewed_by,
+        reviewed_at=record.reviewed_at,
+        released_as_open_at=record.released_as_open_at,
+        released_by=record.released_by,
+        reported_at=record.reported_at,
+    )
+
+
+def _covered_local_dates(
+    starts_at: datetime,
+    ends_at: datetime,
+    tz: ZoneInfo,
+) -> list[date]:
+    """Return every local calendar date covered by `[starts_at, ends_at)` in `tz`."""
+    start_local = starts_at.astimezone(tz)
+    end_local = (ends_at - timedelta(microseconds=1)).astimezone(tz)
+    first_day = start_local.date()
+    last_day = max(first_day, end_local.date())
+    days: list[date] = []
+    cur = first_day
+    while cur <= last_day:
+        days.append(cur)
+        cur += timedelta(days=1)
+    return days
 
 
 def _default_status_for_type(record_type: str) -> str:
@@ -466,3 +516,305 @@ class PlanningService:
             raise DatabaseUnavailableError() from exc
         except DataError as exc:
             raise BodyShiftError() from exc
+
+    def get_team_absence_calendar(
+        self,
+        caller: AuthenticatedUser,
+        *,
+        start_date: date | None = None,
+        end_date: date | None = None,
+    ) -> TeamAbsenceCalendarData:
+        """Consolidated team absence calendar with keyholder-overlap flags (`US-09`)."""
+        if caller.role != "BUTIKSCHEF":
+            raise ForbiddenError()
+        if start_date is not None and end_date is not None and end_date < start_date:
+            raise ValidationError("Slutdato skal være samme dag som eller efter startdato.")
+
+        window_start_utc = (
+            datetime.combine(start_date, time.min, tzinfo=self._tz).astimezone(UTC)
+            if start_date is not None
+            else None
+        )
+        window_end_utc = (
+            datetime.combine(end_date + timedelta(days=1), time.min, tzinfo=self._tz).astimezone(
+                UTC
+            )
+            if end_date is not None
+            else None
+        )
+
+        try:
+            with self._uow_factory() as uow:
+                employees = {
+                    emp.id: emp for emp in uow.employees.list_all_with_competencies()
+                }
+                keyholder_ids = {
+                    emp.id
+                    for emp in employees.values()
+                    if KEYHOLDER_COMPETENCY in emp.competencies
+                }
+                active_keyholder_count = sum(
+                    1
+                    for emp in employees.values()
+                    if emp.is_active and KEYHOLDER_COMPETENCY in emp.competencies
+                )
+
+                all_unavail = uow.planning.list_unavailability()
+                filtered_unavail: list[UnavailabilityRecord] = []
+                for rec in all_unavail:
+                    if window_start_utc is not None and rec.ends_at <= window_start_utc:
+                        continue
+                    if window_end_utc is not None and rec.starts_at >= window_end_utc:
+                        continue
+                    filtered_unavail.append(rec)
+
+                all_sick = uow.sick_reports.list_all_store()
+                filtered_sick: list[SickReportItem] = []
+                absent_keyholders_by_date: dict[date, set[UUID]] = defaultdict(set)
+
+                for rec in filtered_unavail:
+                    if rec.status == "AFVIST" or rec.employee_id not in keyholder_ids:
+                        continue
+                    for day in _covered_local_dates(rec.starts_at, rec.ends_at, self._tz):
+                        if start_date is not None and day < start_date:
+                            continue
+                        if end_date is not None and day > end_date:
+                            continue
+                        absent_keyholders_by_date[day].add(rec.employee_id)
+
+                for sr in all_sick:
+                    shift = uow.schedules.get_shift(sr.shift_id)
+                    if shift is not None:
+                        if start_date is not None and shift.local_date < start_date:
+                            continue
+                        if end_date is not None and shift.local_date > end_date:
+                            continue
+                        if sr.status != "AFVIST" and sr.employee_id in keyholder_ids:
+                            absent_keyholders_by_date[shift.local_date].add(sr.employee_id)
+                    emp = employees.get(sr.employee_id)
+                    filtered_sick.append(
+                        _to_sick_report_item(
+                            sr,
+                            employee_name=emp.full_name if emp is not None else None,
+                        )
+                    )
+
+                overlap_threshold = 2 if active_keyholder_count >= 2 else 1
+                keyholder_overlap_dates = tuple(
+                    sorted(
+                        day
+                        for day, absent_set in absent_keyholders_by_date.items()
+                        if len(absent_set) >= overlap_threshold
+                    )
+                )
+
+                return TeamAbsenceCalendarData(
+                    unavailability_records=tuple(
+                        _to_unavailability(rec) for rec in filtered_unavail
+                    ),
+                    sick_reports=tuple(filtered_sick),
+                    keyholder_overlap_dates=keyholder_overlap_dates,
+                )
+        except BodyShiftError:
+            raise
+        except DataUnavailableError as exc:
+            raise DatabaseUnavailableError() from exc
+        except DataError as exc:
+            raise BodyShiftError() from exc
+
+    def review_vacation_wish(
+        self,
+        manager: AuthenticatedUser,
+        record_id: UUID,
+        *,
+        decision: str,
+        note: str | None = None,
+        confirm_unassign_conflicting_shifts: bool = False,
+    ) -> UnavailabilityItem:
+        """Approve or reject a vacation wish, unassigning conflicting shifts on confirmation."""
+        if manager.role != "BUTIKSCHEF":
+            raise ForbiddenError()
+
+        normalized_decision = decision.strip().upper()
+        if normalized_decision not in VALID_REVIEW_DECISIONS:
+            raise ValidationError("Beslutning skal være enten 'GODKEND' eller 'AFVIS'.")
+
+        cleaned_note = note.strip() if note else None
+        if cleaned_note == "":
+            cleaned_note = None
+
+        now_utc = datetime.now(UTC)
+        created_notifications: list[NotificationItem] = []
+        ws_shift_updates: list[tuple[UUID, UUID]] = []
+
+        try:
+            with self._uow_factory() as uow:
+                existing = uow.planning.get_unavailability(record_id)
+                if existing is None:
+                    raise NotFoundError("Ferieønsket blev ikke fundet.")
+                if existing.record_type != "FERIEOENSKE":
+                    raise ValidationError(
+                        "Kun ferieønsker kan godkendes eller afvises i fraværskalenderen."
+                    )
+
+                start_str = existing.starts_at.astimezone(self._tz).strftime("%d/%m/%Y")
+                end_str = (
+                    (existing.ends_at - timedelta(microseconds=1))
+                    .astimezone(self._tz)
+                    .strftime("%d/%m/%Y")
+                )
+                period_label = start_str if start_str == end_str else f"{start_str}–{end_str}"
+
+                if normalized_decision == "GODKEND":
+                    overlapping_shifts = uow.schedules.list_shifts_in_window(
+                        existing.starts_at,
+                        existing.ends_at,
+                        employee_id=existing.employee_id,
+                    )
+                    if overlapping_shifts and not confirm_unassign_conflicting_shifts:
+                        shift_types = {
+                            st.id: st for st in uow.store_settings.list_shift_types()
+                        }
+                        employees = {
+                            emp.id: emp
+                            for emp in uow.employees.list_all_with_competencies()
+                        }
+                        enriched = [
+                            _enrich_shift(
+                                s,
+                                shift_types_by_id=shift_types,
+                                employees_by_id=employees,
+                                all_shifts=overlapping_shifts,
+                                pending_confirmations_by_shift={},
+                            )
+                            for s in overlapping_shifts
+                        ]
+                        raise VacationShiftConflictError(enriched)
+
+                    # Confirmed: unassign overlapping draft & published shifts cleanly
+                    for shift in overlapping_shifts:
+                        schedule = uow.schedules.get_schedule(shift.schedule_id)
+                        cancelled_swaps = uow.schedules.cancel_pending_swaps_for_shift(shift.id)
+                        if cancelled_swaps:
+                            notified_ids: set[UUID] = set()
+                            for _swap_id, req_id, target_id in cancelled_swaps:
+                                for uid in (req_id, target_id):
+                                    if uid is not None and uid not in notified_ids:
+                                        notified_ids.add(uid)
+                            if notified_ids:
+                                created_notifications.extend(
+                                    self._notification_service.persist_in_uow(
+                                        uow,
+                                        [
+                                            NotificationInput(
+                                                recipient_id=uid,
+                                                category="SWAP_AND_SICK",
+                                                title_da=(
+                                                    "Vagtbytte annulleret "
+                                                    f"({shift.local_date.strftime('%d/%m/%Y')})"
+                                                ),
+                                                body_da=(
+                                                    "Vagtbyttet blev annulleret, fordi "
+                                                    "vagten blev frigivet pga. godkendt ferie."
+                                                ),
+                                                link_path="/vagtbytte",
+                                            )
+                                            for uid in notified_ids
+                                        ],
+                                    )
+                                )
+
+                        if schedule is not None and schedule.status == "UDGIVET":
+                            uow.schedules.create_tombstone(
+                                shift_id=shift.id,
+                                employee_id=existing.employee_id,
+                                starts_at=shift.starts_at,
+                                ends_at=shift.ends_at,
+                                sequence=shift.version + 1,
+                            )
+                            ws_shift_updates.append((shift.id, shift.schedule_id))
+
+                        uow.schedules.update_shift(
+                            shift.id,
+                            employee_id=None,
+                        )
+
+                    updated = uow.planning.update_unavailability(
+                        existing.id,
+                        status="GODKENDT",
+                        note=cleaned_note if cleaned_note is not None else _UNSET,
+                        reviewed_by=manager.id,
+                        reviewed_at=now_utc,
+                    )
+                    if updated is None:
+                        raise NotFoundError("Ferieønsket blev ikke fundet.")
+
+                    unassign_suffix = (
+                        f" {len(overlapping_shifts)} overlappende vagt(er) er fjernet fra din plan."
+                        if overlapping_shifts
+                        else ""
+                    )
+                    note_suffix = f" Note: {cleaned_note[:140]}" if cleaned_note else ""
+                    created_notifications.extend(
+                        self._notification_service.persist_in_uow(
+                            uow,
+                            [
+                                NotificationInput(
+                                    recipient_id=existing.employee_id,
+                                    category="CRITICAL_SHIFT",
+                                    title_da="Ferieønske godkendt",
+                                    body_da=(
+                                        f"Dit ferieønske ({period_label}) er godkendt af "
+                                        f"{manager.full_name}.{unassign_suffix}{note_suffix}"
+                                    ),
+                                    link_path="/utilgaengelighed",
+                                )
+                            ],
+                        )
+                    )
+                else:
+                    updated = uow.planning.update_unavailability(
+                        existing.id,
+                        status="AFVIST",
+                        note=cleaned_note if cleaned_note is not None else _UNSET,
+                        reviewed_by=manager.id,
+                        reviewed_at=now_utc,
+                    )
+                    if updated is None:
+                        raise NotFoundError("Ferieønsket blev ikke fundet.")
+
+                    note_suffix = f" Begrundelse: {cleaned_note[:140]}" if cleaned_note else ""
+                    created_notifications.extend(
+                        self._notification_service.persist_in_uow(
+                            uow,
+                            [
+                                NotificationInput(
+                                    recipient_id=existing.employee_id,
+                                    category="CRITICAL_SHIFT",
+                                    title_da="Ferieønske afvist",
+                                    body_da=(
+                                        f"Dit ferieønske ({period_label}) er desværre afvist "
+                                        f"af {manager.full_name}.{note_suffix}"
+                                    ),
+                                    link_path="/utilgaengelighed",
+                                )
+                            ],
+                        )
+                    )
+        except BodyShiftError:
+            raise
+        except DataUnavailableError as exc:
+            raise DatabaseUnavailableError() from exc
+        except DataError as exc:
+            raise BodyShiftError() from exc
+
+        if created_notifications:
+            self._notification_service.dispatch_notifications(created_notifications)
+        for shift_id, schedule_id in ws_shift_updates:
+            self._notification_service.emit_realtime_event(
+                "shift.updated",
+                None,
+                {"shift_id": str(shift_id), "schedule_id": str(schedule_id)},
+            )
+
+        return _to_unavailability(updated)

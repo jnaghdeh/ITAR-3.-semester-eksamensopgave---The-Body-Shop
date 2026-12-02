@@ -560,6 +560,29 @@ class ScheduleRepository:
 
         return run_db_operation(_exec)
 
+    def delete_shifts_in_date_range(
+        self,
+        schedule_id: UUID,
+        *,
+        start_date: date,
+        end_date: date,
+    ) -> int:
+        """Delete all shifts in `schedule_id` falling on `local_date` within [start, end]."""
+
+        def _exec() -> int:
+            with self._conn.cursor() as cur:
+                cur.execute(
+                    """
+                    DELETE FROM shifts
+                    WHERE schedule_id = %s
+                      AND local_date BETWEEN %s AND %s
+                    """,
+                    (schedule_id, start_date, end_date),
+                )
+                return cur.rowcount
+
+        return run_db_operation(_exec)
+
     def create_tombstone(
         self,
         *,

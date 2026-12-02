@@ -22,8 +22,10 @@ Enforces:
 from __future__ import annotations
 
 import secrets
+from collections import defaultdict
 from collections.abc import Mapping, Sequence
 from datetime import UTC, date, datetime, time, timedelta
+from decimal import Decimal
 from typing import Any
 from uuid import UUID
 from zoneinfo import ZoneInfo
@@ -43,15 +45,25 @@ from bodyshift.business.exporters.ics_builder import (
     IcsShiftEvent,
     build_ics_calendar,
 )
+from bodyshift.business.exporters.salary_csv import (
+    SIXTY,
+    ZERO,
+    SupplementMinuteSlice,
+    calculate_breakdown_from_slice,
+    quantize_two_dp,
+    slice_interval_minutes,
+)
 from bodyshift.business.models import (
     AuthenticatedUser,
     CalendarTokenData,
     ColleagueSummary,
     ComplianceWarningData,
     CoverageGap,
+    EmployeeNormSummaryData,
     NotificationInput,
     NotificationItem,
     OverrideRequestData,
+    ScheduleBudgetSummaryData,
     ScheduleDetailData,
     ScheduleSummaryItem,
     ScheduleValidationResult,
@@ -524,6 +536,145 @@ class ScheduleService:
             store_timezone=self._store_timezone,
         )
 
+    def evaluate_draft_in_uow(
+        self,
+        uow: UnitOfWork,
+        *,
+        schedule: ScheduleRecord,
+        shifts: Sequence[ShiftRecord],
+        shift_types: Mapping[UUID, ShiftTypeRecord],
+        employees: Mapping[UUID, EmployeeRecord],
+    ) -> tuple[list[ComplianceWarningData], list[CoverageGap]]:
+        """Evaluate full compliance & coverage gaps inside an active UoW (used by templates)."""
+        opening_hours = [
+            _to_opening_hour(item) for item in uow.store_settings.get_opening_hours()
+        ]
+        return self._run_schedule_compliance(
+            uow,
+            schedule=schedule,
+            shifts=shifts,
+            shift_types=shift_types,
+            employees=employees,
+            opening_hours=opening_hours,
+            context=CONTEXT_SCHEDULE_PUBLISH,
+        )
+
+    def _calculate_budget_summary(
+        self,
+        uow: UnitOfWork,
+        *,
+        shifts: Sequence[ShiftRecord],
+        employees: Mapping[UUID, EmployeeRecord],
+    ) -> ScheduleBudgetSummaryData:
+        """Compute live per-employee norm hours and estimated store wage cost (US-08)."""
+        settings_row = uow.store_settings.get_settings()
+        evening_rate = (
+            settings_row.supplement_evening_dkk
+            if settings_row is not None
+            else Decimal("29.00")
+        )
+        saturday_rate = (
+            settings_row.supplement_saturday_dkk
+            if settings_row is not None
+            else Decimal("52.00")
+        )
+        sunday_holiday_rate = (
+            settings_row.supplement_sunday_holiday_dkk
+            if settings_row is not None
+            else Decimal("58.00")
+        )
+        effective_tz = (
+            settings_row.timezone
+            if settings_row is not None and settings_row.timezone
+            else self._store_timezone
+        )
+        weekly_budget = (
+            settings_row.weekly_wage_budget_dkk if settings_row is not None else None
+        )
+
+        shifts_by_emp: dict[UUID, list[ShiftRecord]] = defaultdict(list)
+        for shift in shifts:
+            if shift.employee_id is not None and not shift.is_sick_reported:
+                shifts_by_emp[shift.employee_id].append(shift)
+
+        included_employees = sorted(
+            (
+                emp
+                for emp in employees.values()
+                if emp.is_active or emp.id in shifts_by_emp
+            ),
+            key=lambda emp: (emp.full_name.casefold(), str(emp.id)),
+        )
+
+        emp_summaries: list[EmployeeNormSummaryData] = []
+        total_hours = Decimal("0.00")
+        total_base = Decimal("0.00")
+        total_supplements = Decimal("0.00")
+        total_gross = Decimal("0.00")
+
+        for emp in included_employees:
+            normal_min = ZERO
+            evening_min = ZERO
+            saturday_min = ZERO
+            sun_hol_min = ZERO
+
+            for shift in shifts_by_emp.get(emp.id, ()):
+                sliced = slice_interval_minutes(
+                    clock_in_at=shift.starts_at,
+                    clock_out_at=shift.ends_at,
+                    break_minutes=shift.break_minutes,
+                    supplement_evening_dkk=evening_rate,
+                    supplement_saturday_dkk=saturday_rate,
+                    supplement_sunday_holiday_dkk=sunday_holiday_rate,
+                    store_timezone=effective_tz,
+                )
+                normal_min += sliced.normal_minutes
+                evening_min += sliced.evening_minutes
+                saturday_min += sliced.saturday_minutes
+                sun_hol_min += sliced.sunday_holiday_minutes
+
+            combined = SupplementMinuteSlice(
+                normal_minutes=normal_min,
+                evening_minutes=evening_min,
+                saturday_minutes=saturday_min,
+                sunday_holiday_minutes=sun_hol_min,
+            )
+            breakdown = calculate_breakdown_from_slice(
+                combined,
+                hourly_wage_dkk=emp.hourly_wage_dkk,
+                supplement_evening_dkk=evening_rate,
+                supplement_saturday_dkk=saturday_rate,
+                supplement_sunday_holiday_dkk=sunday_holiday_rate,
+            )
+            est_base = quantize_two_dp((combined.total_net_minutes / SIXTY) * emp.hourly_wage_dkk)
+            est_sup = breakdown.supplements_dkk
+            est_gross = quantize_two_dp(est_base + est_sup)
+
+            emp_summaries.append(
+                EmployeeNormSummaryData(
+                    employee_id=emp.id,
+                    full_name=emp.full_name,
+                    contract_weekly_hours=emp.contract_weekly_hours,
+                    planned_net_hours=breakdown.total_net_hours,
+                    estimated_base_pay_dkk=est_base,
+                    estimated_supplements_dkk=est_sup,
+                    estimated_gross_pay_dkk=est_gross,
+                )
+            )
+            total_hours += breakdown.total_net_hours
+            total_base += est_base
+            total_supplements += est_sup
+            total_gross += est_gross
+
+        return ScheduleBudgetSummaryData(
+            total_planned_hours=quantize_two_dp(total_hours),
+            total_base_pay_dkk=quantize_two_dp(total_base),
+            total_supplements_dkk=quantize_two_dp(total_supplements),
+            total_gross_pay_dkk=quantize_two_dp(total_gross),
+            weekly_wage_budget_dkk=weekly_budget,
+            employees=tuple(emp_summaries),
+        )
+
     def list_schedules(self, caller: AuthenticatedUser) -> list[ScheduleSummaryItem]:
         """List schedules: KLADDE + UDGIVET for Butikschef; UDGIVET only for employees."""
         status_filter = None if caller.role == "BUTIKSCHEF" else "UDGIVET"
@@ -902,12 +1053,23 @@ class ScheduleService:
                         if rec.starts_at < sched_end_utc and rec.ends_at > sched_start_utc
                     )
 
+                budget_summary = (
+                    self._calculate_budget_summary(
+                        uow,
+                        shifts=shifts,
+                        employees=employees,
+                    )
+                    if is_manager
+                    else None
+                )
+
                 return ScheduleDetailData(
                     schedule=_to_schedule_summary(schedule),
                     shifts=enriched_shifts,
                     coverage_gaps=coverage_gaps,
                     warnings=warnings,
                     unavailability=unavailability,
+                    budget_summary=budget_summary,
                 )
         except (ForbiddenError, NotFoundError):
             raise

@@ -45,6 +45,8 @@ from bodyshift.presentation.schemas.planning import (
 from bodyshift.presentation.schemas.schedules import (
     CoverageGapRead,
     CoverageGapTypeEnum,
+    EmployeeNormSummary,
+    ScheduleBudgetSummary,
     ScheduleCreate,
     ScheduleDetail,
     SchedulePublishRequest,
@@ -146,6 +148,33 @@ def _to_summary_dto(summary: ScheduleSummaryItem) -> ScheduleSummary:
 
 
 def _to_detail_dto(detail: ScheduleDetailData) -> ScheduleDetail:
+    budget_dto = (
+        ScheduleBudgetSummary(
+            total_planned_hours=float(detail.budget_summary.total_planned_hours),
+            total_base_pay_dkk=float(detail.budget_summary.total_base_pay_dkk),
+            total_supplements_dkk=float(detail.budget_summary.total_supplements_dkk),
+            total_gross_pay_dkk=float(detail.budget_summary.total_gross_pay_dkk),
+            weekly_wage_budget_dkk=(
+                float(detail.budget_summary.weekly_wage_budget_dkk)
+                if detail.budget_summary.weekly_wage_budget_dkk is not None
+                else None
+            ),
+            employees=[
+                EmployeeNormSummary(
+                    employee_id=emp.employee_id,
+                    full_name=emp.full_name,
+                    contract_weekly_hours=float(emp.contract_weekly_hours),
+                    planned_net_hours=float(emp.planned_net_hours),
+                    estimated_base_pay_dkk=float(emp.estimated_base_pay_dkk),
+                    estimated_supplements_dkk=float(emp.estimated_supplements_dkk),
+                    estimated_gross_pay_dkk=float(emp.estimated_gross_pay_dkk),
+                )
+                for emp in detail.budget_summary.employees
+            ],
+        )
+        if detail.budget_summary is not None
+        else None
+    )
     return ScheduleDetail(
         id=detail.schedule.id,
         planning_period_id=detail.schedule.planning_period_id,
@@ -159,7 +188,7 @@ def _to_detail_dto(detail: ScheduleDetailData) -> ScheduleDetail:
         coverage_gaps=[_to_gap_dto(g) for g in detail.coverage_gaps],
         warnings=[_to_warning_dto(w) for w in detail.warnings],
         unavailability=[_to_unavailability_dto(u) for u in detail.unavailability],
-        budget_summary=None,
+        budget_summary=budget_dto,
     )
 
 

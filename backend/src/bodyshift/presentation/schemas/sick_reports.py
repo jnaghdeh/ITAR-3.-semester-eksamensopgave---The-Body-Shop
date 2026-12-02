@@ -8,12 +8,13 @@ Butikschef and is never projected to unrelated colleagues.
 
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import date, datetime
 from enum import StrEnum
 from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from bodyshift.presentation.schemas.planning import UnavailabilityRead
 from bodyshift.presentation.schemas.schedules import ShiftRead
 
 
@@ -83,3 +84,11 @@ class SickShiftReleaseResponse(BaseModel):
     sick_report: SickReportRead
     shift: ShiftRead
     notified_employee_ids: list[UUID]
+
+
+class TeamAbsenceCalendarResponse(BaseModel):
+    """Consolidated team absence calendar returned by `GET /api/v1/unavailability/calendar`."""
+
+    unavailability_records: list[UnavailabilityRead]
+    sick_reports: list[SickReportRead]
+    keyholder_overlap_dates: list[date]

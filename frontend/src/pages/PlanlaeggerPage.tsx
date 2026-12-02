@@ -74,7 +74,9 @@ import {
   ComplianceWarningModal,
   getComplianceRuleMeta,
 } from "../components/ComplianceWarningModal";
+import { ScheduleBudgetPanel } from "../components/ScheduleBudgetPanel";
 import { ShiftCard, formatShiftTimeDa } from "../components/ShiftCard";
+import { TemplateControlsPanel } from "../components/TemplateControlsPanel";
 import { useNotifications } from "../context/NotificationContext";
 
 type ViewMode = "DAY" | "WEEK" | "MONTH";
@@ -294,6 +296,9 @@ export function PlanlaeggerPage() {
   const [complianceExpanded, setComplianceExpanded] = useState(false);
   const [draftSaveWarnings, setDraftSaveWarnings] = useState<
     ComplianceWarning[]
+  >([]);
+  const [deactivatedTemplateNotices, setDeactivatedTemplateNotices] = useState<
+    string[]
   >([]);
   const [pendingComplianceOverride, setPendingComplianceOverride] = useState<{
     payload: ShiftUpsertRequest;
@@ -1073,6 +1078,33 @@ export function PlanlaeggerPage() {
         </div>
       )}
 
+      {deactivatedTemplateNotices.length > 0 && (
+        <div
+          role="status"
+          className="flex items-start justify-between gap-3 rounded-2xl border border-amber-300 bg-amber-50 px-4 py-3 text-sm text-amber-950"
+        >
+          <div className="space-y-1">
+            <p className="flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wide text-amber-900">
+              <AlertTriangle className="h-4 w-4 shrink-0" aria-hidden={true} />
+              Deaktiverede medarbejdere i skabelon (oprettet som utildelte vagter)
+            </p>
+            <ul className="space-y-0.5 text-xs leading-relaxed">
+              {deactivatedTemplateNotices.map((msg, idx) => (
+                <li key={idx}>• {msg}</li>
+              ))}
+            </ul>
+          </div>
+          <button
+            type="button"
+            onClick={() => setDeactivatedTemplateNotices([])}
+            aria-label="Luk skabelonbesked"
+            className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-amber-900 hover:bg-amber-100"
+          >
+            <X className="h-4 w-4" aria-hidden={true} />
+          </button>
+        </div>
+      )}
+
       {errorMsg && (
         <div
           role="alert"
@@ -1165,6 +1197,22 @@ export function PlanlaeggerPage() {
             </div>
 
             <div className="flex flex-wrap items-center justify-between gap-2">
+              {detail && (
+                <TemplateControlsPanel
+                  detail={detail}
+                  onFeedback={(msg) => setFeedbackBanner(msg)}
+                  onApplied={(result, templateName) => {
+                    setDeactivatedTemplateNotices(
+                      result.deactivated_assignee_notices_da
+                    );
+                    setFeedbackBanner(
+                      `Skabelonen “${templateName}” blev anvendt: ${result.created_shifts.length} vagt${result.created_shifts.length === 1 ? "" : "er"} oprettet i kladden (${result.warnings.length} regeladvarsler, ${result.coverage_gaps.length} bemandingshuller).`
+                    );
+                    void loadDetail(detail.id);
+                  }}
+                />
+              )}
+
               {/* Day / Week / Month Switcher */}
               <div
                 role="tablist"
@@ -1505,6 +1553,15 @@ export function PlanlaeggerPage() {
                 </ul>
               )}
             </div>
+          )}
+
+          {/* Live Normtimer & Lønbudget Panel (US-08, T122) */}
+          {detail?.budget_summary && (
+            <ScheduleBudgetPanel
+              budget={detail.budget_summary}
+              startDate={detail.start_date}
+              endDate={detail.end_date}
+            />
           )}
 
           {/* Active View Canvas */}

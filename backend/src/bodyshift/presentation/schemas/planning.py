@@ -37,6 +37,13 @@ class UnavailabilityStatusEnum(StrEnum):
     AFVIST = "AFVIST"
 
 
+class UnavailabilityReviewDecisionEnum(StrEnum):
+    """Manager decision on a vacation wish (`US-09`, FR-017)."""
+
+    GODKEND = "GODKEND"
+    AFVIS = "AFVIS"
+
+
 class PlanningPeriodCreate(BaseModel):
     """Request payload for POST /api/v1/planning-periods (Butikschef only)."""
 
@@ -165,3 +172,27 @@ class UnavailabilityRead(BaseModel):
     reviewed_by: UUID | None = None
     reviewed_at: datetime | None = None
     created_at: datetime
+
+
+class UnavailabilityReviewRequest(BaseModel):
+    """Request payload for `POST /api/v1/unavailability/{record_id}/review` (`US-09`)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    decision: UnavailabilityReviewDecisionEnum
+    note: str | None = None
+    confirm_unassign_conflicting_shifts: bool = Field(
+        default=False,
+        description=(
+            "Must be true when approving a vacation wish that overlaps existing "
+            "draft or published shifts (FR-017)."
+        ),
+    )
+
+    @field_validator("note")
+    @classmethod
+    def _clean_note(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        cleaned = value.strip()
+        return cleaned if cleaned else None

@@ -199,6 +199,20 @@ export interface UnavailabilityRead {
   created_at: string;
 }
 
+export type UnavailabilityReviewDecision = "GODKEND" | "AFVIS";
+
+export interface UnavailabilityReviewRequest {
+  decision: UnavailabilityReviewDecision;
+  note?: string | null;
+  confirm_unassign_conflicting_shifts?: boolean;
+}
+
+export interface TeamAbsenceCalendarResponse {
+  unavailability_records: UnavailabilityRead[];
+  sick_reports: SickReportRead[];
+  keyholder_overlap_dates: string[];
+}
+
 export type ScheduleStatus = "KLADDE" | "UDGIVET";
 
 export type CoverageGapType =
@@ -255,11 +269,72 @@ export interface ShiftRead {
   version: number;
 }
 
+export interface EmployeeNormSummary {
+  employee_id: string;
+  full_name: string;
+  contract_weekly_hours: number;
+  planned_net_hours: number;
+  estimated_base_pay_dkk: number;
+  estimated_supplements_dkk: number;
+  estimated_gross_pay_dkk: number;
+}
+
+export interface ScheduleBudgetSummary {
+  total_planned_hours: number;
+  total_base_pay_dkk: number;
+  total_supplements_dkk: number;
+  total_gross_pay_dkk: number;
+  weekly_wage_budget_dkk: number | null;
+  employees: EmployeeNormSummary[];
+}
+
 export interface ScheduleDetail extends ScheduleSummary {
   shifts: ShiftRead[];
   coverage_gaps: CoverageGapRead[];
   warnings: ComplianceWarning[];
   unavailability: UnavailabilityRead[];
+  budget_summary?: ScheduleBudgetSummary | null;
+}
+
+export type TemplateApplyMode = "merge" | "replace";
+
+export interface ShiftTemplateItemRead {
+  id: string;
+  week_offset: number;
+  weekday: number;
+  shift_type_id: string;
+  employee_id: string | null;
+  start_time: string;
+  end_time: string;
+  break_minutes: number;
+}
+
+export interface ShiftTemplateCreateFromSchedule {
+  name: string;
+  source_schedule_id: string;
+  weeks_count: 1 | 2 | 4;
+}
+
+export interface ShiftTemplateApplyRequest {
+  target_schedule_id: string;
+  start_date: string;
+  mode?: TemplateApplyMode;
+}
+
+export interface ShiftTemplateRead {
+  id: string;
+  name: string;
+  weeks_count: 1 | 2 | 4;
+  created_by: string;
+  created_at: string;
+  items: ShiftTemplateItemRead[];
+}
+
+export interface ShiftTemplateApplyResponse {
+  created_shifts: ShiftRead[];
+  warnings: ComplianceWarning[];
+  coverage_gaps: CoverageGapRead[];
+  deactivated_assignee_notices_da: string[];
 }
 
 export interface ScheduleValidateResponse {

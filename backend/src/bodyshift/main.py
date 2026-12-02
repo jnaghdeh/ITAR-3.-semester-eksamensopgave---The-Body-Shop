@@ -27,6 +27,7 @@ from bodyshift.business.services.session_service import SessionService
 from bodyshift.business.services.sick_leave_service import SickLeaveService
 from bodyshift.business.services.store_settings_service import StoreSettingsService
 from bodyshift.business.services.swap_service import SwapService
+from bodyshift.business.services.template_service import TemplateService
 from bodyshift.business.services.time_tracking_service import TimeTrackingService
 from bodyshift.config import DEFAULT_SESSION_COOKIE_NAME, Settings, load_settings
 from bodyshift.data.db import apply_schema, check_database_health, close_pool, create_pool
@@ -46,6 +47,7 @@ from bodyshift.presentation.api.routes import shifts as shifts_routes
 from bodyshift.presentation.api.routes import sick_reports as sick_reports_routes
 from bodyshift.presentation.api.routes import store_settings as store_settings_routes
 from bodyshift.presentation.api.routes import swaps as swaps_routes
+from bodyshift.presentation.api.routes import templates as templates_routes
 from bodyshift.presentation.api.routes import time_entries as time_entries_routes
 from bodyshift.presentation.api.routes import unavailability as unavailability_routes
 from bodyshift.presentation.errors import register_exception_handlers
@@ -103,9 +105,15 @@ def wire_application_services(
         notification_service,
         store_timezone=settings.store_timezone,
     )
-    app.state.schedule_service = ScheduleService(
+    schedule_service = ScheduleService(
         uow_factory,
         notification_service=notification_service,
+        store_timezone=settings.store_timezone,
+    )
+    app.state.schedule_service = schedule_service
+    app.state.template_service = TemplateService(
+        uow_factory,
+        schedule_service=schedule_service,
         store_timezone=settings.store_timezone,
     )
     swap_service = SwapService(
@@ -236,6 +244,7 @@ def create_app(
     application.include_router(calendar_routes.router, prefix=API_V1_PREFIX)
     application.include_router(time_entries_routes.router, prefix=API_V1_PREFIX)
     application.include_router(payroll_routes.router, prefix=API_V1_PREFIX)
+    application.include_router(templates_routes.router, prefix=API_V1_PREFIX)
 
     # Real-time WebSocket router (/ws)
     application.include_router(ws_routes.router)

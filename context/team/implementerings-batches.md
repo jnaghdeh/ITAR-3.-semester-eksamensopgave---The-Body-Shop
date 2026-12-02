@@ -70,14 +70,14 @@ Eks. `speckit-implement T039-T046 - Kør relevante tests til sidst og giv mig en
   - *Phase 17 (`US-18`):* Aktiv ind-/udstempling, ±5 min auto-godkendelse, afvigelsesanmodninger og personlig mobil timeoversigt + tests.
 - [X] **Batch 21 — `/speckit-implement T111-T117`**
   - *Phase 18 (`US-19`):* Timekontrol for butikschef, tillægsberegning (`+29`/`+52`/`+58 kr./t`), låst godkendelse og `salary.dk` UTF-8 BOM CSV-eksport + tests.
-- [ ] **Batch 22 — `/speckit-implement T134-T135`**
+- [X] **Batch 22 — `/speckit-implement T134-T135`**
   - *MVP-gate (Wave 1C Checkpoint):* OpenAPI 3.0.3-kontrakttest (`test_openapi_sync.py`) og komplet `401`/`403`/GDPR/`503`-sikkerhedssuite (`test_rbac_gdpr_revocation.py`).
 
 ---
 
 ## Del 5: Wave 2 — Skabeloner, budget & fraværskalender (Should Have)
 
-- [ ] **Batch 23 — `/speckit-implement T118-T123`**
+- [X] **Batch 23 — `/speckit-implement T118-T123`**
   - *Phase 19 (`US-08`):* 1/2/4-ugers vagtskabeloner (`merge`/`replace`), live normtimer og estimeret lønbudget inkl. tillæg + tests.
 - [ ] **Batch 24 — `/speckit-implement T124-T127`**
   - *Phase 20 (`US-09`):* Samlet fraværskalender med nøglebærer-overlap, feriegodkendelse og konfliktbekræftelse mod planlagte vagter + tests.

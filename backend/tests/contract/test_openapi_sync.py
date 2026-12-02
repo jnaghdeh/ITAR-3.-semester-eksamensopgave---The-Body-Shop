@@ -27,14 +27,6 @@ HTTP_METHODS = frozenset({"get", "post", "put", "patch", "delete"})
 # any Wave 1A/1B/1C endpoint missing from live `app.openapi()` fails immediately.
 DEFERRED_WAVE2_WAVE3_OPERATIONS: frozenset[tuple[str, str]] = frozenset(
     {
-        # Wave 2: US-08 (Shift templates)
-        ("/templates", "get"),
-        ("/templates", "post"),
-        ("/templates/{template_id}", "delete"),
-        ("/templates/{template_id}/apply", "post"),
-        # Wave 2: US-09 (Consolidated team absence calendar & vacation review)
-        ("/unavailability/calendar", "get"),
-        ("/unavailability/{record_id}/review", "post"),
         # Wave 3: US-17 (Shift checklists & handover notes)
         ("/shift-types/{shift_type_id}/checklist-templates", "get"),
         ("/shift-types/{shift_type_id}/checklist-templates", "put"),

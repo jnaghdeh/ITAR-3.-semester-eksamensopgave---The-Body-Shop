@@ -5,21 +5,30 @@ Layer 1 (presentation) ONLY: delegates deadline enforcement and persistence to P
 
 from __future__ import annotations
 
+from datetime import date
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, Response, status
+from fastapi import APIRouter, Depends, Query, Response, status
 
 from bodyshift.business.models import AuthenticatedUser, UnavailabilityItem
 from bodyshift.business.services.planning_service import _UNSET, PlanningService
-from bodyshift.presentation.deps import get_planning_service, require_active_password
+from bodyshift.presentation.api.routes.sick_reports import to_sick_report_dto
+from bodyshift.presentation.deps import (
+    get_planning_service,
+    require_active_password,
+    require_manager,
+)
 from bodyshift.presentation.schemas.common import ErrorResponse
 from bodyshift.presentation.schemas.planning import (
     UnavailabilityCreate,
     UnavailabilityRead,
+    UnavailabilityReviewRequest,
     UnavailabilityStatusEnum,
     UnavailabilityTypeEnum,
     UnavailabilityUpdate,
 )
+from bodyshift.presentation.schemas.schedules import VacationConflictError
+from bodyshift.presentation.schemas.sick_reports import TeamAbsenceCalendarResponse
 
 router = APIRouter(prefix="/unavailability", tags=["unavailability"])
 
@@ -102,6 +111,39 @@ def create_unavailability(
     return _to_unavailability_dto(created)
 
 
+@router.get(
+    "/calendar",
+    response_model=TeamAbsenceCalendarResponse,
+    summary=(
+        "Consolidated team absence calendar combining vacation wishes, approved leave, "
+        "sick reports, and keyholder overlap flags (Butikschef only, US-09 — Wave 2)"
+    ),
+    responses={
+        401: {"model": ErrorResponse, "description": "Unauthorized"},
+        403: {"model": ErrorResponse, "description": "Forbidden (Butikschef only)"},
+        422: {"model": ErrorResponse, "description": "Validation error"},
+    },
+)
+def get_team_absence_calendar(
+    start_date: date | None = Query(default=None),
+    end_date: date | None = Query(default=None),
+    current_user: AuthenticatedUser = Depends(require_manager),
+    service: PlanningService = Depends(get_planning_service),
+) -> TeamAbsenceCalendarResponse:
+    calendar = service.get_team_absence_calendar(
+        current_user,
+        start_date=start_date,
+        end_date=end_date,
+    )
+    return TeamAbsenceCalendarResponse(
+        unavailability_records=[
+            _to_unavailability_dto(item) for item in calendar.unavailability_records
+        ],
+        sick_reports=[to_sick_report_dto(sr) for sr in calendar.sick_reports],
+        keyholder_overlap_dates=list(calendar.keyholder_overlap_dates),
+    )
+
+
 @router.patch(
     "/{record_id}",
     response_model=UnavailabilityRead,
@@ -155,3 +197,40 @@ def delete_unavailability(
 ) -> Response:
     service.delete_unavailability(current_user, record_id)
     return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
+@router.post(
+    "/{record_id}/review",
+    response_model=UnavailabilityRead,
+    summary=(
+        "Approve or reject vacation wish and lock approved dates in planner "
+        "(Butikschef only, US-09 — Wave 2)"
+    ),
+    responses={
+        401: {"model": ErrorResponse, "description": "Unauthorized"},
+        403: {"model": ErrorResponse, "description": "Forbidden (Butikschef only)"},
+        404: {"model": ErrorResponse, "description": "Vacation wish not found"},
+        409: {
+            "model": VacationConflictError,
+            "description": (
+                "Vacation overlaps existing draft or published shifts; resend with "
+                "confirm_unassign_conflicting_shifts=true to unassign them (FR-017)"
+            ),
+        },
+        422: {"model": ErrorResponse, "description": "Validation error"},
+    },
+)
+def review_vacation_wish(
+    record_id: UUID,
+    payload: UnavailabilityReviewRequest,
+    current_user: AuthenticatedUser = Depends(require_manager),
+    service: PlanningService = Depends(get_planning_service),
+) -> UnavailabilityRead:
+    reviewed = service.review_vacation_wish(
+        current_user,
+        record_id,
+        decision=payload.decision.value,
+        note=payload.note,
+        confirm_unassign_conflicting_shifts=payload.confirm_unassign_conflicting_shifts,
+    )
+    return _to_unavailability_dto(reviewed)

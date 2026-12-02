@@ -81,6 +81,26 @@ class ComplianceViolationError(ConflictError):
         super().__init__(detail=detail, code=code)
 
 
+class VacationShiftConflictError(ConflictError):
+    """Raised when approving a vacation wish overlaps existing assigned shifts (409, FR-017)."""
+
+    default_code = "VACATION_SHIFT_CONFLICT"
+    default_detail = (
+        "Ferieønsket overlapper eksisterende vagter. "
+        "Bekræft for at fjerne tildelingen på disse vagter."
+    )
+
+    def __init__(
+        self,
+        conflicting_shifts: Sequence[Any],
+        detail: str | None = None,
+        *,
+        code: str | None = None,
+    ) -> None:
+        self.conflicting_shifts = list(conflicting_shifts)
+        super().__init__(detail=detail, code=code)
+
+
 class ValidationError(BodyShiftError):
     """Raised when business input fails domain validation rules (422)."""
 

@@ -274,6 +274,31 @@ class ShiftDetail:
 
 
 @dataclass(frozen=True, slots=True)
+class EmployeeNormSummaryData:
+    """Per-employee planned hours vs. contract weekly norm & estimated wage cost (US-08)."""
+
+    employee_id: UUID
+    full_name: str
+    contract_weekly_hours: Decimal
+    planned_net_hours: Decimal
+    estimated_base_pay_dkk: Decimal
+    estimated_supplements_dkk: Decimal
+    estimated_gross_pay_dkk: Decimal
+
+
+@dataclass(frozen=True, slots=True)
+class ScheduleBudgetSummaryData:
+    """Aggregate estimated wage cost & norm summary for a schedule (US-08)."""
+
+    total_planned_hours: Decimal
+    total_base_pay_dkk: Decimal
+    total_supplements_dkk: Decimal
+    total_gross_pay_dkk: Decimal
+    weekly_wage_budget_dkk: Decimal | None
+    employees: tuple[EmployeeNormSummaryData, ...]
+
+
+@dataclass(frozen=True, slots=True)
 class ScheduleDetailData:
     """Complete schedule detail with shifts, coverage gaps, warnings & manager overlays."""
 
@@ -282,6 +307,52 @@ class ScheduleDetailData:
     coverage_gaps: tuple[CoverageGap, ...]
     warnings: tuple[ComplianceWarningData, ...]
     unavailability: tuple[UnavailabilityItem, ...] = ()
+    budget_summary: ScheduleBudgetSummaryData | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class ShiftTemplateItemData:
+    """Domain representation of one shift slot inside a 1/2/4-week shift template (US-08)."""
+
+    id: UUID
+    week_offset: int
+    weekday: int
+    shift_type_id: UUID
+    employee_id: UUID | None
+    start_time: time
+    end_time: time
+    break_minutes: int
+
+
+@dataclass(frozen=True, slots=True)
+class ShiftTemplateData:
+    """Domain representation of a saved reusable shift template with child items (US-08)."""
+
+    id: UUID
+    name: str
+    weeks_count: int
+    created_by: UUID
+    created_at: datetime
+    items: tuple[ShiftTemplateItemData, ...]
+
+
+@dataclass(frozen=True, slots=True)
+class ShiftTemplateApplyResultData:
+    """Result of applying a saved shift template into a draft schedule (`FR-016`)."""
+
+    created_shifts: tuple[ShiftDetail, ...]
+    warnings: tuple[ComplianceWarningData, ...]
+    coverage_gaps: tuple[CoverageGap, ...]
+    deactivated_assignee_notices_da: tuple[str, ...]
+
+
+@dataclass(frozen=True, slots=True)
+class TeamAbsenceCalendarData:
+    """Consolidated team absence calendar for Butikschef (`US-09`, FR-017)."""
+
+    unavailability_records: tuple[UnavailabilityItem, ...]
+    sick_reports: tuple[SickReportItem, ...]
+    keyholder_overlap_dates: tuple[date, ...]
 
 
 @dataclass(frozen=True, slots=True)

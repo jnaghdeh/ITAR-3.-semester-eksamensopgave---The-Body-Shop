@@ -32,6 +32,7 @@ from bodyshift.business.services.schedule_service import ScheduleService
 from bodyshift.business.services.sick_leave_service import SickLeaveService
 from bodyshift.business.services.store_settings_service import StoreSettingsService
 from bodyshift.business.services.swap_service import SwapService
+from bodyshift.business.services.template_service import TemplateService
 from bodyshift.business.services.time_tracking_service import TimeTrackingService
 from bodyshift.config import DEFAULT_SESSION_COOKIE_NAME, Settings
 from bodyshift.presentation.schemas.common import RoleEnum
@@ -114,6 +115,11 @@ def get_time_tracking_service(request: Request) -> TimeTrackingService:
 def get_payroll_service(request: Request) -> PayrollService:
     """Return PayrollService wired in the composition root."""
     return request.app.state.payroll_service  # type: ignore[no-any-return]
+
+
+def get_template_service(request: Request) -> TemplateService:
+    """Return TemplateService wired in the composition root."""
+    return request.app.state.template_service  # type: ignore[no-any-return]
 
 
 def get_session_validator(request: Request) -> SessionValidator:

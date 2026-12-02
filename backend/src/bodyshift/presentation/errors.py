@@ -26,6 +26,7 @@ from bodyshift.business.exceptions import (
     NotFoundError,
     PasswordChangeRequiredError,
     UnauthorizedError,
+    VacationShiftConflictError,
     ValidationError,
 )
 from bodyshift.config import DEFAULT_SESSION_COOKIE_NAME
@@ -133,6 +134,26 @@ async def handle_compliance_violation(
     )
 
 
+async def handle_vacation_shift_conflict(
+    _request: Request,
+    exc: VacationShiftConflictError,
+) -> JSONResponse:
+    from bodyshift.presentation.api.routes.schedules import to_shift_dto
+
+    serialized_shifts = [
+        to_shift_dto(shift).model_dump(mode="json")
+        for shift in exc.conflicting_shifts
+    ]
+    return JSONResponse(
+        status_code=status.HTTP_409_CONFLICT,
+        content={
+            "code": exc.code,
+            "detail": exc.detail,
+            "conflicting_shifts": serialized_shifts,
+        },
+    )
+
+
 async def handle_conflict(_request: Request, exc: ConflictError) -> JSONResponse:
     return _error_response(
         status.HTTP_409_CONFLICT,
@@ -213,6 +234,10 @@ def register_exception_handlers(app: FastAPI) -> None:
     app.add_exception_handler(
         ComplianceViolationError,
         handle_compliance_violation,  # type: ignore[arg-type]
+    )
+    app.add_exception_handler(
+        VacationShiftConflictError,
+        handle_vacation_shift_conflict,  # type: ignore[arg-type]
     )
     app.add_exception_handler(ConflictError, handle_conflict)  # type: ignore[arg-type]
     app.add_exception_handler(ValidationError, handle_validation_error)  # type: ignore[arg-type]
