@@ -1,6 +1,6 @@
 # Implementeringsrækkefølge (Batches til `/speckit-implement`)
 
-Denne liste indeholder samtlige **148 tasks (`T001`–`T148`)** fra `specs/001-bodyshift-mvp/tasks.md` opdelt i **28 sammenhængende batches** i den præcise rækkefølge, de skal køres med `/speckit-implement`.
+Denne liste indeholder samtlige **166 tasks (`T001`–`T166`)** fra `specs/001-bodyshift-mvp/tasks.md` opdelt i **31 sammenhængende batches** i den præcise rækkefølge, de skal køres med `/speckit-implement`.
 
 Kør én batch ad gangen, gennemse diff'et, kør de relevante tests, og commit før næste batch startes.
 
@@ -103,3 +103,5 @@ Eks. `speckit-implement T039-T046 - Kør relevante tests til sidst og giv mig en
   - *Phase 26 (Runde 3 fejlrettelser, badges & 8 medarbejdere):* Tillad vagtbytte af åbnevagt med ikke-nøglebærer når 2. nøglebærer dækker, weekend-lukkevagt tider, fjern normtimer/lønbudget fra Vagtplanlægger, tydelig afvisning/dobbeltbooking; chat-læsekvitteringer (*Leveret*/*Læst*); røde handlings-badges i menuen (Opslag, Bytte, Fravær, Vagter, Lønkontrol); Fraværskalender farver/mørkt tema; låst kritiske vagtnotifikationer + stempel-ind kun på dagens vagt + 1 chef & 8 medarbejdere (`2×37t`, `2×20t`, `3×15t`, `1×12t`) i seed + tests.
 - [X] **Batch 30 — `/speckit-implement T146-T148`**
   - *Phase 24 (`FR-033` Auto-planlægger):* Deterministisk auto-udfyldning af lovlig vagtplankladde (*"Auto-udfyld kladde"*-knap i *Vagtplanlægger*, `POST /api/v1/schedules/{schedule_id}/auto-fill` og fuldtids weekendfordeling ca. hver 3. weekend + integrationstests).
+- [ ] **Batch 31 — `/speckit-implement T160-T166`**
+  - *Phase 27 (Runde 4 fejlrettelser, arbejdsgange & december-seed):* Gør *Fraværskalender* til ren læseoversigt og flyt godkendelse + rød handlings-badge til *Utilgængelighed*; flyt *"Normtimer og estimeret lønbudget"* nederst i *Lønkontrol & eksport*; auto-frigiv sygemeldt vagt med det samme ved godkendelse; vis rød (error) toast når ingen kolleger kan tage en frigivet sygevagt; tilføj *"Markér alt som læst"* i notifikationsklokken (`POST /api/v1/notifications/read-all`); samt udfyld hele december måned i `seed.py` + tests.

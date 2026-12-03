@@ -50,24 +50,36 @@ Ikke godt:
 
 [X] Der må gerne stå her, hvad der er blevet skrevet fra Anna.![[Pasted image 20261203012134.png]]
 
-[]  Normtimer & estimeret lønbudget skal kun være inde i lønkontrol.
+[X]  Normtimer & estimeret lønbudget skal kun være inde i lønkontrol.
 
-[] Læsekvittering til chat, så man kan se om den er leveret eller læst.
+[X] Læsekvittering til chat, så man kan se om den er leveret eller læst.
 
-[] Der skal være en rød cirkel med x antal beskeder ud fra opslag for butiksmedarbejdere. Ligesom der er ved chat ikonet.
+[X] Der skal være en rød cirkel med x antal beskeder ud fra opslag for butiksmedarbejdere. Ligesom der er ved chat ikonet.
 
-[] Der er faktisk rigtigt 8 medarbejdere i butikken. Lad os tilføje lidt ekstra medarbejdere fra starten af. Der er 2 fuldtid, og de 6 andre er deltid. 2 af deltidsmedarbejderne har 20 timer, 3 af dem har 15 timer, og den sidste har 12 timer. Chefen er forresten ikke en del af de 2 fuldtidsmedarbejdere. Så i alt 9 mennesker. Chefen og hendes 8 medarbejdere. Fuldtidsmedarbejderne arbejder primært i hverdagene og ca. hver 3. weekend
+[X] Der er faktisk rigtigt 8 medarbejdere i butikken. Lad os tilføje lidt ekstra medarbejdere fra starten af. Der er 2 fuldtid, og de 6 andre er deltid. 2 af deltidsmedarbejderne har 20 timer, 3 af dem har 15 timer, og den sidste har 12 timer. Chefen er forresten ikke en del af de 2 fuldtidsmedarbejdere. Så i alt 9 mennesker. Chefen og hendes 8 medarbejdere. Fuldtidsmedarbejderne arbejder primært i hverdagene og ca. hver 3. weekend
 
-[] Modtag kritiske vagtopdateringer skal ALTID være slået til, og kan ikke slåes fra.
+[X] Modtag kritiske vagtopdateringer skal ALTID være slået til, og kan ikke slåes fra.
 
-[] Som medarbejder kan man vælge vagt, når man skal stemple ind. Den burde automatisk bare vise den vagt, som er for dagen. Hvis der ikke er nogen vagt for dagen, så kan man ikke stemple ind.
+[X] Som medarbejder kan man vælge vagt, når man skal stemple ind. Den burde automatisk bare vise den vagt, som er for dagen. Hvis der ikke er nogen vagt for dagen, så kan man ikke stemple ind.
 
-[] Hvorfor, når man vælger lukkevagt i weekender, så giver den stadig hverdagstidspunkter.
+[X] Hvorfor, når man vælger lukkevagt i weekender, så giver den stadig hverdagstidspunkter.
 
-[] Når det er en åbnevagt, og der er 2 nøglebærer, så kan den ene godt bytte sin åbnevagt, fordi der allerede er en nøglebærer. Lige nu siger den eks. at man ikke kan bytte vagt med Sofie Nørgaard, fordi hun ikke er nøglebærer. Dog så er der også en anden der kommer og åbner, som også er nøglebærer. Derfor så må man gerne bytte vagten med Sofie.
+[X] Når det er en åbnevagt, og der er 2 nøglebærer, så kan den ene godt bytte sin åbnevagt, fordi der allerede er en nøglebærer. Lige nu siger den eks. at man ikke kan bytte vagt med Sofie Nørgaard, fordi hun ikke er nøglebærer. Dog så er der også en anden der kommer og åbner, som også er nøglebærer. Derfor så må man gerne bytte vagten med Sofie.
 
-[]  Der skal være en rød cirkel med x antal beskeder ud fra ledige vagter og bytte for butiksmedarbejdere og chef (når det er hendes tur til at godkende). Ligesom der er ved chat ikonet. Denne her røde cirkel skal generelt være alle de steder, hvor det giver mening, at man skal markere, at der er en handling, som man skal tage stilling til.
+[X]  Der skal være en rød cirkel med x antal beskeder ud fra ledige vagter og bytte for butiksmedarbejdere og chef (når det er hendes tur til at godkende). Ligesom der er ved chat ikonet. Denne her røde cirkel skal generelt være alle de steder, hvor det giver mening, at man skal markere, at der er en handling, som man skal tage stilling til.
 
-[] I fraværskalenderen, så kan chefen ikke se, om der er tale om et ferieønske eller utilgængelighed, da de begge 2 er gule. Dog så er det et "U?" i den gule, som er en utilgængelighed, men det er skrevet i en farve der blender ind med det gule. (Se billeder). Og i stedet for, at der står "Ferieønske (?)", hvorfor kan der så ikke bare stå "Afventer" eller lign.
+[X] I fraværskalenderen, så kan chefen ikke se, om der er tale om et ferieønske eller utilgængelighed, da de begge 2 er gule. Dog så er det et "U?" i den gule, som er en utilgængelighed, men det er skrevet i en farve der blender ind med det gule. (Se billeder). Og i stedet for, at der står "Ferieønske (?)", hvorfor kan der så ikke bare stå "Afventer" eller lign.
 ![[Skærmbillede 2026-12-03 kl. 11.57.38.png]]
 ![[Pasted image 20261203115936.png]]
+
+[] Fraværskalender skal ren og skær kun være en kalenderoversigt over fravær. Man skal ikke kunne godkende noget derinde. Alle godkendelser skal ske i utilgængelighed. Under utilgængeligheder, hvis der er en utilgængelighed der kræver ens opmærksomhed, så skal den også have en rød cirkel med x antal handlinger/opmærksomheder chefen nu skal kigge på.
+
+[] inde i Lønkontrol og eksport, så skal "Normtimer og estimeret lønbudget" og registreringer der skal godkendes. De skal bytte plads. så "Normtimer og estimeret lønbudget" er nederst på siden.
+
+[] Når man har godkendt en sygemelding, så skal den automatisk sendes ud til de medarbejdere der kan tage vagten. Man skal ikke ind i "Ledige vagter og bytte", for så at frigive vagten. Vagten bliver frigivet med det samme, man har godkendt sygdommen.
+
+[] Hvorfor er pop-up boksen grøn efter man har frigivet en vagt, når der står at ingen ledige kolleger kan tage vagten. Det er virkelig misledende. "Akut sygevagt frigivet Vagten er nu synlig som "Ledig grundet Sygdom". Ingen ledige kolleger opfylder alle vagtens kompetence- og arbejdstidsregler i øjeblikket." Boksen skal være rød i stedet for.
+
+[] Inde under notifikationsklokken, der skal vi have en knap såsom: "Marker alt som læst". Det må også gerne være noget lignende. Men det er irriterende, at man skal trykke ind på hver enkelte notifikation hver gang man får en ny notifikation.
+
+[] Der står under Vagtplanlægger, at vagtplanen for december er udgivet. Dog så er der kun vagter for den færste uge i december. Du skal lige udføre december måned ift. vagter.
