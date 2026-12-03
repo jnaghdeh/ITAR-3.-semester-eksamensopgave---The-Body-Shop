@@ -652,6 +652,16 @@ export interface PushSubscriptionCreate {
   auth_key: string;
 }
 
+export interface TestPushResponse {
+  delivered_count: number;
+  failed_count: number;
+  removed_expired_count: number;
+  web_push_enabled: boolean;
+  subscription_count: number;
+  detail_da: string;
+  errors_da: string[];
+}
+
 export type WebSocketEventName =
   | "chat.message"
   | "chat.read"

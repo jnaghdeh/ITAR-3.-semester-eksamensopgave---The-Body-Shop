@@ -6,7 +6,8 @@ elapsed durations (rest gaps, gross/net shift hours across 23h/25h DST transitio
 computed in exact UTC elapsed seconds and exact rational arithmetic (`fractions.Fraction`).
 
 Implements the 5 statutory Danish labour-law rules:
-1. `REST_11H`: >= 660 minutes between consecutive non-sick shifts across midnight/DST.
+1. `REST_11H`: >= 660 minutes daily rest between distinct local workdays across midnight/DST
+   (non-overlapping shifts on the same local workday are treated as one workday).
 2. `WEEKLY_DAY_OFF`: <= 6 consecutive local working dates in any 7-day sliding window.
 3. `MAX_48H_AVG`: rolling 17-week (119 local calendar days) average <= 48.00 net hours/week
    (fixed /17 divisor, unpaid breaks excluded, closed linked `time_entries` replace planned
@@ -237,11 +238,18 @@ def check_rest_11h_for_shift(
     employees: Mapping[UUID, RuleEmployeeInput],
     store_timezone: str = DEFAULT_STORE_TIMEZONE,
 ) -> list[ComplianceWarningData]:
-    """Check 11-hour rest (`>= 660` min) immediately before and after `candidate`."""
+    """Check 11-hour daily rest (`>= 660` min) between distinct local workdays.
+
+    Non-overlapping shifts on the same `Europe/Copenhagen` local workday (e.g.
+    `10:00-14:30` + `14:30-19:00` or same-day split shifts) are treated as part of
+    the same workday rather than triggering a false `0,0`h `REST_11H` block, while
+    actual overlaps remain strictly blocked by `SHIFT_CONFLICT` (`can_override=False`).
+    """
     if candidate.employee_id is None or candidate.is_sick_reported:
         return []
 
     tz = ZoneInfo(store_timezone)
+    cand_date = resolve_shift_local_date(candidate, tz)
     cand_start = _to_utc(candidate.starts_at, tz)
     cand_end = _to_utc(candidate.ends_at, tz)
 
@@ -252,6 +260,8 @@ def check_rest_11h_for_shift(
         if _same_shift(candidate, other):
             continue
         if other.employee_id != candidate.employee_id or other.is_sick_reported:
+            continue
+        if resolve_shift_local_date(other, tz) == cand_date:
             continue
         other_start = _to_utc(other.starts_at, tz)
         other_end = _to_utc(other.ends_at, tz)
@@ -303,7 +313,7 @@ def check_rest_11h_for_schedule(
     employees: Mapping[UUID, RuleEmployeeInput],
     store_timezone: str = DEFAULT_STORE_TIMEZONE,
 ) -> list[ComplianceWarningData]:
-    """Check 11-hour rest across all employees present in `schedule_shifts`."""
+    """Check 11-hour daily rest across distinct local workdays for all scheduled staff."""
     tz = ZoneInfo(store_timezone)
     schedule_ids = {s.id for s in schedule_shifts if s.id is not None}
     schedule_objs = {id(s) for s in schedule_shifts}
@@ -313,22 +323,26 @@ def check_rest_11h_for_schedule(
         if s.employee_id is not None and not s.is_sick_reported
     }
 
-    by_emp: dict[UUID, list[RuleShiftInput]] = defaultdict(list)
+    by_emp_day: dict[UUID, dict[date, list[RuleShiftInput]]] = defaultdict(
+        lambda: defaultdict(list)
+    )
     for shift in all_shifts:
         if shift.employee_id in target_employees and not shift.is_sick_reported:
-            by_emp[shift.employee_id].append(shift)
+            day = resolve_shift_local_date(shift, tz)
+            by_emp_day[shift.employee_id][day].append(shift)
 
     min_rest_seconds = MIN_REST_MINUTES * 60
     warnings: list[ComplianceWarningData] = []
 
-    for emp_id, emp_shifts in by_emp.items():
-        ordered = sorted(
-            emp_shifts,
-            key=lambda s: (_to_utc(s.starts_at, tz), _to_utc(s.ends_at, tz)),
-        )
-        for idx in range(len(ordered) - 1):
-            prev_shift = ordered[idx]
-            next_shift = ordered[idx + 1]
+    for emp_id, shifts_by_day in by_emp_day.items():
+        ordered_days = sorted(shifts_by_day.keys())
+        for idx in range(len(ordered_days) - 1):
+            prev_day_shifts = shifts_by_day[ordered_days[idx]]
+            next_day_shifts = shifts_by_day[ordered_days[idx + 1]]
+
+            prev_shift = max(prev_day_shifts, key=lambda s: _to_utc(s.ends_at, tz))
+            next_shift = min(next_day_shifts, key=lambda s: _to_utc(s.starts_at, tz))
+
             in_schedule = (
                 (prev_shift.id in schedule_ids)
                 or (next_shift.id in schedule_ids)

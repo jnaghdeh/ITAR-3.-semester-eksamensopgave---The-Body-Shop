@@ -79,6 +79,7 @@ import type {
   SwapRequestCreate,
   SwapRequestRead,
   TeamAbsenceCalendarResponse,
+  TestPushResponse,
   TimeControlPeriodResponse,
   TimeEntryApproveRequest,
   TimeEntryRead,
@@ -555,6 +556,10 @@ export function registerPushSubscription(
     "/notifications/push-subscriptions",
     payload
   );
+}
+
+export function sendTestPushNotification(): Promise<TestPushResponse> {
+  return apiPost<TestPushResponse>("/notifications/test-push");
 }
 
 // =============================================================================

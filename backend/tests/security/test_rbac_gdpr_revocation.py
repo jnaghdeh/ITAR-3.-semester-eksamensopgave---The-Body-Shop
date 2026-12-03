@@ -142,6 +142,7 @@ async def test_complete_401_unauthorized_matrix_and_public_endpoints(
         ("PUT", "/api/v1/notifications/preferences", {}),
         ("GET", "/api/v1/notifications/vapid-public-key", None),
         ("POST", "/api/v1/notifications/push-subscriptions", {}),
+        ("POST", "/api/v1/notifications/test-push", None),
         ("GET", "/api/v1/time-entries?period=2026-12", None),
         ("POST", "/api/v1/time-entries/clock-in", {}),
         ("POST", f"/api/v1/time-entries/{fake_id}/clock-out", {}),

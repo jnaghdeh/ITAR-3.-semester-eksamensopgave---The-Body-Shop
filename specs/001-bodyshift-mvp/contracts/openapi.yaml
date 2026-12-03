@@ -1516,6 +1516,34 @@ components:
         auth_key:
           type: string
 
+    TestPushResponse:
+      type: object
+      required:
+        - delivered_count
+        - failed_count
+        - removed_expired_count
+        - web_push_enabled
+        - subscription_count
+        - detail_da
+        - errors_da
+      properties:
+        delivered_count:
+          type: integer
+        failed_count:
+          type: integer
+        removed_expired_count:
+          type: integer
+        web_push_enabled:
+          type: boolean
+        subscription_count:
+          type: integer
+        detail_da:
+          type: string
+        errors_da:
+          type: array
+          items:
+            type: string
+
     ChecklistTemplateItemInput:
       type: object
       required: [item_text_da, sort_order]
@@ -3503,6 +3531,20 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/PushSubscriptionCreate'
+        '401':
+          $ref: '#/components/responses/Unauthorized401'
+
+  /notifications/test-push:
+    post:
+      tags: [notifications]
+      summary: Send a diagnostic W3C Web Push test notification to caller's registered devices
+      responses:
+        '200':
+          description: Diagnostic test push delivery outcome
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TestPushResponse'
         '401':
           $ref: '#/components/responses/Unauthorized401'
 

@@ -24,6 +24,7 @@ import {
   Palette,
   RefreshCw,
   Save,
+  Send,
   Smartphone,
   Store,
   Sun,
@@ -34,6 +35,7 @@ import {
   fetchStoreSettings,
   fetchVapidPublicKey,
   registerPushSubscription,
+  sendTestPushNotification,
   updateNotificationPreferences,
   updateStoreSettings,
 } from "../api/client";
@@ -102,6 +104,48 @@ function isWebPushSupported(): boolean {
   );
 }
 
+function isIosNonStandaloneBrowser(): boolean {
+  if (typeof window === "undefined" || typeof navigator === "undefined") {
+    return false;
+  }
+  const ua = navigator.userAgent || "";
+  const isIos =
+    /iPad|iPhone|iPod/.test(ua) ||
+    (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+  if (!isIos) {
+    return false;
+  }
+  const navWithStandalone = navigator as Navigator & { standalone?: boolean };
+  const isStandalone =
+    navWithStandalone.standalone === true ||
+    window.matchMedia?.("(display-mode: standalone)")?.matches === true;
+  return !isStandalone;
+}
+
+function describePushClientErrorDa(err: unknown): string {
+  if (err instanceof ApiError) {
+    return err.detail;
+  }
+  if (err instanceof DOMException) {
+    if (err.name === "NotAllowedError") {
+      return "Tilladelse til notifikationer blev afvist af browseren. Aktivér notifikationer for BodyShift i din enheds indstillinger og prøv igen.";
+    }
+    if (err.name === "InvalidStateError") {
+      return "Et gammelt push-abonnement blokerede tilmeldingen. Prøv at klikke på 'Tilmeld denne enhed til push' igen.";
+    }
+    if (err.name === "AbortError") {
+      return "Browserens push-tjeneste afbrød tilmeldingen. Tjek at siden kører over HTTPS og har internetforbindelse.";
+    }
+    if (err.message) {
+      return `Kunne ikke aktivere enhedsnotifikationer (${err.name}: ${err.message}).`;
+    }
+  }
+  if (err instanceof Error && err.message) {
+    return `Kunne ikke aktivere enhedsnotifikationer: ${err.message}`;
+  }
+  return "Kunne ikke aktivere enhedsnotifikationer på denne enhed (kræver HTTPS eller localhost). Inde i appen virker alle notifikationer stadig.";
+}
+
 export function IndstillingerPage() {
   const { isManager } = useAuth();
 
@@ -118,7 +162,12 @@ export function IndstillingerPage() {
   const [prefsError, setPrefsError] = useState<string | null>(null);
   const [prefsSuccess, setPrefsSuccess] = useState<string | null>(null);
   const [pushStatusDa, setPushStatusDa] = useState<string | null>(null);
+  const [pushStatusVariant, setPushStatusVariant] = useState<
+    "info" | "success" | "error"
+  >("info");
+  const [pushErrorDetails, setPushErrorDetails] = useState<string[]>([]);
   const [subscribingPush, setSubscribingPush] = useState(false);
+  const [sendingTestPush, setSendingTestPush] = useState(false);
 
   // Store Settings (US-04, T044)
   const [settings, setSettings] = useState<StoreSettingsRead | null>(null);
@@ -245,17 +294,37 @@ export function IndstillingerPage() {
     }
   };
 
-  const subscribeDeviceToWebPush = async (): Promise<boolean> => {
-    if (!isWebPushSupported()) {
+  const subscribeDeviceToWebPush = async (
+    options?: { ensurePreferenceEnabled?: boolean }
+  ): Promise<boolean> => {
+    setPushErrorDetails([]);
+
+    if (typeof window !== "undefined" && window.isSecureContext === false) {
+      setPushStatusVariant("error");
       setPushStatusDa(
-        "Denne browser understøtter ikke enhedsnotifikationer (W3C Web Push). Du modtager stadig alle notifikationer i appens notifikationsklokke."
+        "Enhedsnotifikationer kræver en sikker HTTPS-forbindelse (eller localhost). Åbn BodyShift over HTTPS på din telefon og prøv igen."
       );
       return false;
     }
 
+    if (!isWebPushSupported()) {
+      setPushStatusVariant("error");
+      if (isIosNonStandaloneBrowser()) {
+        setPushStatusDa(
+          "På iPhone/iPad kræver push-notifikationer, at du først installerer BodyShift på hjemmeskærmen (Del → Føj til hjemmeskærm) og åbner appen derfra over HTTPS."
+        );
+      } else {
+        setPushStatusDa(
+          "Denne browser understøtter ikke enhedsnotifikationer (W3C Web Push). Du modtager stadig alle notifikationer i appens notifikationsklokke."
+        );
+      }
+      return false;
+    }
+
     if (window.Notification.permission === "denied") {
+      setPushStatusVariant("error");
       setPushStatusDa(
-        "Enhedsnotifikationer er blokeret i din browser. Tillad notifikationer i browserens indstillinger for at aktivere pop-ups – dine beskeder gemmes fortsat i appen."
+        "Enhedsnotifikationer er blokeret i din browser. Tillad notifikationer i browserens/telefonens indstillinger for at aktivere pop-ups – dine beskeder gemmes fortsat i appen."
       );
       return false;
     }
@@ -271,27 +340,62 @@ export function IndstillingerPage() {
           : await window.Notification.requestPermission();
 
       if (permission !== "granted") {
+        setPushStatusVariant("error");
         setPushStatusDa(
           "Tilladelse til enhedsnotifikationer blev ikke givet. Du modtager stadig alle beskeder inde i BodyShift."
         );
         return false;
       }
 
+      const existingReg = await navigator.serviceWorker.getRegistration("/");
+      if (!existingReg) {
+        await navigator.serviceWorker.register("/sw.js");
+      }
       const registration = await navigator.serviceWorker.ready;
-      const existing = await registration.pushManager.getSubscription();
-      let subscription = existing;
+
+      const { vapid_public_key } = await fetchVapidPublicKey();
+      const applicationServerKey = base64UrlToUint8Array(vapid_public_key);
+
+      let subscription = await registration.pushManager.getSubscription();
+      let renewedStaleSubscription = false;
+
+      if (subscription) {
+        const existingKey = arrayBufferToBase64Url(
+          subscription.options?.applicationServerKey ?? null
+        );
+        if (!existingKey || existingKey !== vapid_public_key) {
+          await subscription.unsubscribe();
+          subscription = null;
+          renewedStaleSubscription = true;
+        }
+      }
 
       if (!subscription) {
-        const { vapid_public_key } = await fetchVapidPublicKey();
-        subscription = await registration.pushManager.subscribe({
-          userVisibleOnly: true,
-          applicationServerKey: base64UrlToUint8Array(vapid_public_key),
-        });
+        try {
+          subscription = await registration.pushManager.subscribe({
+            userVisibleOnly: true,
+            applicationServerKey,
+          });
+        } catch (subErr) {
+          // If browser still holds a subscription tied to an older VAPID key, unsubscribe and retry once.
+          const stale = await registration.pushManager.getSubscription();
+          if (stale) {
+            await stale.unsubscribe();
+            renewedStaleSubscription = true;
+            subscription = await registration.pushManager.subscribe({
+              userVisibleOnly: true,
+              applicationServerKey,
+            });
+          } else {
+            throw subErr;
+          }
+        }
       }
 
       const p256dh = arrayBufferToBase64Url(subscription.getKey("p256dh"));
       const auth = arrayBufferToBase64Url(subscription.getKey("auth"));
       if (!subscription.endpoint || !p256dh || !auth) {
+        setPushStatusVariant("error");
         setPushStatusDa(
           "Browseren returnerede et ufuldstændigt push-abonnement. Prøv igen på HTTPS eller localhost."
         );
@@ -304,19 +408,62 @@ export function IndstillingerPage() {
         auth_key: auth,
       });
 
+      if (
+        options?.ensurePreferenceEnabled &&
+        notifPrefs &&
+        !notifPrefs.web_push_enabled
+      ) {
+        try {
+          const updatedPrefs = await updateNotificationPreferences({
+            web_push_enabled: true,
+          });
+          setNotifPrefs(updatedPrefs);
+        } catch {
+          // Subscription is already stored; user can still toggle manually if needed.
+        }
+      }
+
+      setPushStatusVariant("success");
       setPushStatusDa(
-        "Denne enhed er tilmeldt enhedsnotifikationer (W3C Web Push)."
+        renewedStaleSubscription
+          ? "Enhedens forældede push-abonnement blev fornyet med serverens aktuelle VAPID-nøgle. Tryk på 'Send test-notifikation' for at bekræfte."
+          : "Denne enhed er tilmeldt enhedsnotifikationer (W3C Web Push). Tryk på 'Send test-notifikation' for at teste på din telefon."
       );
       return true;
     } catch (err) {
-      setPushStatusDa(
-        err instanceof ApiError
-          ? err.detail
-          : "Kunne ikke aktivere enhedsnotifikationer på denne enhed (kræver HTTPS eller localhost). Inde i appen virker alle notifikationer stadig."
-      );
+      setPushStatusVariant("error");
+      setPushStatusDa(describePushClientErrorDa(err));
       return false;
     } finally {
       setSubscribingPush(false);
+    }
+  };
+
+  const handleSendTestPush = async () => {
+    setSendingTestPush(true);
+    setPushStatusDa(null);
+    setPushErrorDetails([]);
+    setPrefsError(null);
+
+    try {
+      const result = await sendTestPushNotification();
+      if (result.delivered_count > 0 && result.failed_count === 0) {
+        setPushStatusVariant("success");
+        setPushStatusDa(result.detail_da);
+      } else {
+        setPushStatusVariant("error");
+        setPushStatusDa(result.detail_da);
+        setPushErrorDetails(result.errors_da);
+      }
+    } catch (err) {
+      setPushStatusVariant("error");
+      setPushStatusDa(
+        err instanceof ApiError
+          ? err.detail
+          : "Kunne ikke sende test-notifikation. Prøv igen om et øjeblik."
+      );
+    } finally {
+      setSendingTestPush(false);
     }
   };
 
@@ -333,7 +480,10 @@ export function IndstillingerPage() {
       { web_push_enabled: true },
       "Enhedsnotifikationer er aktiveret på din profil."
     );
-    await subscribeDeviceToWebPush();
+    const subscribed = await subscribeDeviceToWebPush();
+    if (!subscribed) {
+      setPrefsSuccess(null);
+    }
   };
 
   const updateHourRow = (
@@ -530,17 +680,32 @@ export function IndstillingerPage() {
             </div>
           </div>
 
-          <button
-            type="button"
-            disabled={subscribingPush || prefsLoading}
-            onClick={() => void subscribeDeviceToWebPush()}
-            className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl border border-brand-200 bg-brand-50 px-3.5 py-2 text-xs font-semibold text-brand-900 transition hover:bg-brand-100 disabled:opacity-60 sm:text-sm"
-          >
-            <Smartphone className="h-4 w-4" aria-hidden={true} />
-            {subscribingPush
-              ? "Aktiverer enhed…"
-              : "Tilmeld denne enhed til push"}
-          </button>
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              disabled={subscribingPush || sendingTestPush || prefsLoading}
+              onClick={() =>
+                void subscribeDeviceToWebPush({ ensurePreferenceEnabled: true })
+              }
+              className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl border border-brand-200 bg-brand-50 px-3.5 py-2 text-xs font-semibold text-brand-900 transition hover:bg-brand-100 disabled:opacity-60 sm:text-sm"
+            >
+              <Smartphone className="h-4 w-4" aria-hidden={true} />
+              {subscribingPush
+                ? "Aktiverer enhed…"
+                : "Tilmeld denne enhed til push"}
+            </button>
+            <button
+              type="button"
+              disabled={sendingTestPush || subscribingPush || prefsLoading}
+              onClick={() => void handleSendTestPush()}
+              className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl border border-stone-300 bg-white px-3.5 py-2 text-xs font-semibold text-stone-800 transition hover:bg-stone-100 disabled:opacity-60 sm:text-sm"
+            >
+              <Send className="h-4 w-4" aria-hidden={true} />
+              {sendingTestPush
+                ? "Sender test…"
+                : "Send test-notifikation"}
+            </button>
+          </div>
         </div>
 
         {prefsSuccess && (
@@ -558,14 +723,42 @@ export function IndstillingerPage() {
 
         {pushStatusDa && (
           <div
-            role="status"
-            className="mt-3 flex items-start gap-2 rounded-xl border border-sky-200 bg-sky-50 px-3.5 py-2.5 text-xs text-sky-950 sm:text-sm"
+            role={pushStatusVariant === "error" ? "alert" : "status"}
+            className={[
+              "mt-3 flex items-start gap-2 rounded-xl border px-3.5 py-2.5 text-xs sm:text-sm",
+              pushStatusVariant === "error"
+                ? "border-red-200 bg-red-50 text-red-900"
+                : pushStatusVariant === "success"
+                  ? "border-emerald-200 bg-emerald-50 text-emerald-950"
+                  : "border-sky-200 bg-sky-50 text-sky-950",
+            ].join(" ")}
           >
-            <Smartphone
-              className="mt-0.5 h-4 w-4 shrink-0 text-sky-700"
-              aria-hidden={true}
-            />
-            <span>{pushStatusDa}</span>
+            {pushStatusVariant === "error" ? (
+              <AlertCircle
+                className="mt-0.5 h-4 w-4 shrink-0 text-red-700"
+                aria-hidden={true}
+              />
+            ) : pushStatusVariant === "success" ? (
+              <CheckCircle2
+                className="mt-0.5 h-4 w-4 shrink-0 text-emerald-700"
+                aria-hidden={true}
+              />
+            ) : (
+              <Smartphone
+                className="mt-0.5 h-4 w-4 shrink-0 text-sky-700"
+                aria-hidden={true}
+              />
+            )}
+            <div className="min-w-0 space-y-1">
+              <p>{pushStatusDa}</p>
+              {pushErrorDetails.length > 0 && (
+                <ul className="list-disc space-y-0.5 pl-4 text-xs">
+                  {pushErrorDetails.map((detail, idx) => (
+                    <li key={idx}>{detail}</li>
+                  ))}
+                </ul>
+              )}
+            </div>
           </div>
         )}
 

@@ -1473,3 +1473,94 @@ async def test_us16_quiet_mode_web_push_suppression_critical_bypass_and_404_410_
         with db_schema.uow_factory() as uow:
             remaining = uow.notifications.list_push_subscriptions(freja_id)
         assert [sub.endpoint for sub in remaining] == [ep_ok]
+
+
+@pytest.mark.asyncio
+async def test_t170_test_push_endpoint_diagnostics_vapid_subject_and_cleanup(
+    async_client: httpx.AsyncClient,
+    employee_client: httpx.AsyncClient,
+    db_schema: DbHandle,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """T170: POST /notifications/test-push uses valid mailto: VAPID subject & reports errors."""
+    freja_id = _lookup_employee_id(db_schema, DEMO_EMAILS["freja"])
+
+    # 1. Unauthenticated caller is denied with 401
+    unauth = await async_client.post("/api/v1/notifications/test-push")
+    assert unauth.status_code == 401
+
+    # 2. Caller with zero registered push subscriptions receives clear Danish guidance
+    empty_res = await employee_client.post("/api/v1/notifications/test-push")
+    assert empty_res.status_code == 200, empty_res.text
+    empty_body = empty_res.json()
+    assert empty_body["subscription_count"] == 0
+    assert empty_body["delivered_count"] == 0
+    assert empty_body["failed_count"] == 0
+    assert "Tilmeld denne enhed" in empty_body["detail_da"]
+
+    # 3. Register two subscriptions and mock pywebpush.webpush
+    push_calls: list[dict[str, Any]] = []
+    failing_status: dict[str, int] = {}
+
+    def _fake_webpush(**kwargs: Any) -> SimpleNamespace:
+        endpoint = kwargs["subscription_info"]["endpoint"]
+        push_calls.append(kwargs)
+        if endpoint in failing_status:
+            code = failing_status[endpoint]
+            raise WebPushException(
+                f"Push error {code}",
+                response=SimpleNamespace(
+                    status_code=code,
+                    text="BadJwtToken" if code == 400 else "",
+                ),
+            )
+        return SimpleNamespace(status_code=201)
+
+    monkeypatch.setattr(pywebpush, "webpush", _fake_webpush)
+
+    ep_phone = "https://web.push.apple.com/test-phone-1"
+    ep_stale = "https://fcm.googleapis.com/fcm/send/test-stale-410"
+    for ep in (ep_phone, ep_stale):
+        reg = await employee_client.post(
+            "/api/v1/notifications/push-subscriptions",
+            json={
+                "endpoint": ep,
+                "p256dh_key": "BNcRdreALRFXTkOOUHK1EtK2wtaz5Ry4YfYCA_0QTpQ",
+                "auth_key": "tBHItJI5svbpez7KI4CCXg",
+            },
+        )
+        assert reg.status_code == 201, reg.text
+
+    # 3a. Successful delivery verifies non-.local mailto: VAPID subject & high Urgency header
+    ok_res = await employee_client.post("/api/v1/notifications/test-push")
+    assert ok_res.status_code == 200, ok_res.text
+    ok_body = ok_res.json()
+    assert ok_body["subscription_count"] == 2
+    assert ok_body["delivered_count"] == 2
+    assert ok_body["failed_count"] == 0
+    assert ok_body["errors_da"] == []
+    assert len(push_calls) == 2
+    for call in push_calls:
+        sub_claim = call["vapid_claims"]["sub"]
+        assert sub_claim.startswith("mailto:")
+        assert not sub_claim.endswith(".local")
+        assert call["headers"]["Urgency"] == "high"
+
+    # 3b. Partial failure: 403 VAPID mismatch + 410 expired -> Danish diagnostics & removes 410
+    failing_status[ep_phone] = 403
+    failing_status[ep_stale] = 410
+    push_calls.clear()
+
+    fail_res = await employee_client.post("/api/v1/notifications/test-push")
+    assert fail_res.status_code == 200, fail_res.text
+    fail_body = fail_res.json()
+    assert fail_body["delivered_count"] == 0
+    assert fail_body["failed_count"] == 2
+    assert fail_body["removed_expired_count"] == 1
+    assert len(fail_body["errors_da"]) == 2
+    assert any("VAPID" in err for err in fail_body["errors_da"])
+    assert any("410" in err for err in fail_body["errors_da"])
+
+    with db_schema.uow_factory() as uow:
+        remaining = uow.notifications.list_push_subscriptions(freja_id)
+    assert [sub.endpoint for sub in remaining] == [ep_phone]

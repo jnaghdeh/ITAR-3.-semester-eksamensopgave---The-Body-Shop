@@ -52,6 +52,7 @@ from bodyshift.business.services.session_service import (
 from bodyshift.business.services.store_settings_service import (
     StoreSettingsService,
     generate_vapid_keypair,
+    normalize_vapid_subject,
     validate_vapid_keypair,
 )
 from bodyshift.config import Settings
@@ -614,6 +615,27 @@ class TestCoreServices:
         gen_pub1, gen_priv1 = svc_auto.ensure_vapid_keys()
         gen_pub2, gen_priv2 = svc_auto.ensure_vapid_keys()
         assert (gen_pub1, gen_priv1) == (gen_pub2, gen_priv2)
+
+    def test_vapid_subject_normalization_rejects_local_tld_for_mobile_push(self) -> None:
+        assert normalize_vapid_subject("mailto:drift@bodyshift.dk") == "mailto:drift@bodyshift.dk"
+        assert (
+            normalize_vapid_subject("https://bodyshift.example.com")
+            == "https://bodyshift.example.com"
+        )
+        # Apple APNs & Google FCM reject `.local` domains in VAPID JWT sub claims
+        assert (
+            normalize_vapid_subject("mailto:admin@bodyshift.local")
+            == "mailto:drift@bodyshift.dk"
+        )
+        assert normalize_vapid_subject("https://localhost:8080") == "mailto:drift@bodyshift.dk"
+        assert normalize_vapid_subject("") == "mailto:drift@bodyshift.dk"
+
+        uow = FakeUoW()
+        svc_local = StoreSettingsService(
+            lambda: uow,  # type: ignore[arg-type]
+            vapid_subject="mailto:admin@bodyshift.local",
+        )
+        assert svc_local.vapid_subject == "mailto:drift@bodyshift.dk"
 
     def test_store_settings_validation_bounds_and_finite_checks(self) -> None:
         uow = FakeUoW()

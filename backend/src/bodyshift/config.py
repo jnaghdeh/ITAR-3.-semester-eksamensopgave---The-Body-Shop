@@ -12,7 +12,7 @@ from functools import lru_cache
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 DEFAULT_SESSION_COOKIE_NAME = "bodyshift_session"
-DEFAULT_VAPID_SUBJECT = "mailto:admin@bodyshift.local"
+DEFAULT_VAPID_SUBJECT = "mailto:drift@bodyshift.dk"
 DEFAULT_STORE_TIMEZONE = "Europe/Copenhagen"
 
 

@@ -124,7 +124,7 @@ class TestConfig:
         assert settings.session_ttl_days == 7
         assert settings.vapid_public_key == ""
         assert settings.vapid_private_key == ""
-        assert settings.vapid_subject == "mailto:admin@bodyshift.local"
+        assert settings.vapid_subject == "mailto:drift@bodyshift.dk"
         assert settings.seed_dev_password == ""
         assert settings.store_timezone == "Europe/Copenhagen"
 

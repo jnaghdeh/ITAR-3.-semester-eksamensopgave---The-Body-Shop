@@ -205,6 +205,115 @@ def test_rest_11h_for_schedule_detects_cross_schedule_boundary() -> None:
     assert warnings[0].rule_code == RULE_REST_11H
 
 
+def test_rest_11h_allows_same_day_back_to_back_and_split_shifts_while_enforcing_cross_day() -> None:
+    """T171: Same-day non-overlapping shifts share one workday; cross-day <11h still blocks."""
+    laura = _emp(name="Laura Bjerre")
+    employees = {laura.id: laura}
+    dec3 = date(2026, 12, 3)
+    dec4 = date(2026, 12, 4)
+    dec5 = date(2026, 12, 5)
+
+    # 1. Exact user scenario: Laura works 14:30-19:00 and takes 10:00-14:30 on same day (04/12)
+    morning_shift = _shift(laura.id, dec4, (10, 0), (14, 30), break_minutes=0)
+    afternoon_shift = _shift(laura.id, dec4, (14, 30), (19, 0), break_minutes=0)
+
+    assert (
+        check_rest_11h_for_shift(
+            candidate=morning_shift,
+            other_shifts=[afternoon_shift],
+            employees=employees,
+        )
+        == []
+    )
+    assert (
+        check_rest_11h_for_shift(
+            candidate=afternoon_shift,
+            other_shifts=[morning_shift],
+            employees=employees,
+        )
+        == []
+    )
+    assert (
+        check_rest_11h_for_schedule(
+            schedule_shifts=[morning_shift, afternoon_shift],
+            all_shifts=[morning_shift, afternoon_shift],
+            employees=employees,
+        )
+        == []
+    )
+
+    # 2. Same-day split shift (09:30-12:30 and 15:00-19:00) also passes REST_11H
+    early_split = _shift(laura.id, dec4, (9, 30), (12, 30), break_minutes=0)
+    late_split = _shift(laura.id, dec4, (15, 0), (19, 0), break_minutes=0)
+    assert (
+        check_rest_11h_for_shift(
+            candidate=early_split,
+            other_shifts=[late_split],
+            employees=employees,
+        )
+        == []
+    )
+    assert (
+        check_rest_11h_for_schedule(
+            schedule_shifts=[early_split, late_split],
+            all_shifts=[early_split, late_split],
+            employees=employees,
+        )
+        == []
+    )
+
+    # 3. Cross-day rest BEFORE (03/12 ending 23:30 -> 04/12 starting 10:00 = 10h30m) STILL FAILS
+    late_prev_day = _shift(laura.id, dec3, (15, 0), (23, 30), break_minutes=30)
+    prev_day_warn = check_rest_11h_for_shift(
+        candidate=morning_shift,
+        other_shifts=[late_prev_day, afternoon_shift],
+        employees=employees,
+    )
+    assert len(prev_day_warn) == 1
+    assert prev_day_warn[0].rule_code == RULE_REST_11H
+    assert prev_day_warn[0].local_date == dec4
+
+    sched_prev_warn = check_rest_11h_for_schedule(
+        schedule_shifts=[morning_shift, afternoon_shift],
+        all_shifts=[late_prev_day, morning_shift, afternoon_shift],
+        employees=employees,
+    )
+    assert len(sched_prev_warn) == 1
+    assert sched_prev_warn[0].rule_code == RULE_REST_11H
+
+    # 4. Cross-day rest AFTER (04/12 ending 21:30 -> 05/12 starting 08:00 = 10h30m) STILL FAILS
+    late_dec4 = _shift(laura.id, dec4, (14, 30), (21, 30), break_minutes=30)
+    early_dec5 = _shift(laura.id, dec5, (8, 0), (14, 0), break_minutes=30)
+    next_day_warn = check_rest_11h_for_shift(
+        candidate=late_dec4,
+        other_shifts=[morning_shift, early_dec5],
+        employees=employees,
+    )
+    assert len(next_day_warn) == 1
+    assert next_day_warn[0].rule_code == RULE_REST_11H
+    assert next_day_warn[0].local_date == dec5
+
+    sched_next_warn = check_rest_11h_for_schedule(
+        schedule_shifts=[morning_shift, late_dec4, early_dec5],
+        all_shifts=[morning_shift, late_dec4, early_dec5],
+        employees=employees,
+    )
+    assert len(sched_next_warn) == 1
+    assert sched_next_warn[0].rule_code == RULE_REST_11H
+
+    # 5. Actual same-day overlap (10:00-15:00 vs 14:30-19:00) stays blocked by SHIFT_CONFLICT
+    overlapping_morning = _shift(laura.id, dec4, (10, 0), (15, 0), break_minutes=0)
+    overlap_warnings = check_shift_conflicts_for_shift(
+        candidate=overlapping_morning,
+        other_shifts=[afternoon_shift],
+        unavailability=[],
+        employees=employees,
+    )
+    assert len(overlap_warnings) == 1
+    assert overlap_warnings[0].rule_code == RULE_SHIFT_CONFLICT
+    assert overlap_warnings[0].can_override is False
+
+
 # =============================================================================
 # Rule 2: WEEKLY_DAY_OFF (6 consecutive days pass vs. 7 fail)
 # =============================================================================

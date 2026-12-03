@@ -8,9 +8,11 @@ from __future__ import annotations
 import base64
 import binascii
 import hmac
+import logging
 from collections.abc import Sequence
 from decimal import Decimal
 from typing import Any
+from urllib.parse import urlparse
 
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric import ec
@@ -30,6 +32,44 @@ from bodyshift.data.records import (
 from bodyshift.data.uow import UnitOfWorkFactory
 
 _UNSET: Any = object()
+
+logger = logging.getLogger(__name__)
+
+DEFAULT_VAPID_SUBJECT = "mailto:drift@bodyshift.dk"
+_DISALLOWED_VAPID_TLDS = frozenset({"local", "localhost", "invalid", "internal"})
+
+
+def normalize_vapid_subject(raw: str | None) -> str:
+    """Ensure VAPID `sub` is a valid public-TLD `mailto:` or `https://` URI for APNs/FCM.
+
+    Apple Web Push (`web.push.apple.com`) and Google FCM reject `.local` domains in
+    `mailto:` VAPID claims with `400 BadJwtToken`. Any non-routable or malformed subject
+    falls back cleanly to `mailto:drift@bodyshift.dk`.
+    """
+    subject = (raw or "").strip()
+    if subject.startswith("mailto:"):
+        addr = subject.removeprefix("mailto:").strip()
+        if "@" in addr and not any(ch.isspace() for ch in addr):
+            local_part, _, host = addr.partition("@")
+            host_lower = host.lower().rstrip(".")
+            if local_part and "." in host_lower:
+                tld = host_lower.rsplit(".", 1)[-1]
+                if len(tld) >= 2 and tld not in _DISALLOWED_VAPID_TLDS:
+                    return f"mailto:{local_part}@{host_lower}"
+    elif subject.startswith("https://"):
+        parsed = urlparse(subject)
+        host_lower = (parsed.hostname or "").lower().rstrip(".")
+        if host_lower and "." in host_lower:
+            tld = host_lower.rsplit(".", 1)[-1]
+            if len(tld) >= 2 and tld not in _DISALLOWED_VAPID_TLDS:
+                return subject
+
+    logger.warning(
+        "VAPID_SUBJECT %r is not accepted by mobile push services (APNs/FCM); falling back to %s",
+        raw,
+        DEFAULT_VAPID_SUBJECT,
+    )
+    return DEFAULT_VAPID_SUBJECT
 
 MAX_SUPPLEMENT_DKK = Decimal("999999.99")
 MAX_WEEKLY_WAGE_BUDGET_DKK = Decimal("99999999.99")
@@ -164,12 +204,12 @@ class StoreSettingsService:
         *,
         vapid_public_key: str = "",
         vapid_private_key: str = "",
-        vapid_subject: str = "mailto:admin@bodyshift.local",
+        vapid_subject: str = DEFAULT_VAPID_SUBJECT,
     ) -> None:
         self._uow_factory = uow_factory
         self._env_vapid_public_key = vapid_public_key.strip()
         self._env_vapid_private_key = vapid_private_key.strip()
-        self._vapid_subject = vapid_subject.strip()
+        self._vapid_subject = normalize_vapid_subject(vapid_subject)
 
     @property
     def vapid_subject(self) -> str:

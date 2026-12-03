@@ -30,6 +30,7 @@ from bodyshift.presentation.schemas.notifications import (
     NotificationPreferencesUpdate,
     NotificationRead,
     PushSubscriptionCreate,
+    TestPushResponse,
     VapidPublicKeyResponse,
 )
 
@@ -170,6 +171,31 @@ def register_push_subscription(
         endpoint=saved.endpoint,
         p256dh_key=saved.p256dh_key,
         auth_key=saved.auth_key,
+    )
+
+
+@router.post(
+    "/test-push",
+    response_model=TestPushResponse,
+    summary="Send a diagnostic W3C Web Push test notification to caller's registered devices",
+    responses={
+        401: {"model": ErrorResponse, "description": "Unauthorized"},
+        403: {"model": ErrorResponse, "description": "Password change required"},
+    },
+)
+def send_test_push_notification(
+    current_user: AuthenticatedUser = Depends(require_active_password),
+    service: NotificationService = Depends(get_notification_service),
+) -> TestPushResponse:
+    result = service.send_test_push(current_user.id)
+    return TestPushResponse(
+        delivered_count=result.delivered_count,
+        failed_count=result.failed_count,
+        removed_expired_count=result.removed_expired_count,
+        web_push_enabled=result.web_push_enabled,
+        subscription_count=result.subscription_count,
+        detail_da=result.detail_da,
+        errors_da=list(result.errors_da),
     )
 
 

@@ -1988,3 +1988,117 @@ async def test_us13_one_click_release_targeted_notifications_ineligible_block_an
     assert updated_shift["open_status"] == "NONE"
     assert updated_shift["is_sick_reported"] is False
     assert final_detail["coverage_gaps"] == []
+
+
+@pytest.mark.asyncio
+async def test_t171_same_day_consecutive_shift_claim_allowed_without_false_rest_11h_block(
+    started_app: object,
+    manager_client: httpx.AsyncClient,
+    db_schema: DbHandle,
+    test_settings: Settings,
+) -> None:
+    """T171: Staff working 14:30-19:00 can claim non-overlapping 10:00-14:30 open shift same day."""
+    with db_schema.uow_factory() as uow:
+        shift_types = {st.code: str(st.id) for st in uow.store_settings.list_shift_types()}
+    jasmina_id = _lookup_employee_id(db_schema, DEMO_EMAILS["jasmina"])
+    maja_id = _lookup_employee_id(db_schema, DEMO_EMAILS["maja"])
+    freja_id = _lookup_employee_id(db_schema, DEMO_EMAILS["freja"])
+
+    # Pick a clean future open weekday with no Danish holidays
+    day = _next_open_weekday(min_days_ahead=90)
+
+    sched = (
+        await manager_client.post(
+            "/api/v1/schedules",
+            json={
+                "name": "T171 Samme-dags vagt test",
+                "start_date": day.isoformat(),
+                "end_date": day.isoformat(),
+            },
+        )
+    ).json()
+    sched_id = sched["id"]
+
+    # Maja (keyholder) opens & closes all day 10:00-19:00 (covers keyholder + 2nd floor staff)
+    assert (
+        await manager_client.post(
+            f"/api/v1/schedules/{sched_id}/shifts",
+            json={
+                "shift_type_id": shift_types["AABNEVAGT"],
+                "employee_id": str(maja_id),
+                "starts_at": _cph_iso(day, 10, 0),
+                "ends_at": _cph_iso(day, 19, 0),
+                "break_minutes": 30,
+            },
+        )
+    ).status_code == 201
+
+    # Freja works the afternoon shift 14:30-19:00
+    assert (
+        await manager_client.post(
+            f"/api/v1/schedules/{sched_id}/shifts",
+            json={
+                "shift_type_id": shift_types["LUKKEVAGT"],
+                "employee_id": str(freja_id),
+                "starts_at": _cph_iso(day, 14, 30),
+                "ends_at": _cph_iso(day, 19, 0),
+                "break_minutes": 0,
+            },
+        )
+    ).status_code == 201
+
+    # Jasmina works the morning shift 10:00-14:30 and puts it up as an open shift
+    morning_shift = (
+        await manager_client.post(
+            f"/api/v1/schedules/{sched_id}/shifts",
+            json={
+                "shift_type_id": shift_types["MELLEMVAGT"],
+                "employee_id": str(jasmina_id),
+                "starts_at": _cph_iso(day, 10, 0),
+                "ends_at": _cph_iso(day, 14, 30),
+                "break_minutes": 0,
+            },
+        )
+    ).json()
+
+    assert (await manager_client.post(f"/api/v1/schedules/{sched_id}/publish")).status_code == 200
+
+    # Jasmina releases 10:00-14:30 as LEDIG_VAGT
+    async with _make_client_for(
+        started_app, db_schema, test_settings, DEMO_EMAILS["jasmina"]
+    ) as jasmina_client:
+        open_res = await jasmina_client.post(
+            f"/api/v1/shifts/{morning_shift['id']}/post-open",
+        )
+        assert open_res.status_code == 200, open_res.text
+
+    # Freja (already working 14:30-19:00 same day) MUST be eligible & able to claim 10:00-14:30
+    async with _make_client_for(
+        started_app, db_schema, test_settings, DEMO_EMAILS["freja"]
+    ) as freja_client:
+        open_list = await freja_client.get("/api/v1/shifts/open")
+        assert open_list.status_code == 200
+        entry = next(
+            item for item in open_list.json() if item["shift"]["id"] == morning_shift["id"]
+        )
+        assert entry["is_eligible"] is True, entry["ineligible_reasons_da"]
+        assert entry["ineligible_reasons_da"] == []
+
+        claim_res = await freja_client.post(
+            "/api/v1/swap-requests",
+            json={
+                "request_type": "OPEN_SHIFT_CLAIM",
+                "source_shift_id": morning_shift["id"],
+                "note": "Jeg tager formiddagsvagten før min egen vagt kl. 14:30!",
+            },
+        )
+        assert claim_res.status_code == 201, claim_res.text
+        swap_id = claim_res.json()["id"]
+
+    # Manager approves -> succeeds without REST_11H block!
+    approve = await manager_client.post(
+        f"/api/v1/swap-requests/{swap_id}/manager-decision",
+        json={"decision": "GODKEND"},
+    )
+    assert approve.status_code == 200, approve.text
+    assert approve.json()["status"] == "GODKENDT"

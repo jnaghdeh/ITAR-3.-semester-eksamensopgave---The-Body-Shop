@@ -41,6 +41,7 @@ from bodyshift.business.models import (
     NotificationItem,
     NotificationPreferences,
     PushSubscriptionItem,
+    TestPushResult,
 )
 from bodyshift.data.db import (
     CheckViolationError,
@@ -141,6 +142,42 @@ def _extract_webpush_status_code(exc: WebPushException) -> int | None:
     response = getattr(exc, "response", None)
     status_code = getattr(response, "status_code", None)
     return int(status_code) if isinstance(status_code, int) else None
+
+
+def _extract_webpush_response_text(exc: WebPushException) -> str:
+    response = getattr(exc, "response", None)
+    text = getattr(response, "text", None)
+    if isinstance(text, str) and text.strip():
+        return text.strip()[:200]
+    return ""
+
+
+def _format_webpush_error_da(status_code: int | None, exc: Exception) -> str:
+    """Format an actionable Danish error message for mobile/browser Web Push diagnostics."""
+    if status_code in (404, 410):
+        return (
+            f"Et udløbet enhedsabonnement blev fjernet (HTTP {status_code}). "
+            "Klik på 'Tilmeld denne enhed til push' for at tilmelde enheden igen."
+        )
+    if status_code in (401, 403):
+        return (
+            f"Push-tjenesten afviste VAPID-signaturen (HTTP {status_code}) – typisk fordi "
+            "serverens push-nøgle er skiftet efter en nulstilling. Klik på "
+            "'Tilmeld denne enhed til push' for at forny abonnementet."
+        )
+    if status_code == 400:
+        detail = _extract_webpush_response_text(exc) if isinstance(exc, WebPushException) else ""
+        suffix = f" ({detail})" if detail else ""
+        return (
+            f"Push-tjenesten afviste forespørgslen (HTTP 400){suffix}. "
+            "Tjek at VAPID_SUBJECT er en gyldig mailto:-adresse, og prøv at tilmelde enheden igen."
+        )
+    if status_code is not None:
+        return f"Push-tjenesten returnerede en fejl (HTTP {status_code}). Prøv igen om et øjeblik."
+    return (
+        "Kunne ikke kontakte browserens push-tjeneste (netværks- eller forbindelsesfejl). "
+        "Tjek internetforbindelsen på serveren og prøv igen."
+    )
 
 
 class NotificationService:
@@ -262,6 +299,7 @@ class NotificationService:
         expired_endpoints: list[tuple[str, UUID]] = []
         for item, sub in deliveries:
             payload = _build_web_push_payload(item)
+            urgency = "high" if item.category in CRITICAL_PUSH_CATEGORIES else "normal"
             try:
                 pywebpush.webpush(
                     subscription_info={
@@ -274,17 +312,20 @@ class NotificationService:
                     data=payload,
                     vapid_private_key=private_key,
                     vapid_claims={"sub": vapid_subject},
+                    headers={"Urgency": urgency},
                     ttl=3600,
-                    timeout=5,
+                    timeout=10,
                 )
             except WebPushException as exc:
                 status_code = _extract_webpush_status_code(exc)
                 if status_code in (404, 410):
                     expired_endpoints.append((sub.endpoint, sub.employee_id))
                 else:
+                    resp_text = _extract_webpush_response_text(exc)
                     logger.warning(
-                        "Web Push delivery failed for endpoint (status=%s): %s",
+                        "Web Push delivery failed for endpoint (status=%s, body=%r): %s",
                         status_code,
+                        resp_text,
                         exc,
                     )
             except Exception:
@@ -530,3 +571,134 @@ class NotificationService:
             raise DatabaseUnavailableError() from exc
         except DataError as exc:
             raise BodyShiftError() from exc
+
+    def send_test_push(self, employee_id: UUID) -> TestPushResult:
+        """Send an immediate diagnostic W3C Web Push to caller's registered devices (T170)."""
+        if self._vapid_credentials_provider is None:
+            raise BodyShiftError("VAPID-nøgler er ikke konfigureret på serveren.")
+
+        try:
+            with self._uow_factory() as uow:
+                prefs = _to_preferences(uow.notifications.get_or_create_preferences(employee_id))
+                subs = uow.notifications.list_push_subscriptions(employee_id)
+        except ForeignKeyViolationError as exc:
+            raise NotFoundError("Medarbejderen blev ikke fundet.") from exc
+        except DataUnavailableError as exc:
+            raise DatabaseUnavailableError() from exc
+        except DataError as exc:
+            raise BodyShiftError() from exc
+
+        if not subs:
+            return TestPushResult(
+                delivered_count=0,
+                failed_count=0,
+                removed_expired_count=0,
+                web_push_enabled=prefs.web_push_enabled,
+                subscription_count=0,
+                detail_da=(
+                    "Ingen tilmeldte enheder fundet på din konto. "
+                    "Klik på 'Tilmeld denne enhed til push' først."
+                ),
+                errors_da=(),
+            )
+
+        _public_key, private_key, vapid_subject = self._vapid_credentials_provider()
+        payload = json.dumps(
+            {
+                "title": "Test-notifikation fra BodyShift",
+                "body": "Enhedsnotifikationer (Web Push) virker på denne enhed.",
+                "tag": "bodyshift-test-push",
+                "url": "/indstillinger",
+            },
+            ensure_ascii=False,
+        )
+
+        delivered_count = 0
+        failed_count = 0
+        errors: list[str] = []
+        expired_endpoints: list[str] = []
+
+        for sub in subs:
+            try:
+                pywebpush.webpush(
+                    subscription_info={
+                        "endpoint": sub.endpoint,
+                        "keys": {
+                            "p256dh": sub.p256dh_key,
+                            "auth": sub.auth_key,
+                        },
+                    },
+                    data=payload,
+                    vapid_private_key=private_key,
+                    vapid_claims={"sub": vapid_subject},
+                    headers={"Urgency": "high"},
+                    ttl=300,
+                    timeout=10,
+                )
+                delivered_count += 1
+            except WebPushException as exc:
+                failed_count += 1
+                status_code = _extract_webpush_status_code(exc)
+                resp_text = _extract_webpush_response_text(exc)
+                logger.warning(
+                    "Test Web Push failed for employee %s (status=%s, body=%r): %s",
+                    employee_id,
+                    status_code,
+                    resp_text,
+                    exc,
+                )
+                if status_code in (404, 410):
+                    expired_endpoints.append(sub.endpoint)
+                errors.append(_format_webpush_error_da(status_code, exc))
+            except Exception as exc:
+                failed_count += 1
+                logger.exception(
+                    "Unexpected error during test Web Push for employee %s",
+                    employee_id,
+                )
+                errors.append(_format_webpush_error_da(None, exc))
+
+        removed_expired_count = 0
+        if expired_endpoints:
+            try:
+                with self._uow_factory() as uow:
+                    for endpoint in expired_endpoints:
+                        if uow.notifications.delete_push_subscription_by_endpoint(
+                            endpoint,
+                            employee_id=employee_id,
+                        ):
+                            removed_expired_count += 1
+            except Exception:
+                logger.exception("Failed cleaning up expired push subscriptions after test push")
+
+        if delivered_count > 0 and failed_count == 0:
+            if not prefs.web_push_enabled:
+                detail_da = (
+                    f"Test-notifikation sendt til {delivered_count} enhed(er). "
+                    "Bemærk: 'Aktivér enhedsnotifikationer' er slået fra for almindelige beskeder."
+                )
+            else:
+                detail_da = (
+                    f"Test-notifikation sendt til {delivered_count} enhed(er). "
+                    "Tjek din telefons eller browsers notifikationslinje."
+                )
+        elif delivered_count > 0:
+            detail_da = (
+                f"Test-notifikation sendt til {delivered_count} enhed(er), "
+                f"men levering til {failed_count} enhed(er) fejlede."
+            )
+        else:
+            detail_da = (
+                f"Test-notifikation kunne ikke leveres ({failed_count} fejl). "
+                "Se årsagen nedenfor og prøv at tilmelde enheden igen."
+            )
+
+        return TestPushResult(
+            delivered_count=delivered_count,
+            failed_count=failed_count,
+            removed_expired_count=removed_expired_count,
+            web_push_enabled=prefs.web_push_enabled,
+            subscription_count=len(subs),
+            detail_da=detail_da,
+            errors_da=tuple(errors),
+        )

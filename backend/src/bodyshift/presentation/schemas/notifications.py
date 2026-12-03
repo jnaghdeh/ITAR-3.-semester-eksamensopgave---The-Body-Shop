@@ -126,3 +126,15 @@ class PushSubscriptionCreate(BaseModel):
         if not cleaned:
             raise ValueError("Krypteringsnøgle må ikke være tom.")
         return cleaned
+
+
+class TestPushResponse(BaseModel):
+    """Diagnostic result payload for `POST /api/v1/notifications/test-push` (T170)."""
+
+    delivered_count: int
+    failed_count: int
+    removed_expired_count: int
+    web_push_enabled: bool
+    subscription_count: int
+    detail_da: str
+    errors_da: list[str]

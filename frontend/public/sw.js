@@ -66,10 +66,56 @@ self.addEventListener("push", (event) => {
     self.registration.showNotification(payload.title, {
       body: payload.body,
       tag: payload.tag,
+      renotify: true,
       icon: "/icons/icon-192.png",
       badge: "/icons/icon-192.png",
       data: { url: payload.url },
     })
+  );
+});
+
+self.addEventListener("pushsubscriptionchange", (event) => {
+  event.waitUntil(
+    (async () => {
+      try {
+        const appServerKey =
+          event.oldSubscription &&
+          event.oldSubscription.options &&
+          event.oldSubscription.options.applicationServerKey;
+        if (!appServerKey) {
+          return;
+        }
+        const renewed = await self.registration.pushManager.subscribe({
+          userVisibleOnly: true,
+          applicationServerKey: appServerKey,
+        });
+        const p256dhBuf = renewed.getKey("p256dh");
+        const authBuf = renewed.getKey("auth");
+        if (!renewed.endpoint || !p256dhBuf || !authBuf) {
+          return;
+        }
+        const toB64Url = (buf) => {
+          const bytes = new Uint8Array(buf);
+          let bin = "";
+          for (let i = 0; i < bytes.byteLength; i += 1) {
+            bin += String.fromCharCode(bytes[i]);
+          }
+          return btoa(bin).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/g, "");
+        };
+        await fetch("/api/v1/notifications/push-subscriptions", {
+          method: "POST",
+          credentials: "include",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            endpoint: renewed.endpoint,
+            p256dh_key: toB64Url(p256dhBuf),
+            auth_key: toB64Url(authBuf),
+          }),
+        });
+      } catch {
+        // Best-effort renewal; user can also re-subscribe in Indstillinger.
+      }
+    })()
   );
 });
 
