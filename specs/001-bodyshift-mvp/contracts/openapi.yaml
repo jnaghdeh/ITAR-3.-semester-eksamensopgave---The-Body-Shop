@@ -3533,6 +3533,24 @@ paths:
                 $ref: '#/components/schemas/PushSubscriptionCreate'
         '401':
           $ref: '#/components/responses/Unauthorized401'
+    delete:
+      tags: [notifications]
+      summary: Unbind current browser/PWA W3C Web Push endpoint (or all caller endpoints when omitted, US-16)
+      parameters:
+        - name: endpoint
+          in: query
+          required: false
+          description: Optional W3C Web Push subscription endpoint URI to unbind; when omitted, removes all subscriptions owned by the caller.
+          schema:
+            type: string
+            minLength: 1
+      responses:
+        '204':
+          description: Push subscription unbound
+        '401':
+          $ref: '#/components/responses/Unauthorized401'
+        '403':
+          $ref: '#/components/responses/Forbidden403'
 
   /notifications/test-push:
     post:

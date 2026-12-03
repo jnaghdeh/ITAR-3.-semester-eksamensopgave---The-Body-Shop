@@ -29,6 +29,7 @@ import type {
   CurrentUser,
   LoginRequest,
 } from "../api/types";
+import { unbindCurrentDevicePushSubscription } from "../utils/webPush";
 
 export type AuthStatus = "loading" | "authenticated" | "unauthenticated";
 
@@ -43,6 +44,7 @@ export interface AuthSessionDependencies {
   loginWithCredentials: (payload: LoginRequest) => Promise<CurrentUser>;
   logoutSession: () => Promise<void>;
   changeOwnPassword: (payload: ChangePasswordRequest) => Promise<CurrentUser>;
+  unbindDevicePushSubscription: () => Promise<void>;
 }
 
 const DEFAULT_AUTH_DEPS: AuthSessionDependencies = {
@@ -50,6 +52,12 @@ const DEFAULT_AUTH_DEPS: AuthSessionDependencies = {
   loginWithCredentials,
   logoutSession,
   changeOwnPassword,
+  unbindDevicePushSubscription: async () => {
+    await unbindCurrentDevicePushSubscription({
+      unsubscribeBrowser: false,
+      suppressAuthEvents: true,
+    });
+  },
 };
 
 /**
@@ -180,6 +188,14 @@ export class AuthSessionStore {
       status: "unauthenticated",
       revocationMessage: null,
     });
+    // Unbind this device's W3C Web Push endpoint BEFORE invalidating the session
+    // cookie so a subsequent user on the same phone/browser never receives alerts
+    // belonging to the signed-out account (T174).
+    try {
+      await this.deps.unbindDevicePushSubscription();
+    } catch {
+      // Best-effort cleanup; never block sign-out.
+    }
     try {
       await this.deps.logoutSession();
     } catch {

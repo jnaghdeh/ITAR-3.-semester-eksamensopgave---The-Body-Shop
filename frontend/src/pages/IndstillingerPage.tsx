@@ -52,6 +52,12 @@ import {
   setThemePreference,
   type ThemePreference,
 } from "../utils/theme";
+import {
+  arrayBufferToBase64Url,
+  base64UrlToUint8Array,
+  isWebPushSupported,
+  unbindCurrentDevicePushSubscription,
+} from "../utils/webPush";
 
 const WEEKDAY_LABELS_DA = [
   "Mandag",
@@ -65,43 +71,6 @@ const WEEKDAY_LABELS_DA = [
 
 function parseDecimalInput(raw: string): number {
   return Number(raw.trim().replace(",", "."));
-}
-
-function base64UrlToUint8Array(base64Url: string): Uint8Array<ArrayBuffer> {
-  const padding = "=".repeat((4 - (base64Url.length % 4)) % 4);
-  const base64 = (base64Url + padding).replace(/-/g, "+").replace(/_/g, "/");
-  const rawData = window.atob(base64);
-  const buffer = new ArrayBuffer(rawData.length);
-  const bytes = new Uint8Array(buffer);
-  for (let i = 0; i < rawData.length; i += 1) {
-    bytes[i] = rawData.charCodeAt(i);
-  }
-  return bytes;
-}
-
-function arrayBufferToBase64Url(buffer: ArrayBuffer | null): string {
-  if (!buffer) {
-    return "";
-  }
-  const bytes = new Uint8Array(buffer);
-  let binary = "";
-  for (let i = 0; i < bytes.byteLength; i += 1) {
-    binary += String.fromCharCode(bytes[i]);
-  }
-  return window
-    .btoa(binary)
-    .replace(/\+/g, "-")
-    .replace(/\//g, "_")
-    .replace(/=+$/g, "");
-}
-
-function isWebPushSupported(): boolean {
-  return (
-    typeof window !== "undefined" &&
-    "Notification" in window &&
-    "serviceWorker" in navigator &&
-    "PushManager" in window
-  );
 }
 
 function isIosNonStandaloneBrowser(): boolean {
@@ -473,6 +442,12 @@ export function IndstillingerPage() {
         { web_push_enabled: false },
         "Enhedsnotifikationer er slået fra. Dine notifikationer gemmes fortsat i notifikationsklokken."
       );
+      await unbindCurrentDevicePushSubscription({
+        unsubscribeBrowser: true,
+        suppressAuthEvents: false,
+      });
+      setPushStatusDa(null);
+      setPushErrorDetails([]);
       return;
     }
 

@@ -572,6 +572,38 @@ class NotificationService:
         except DataError as exc:
             raise BodyShiftError() from exc
 
+    def unregister_push_subscription(
+        self,
+        employee_id: UUID,
+        *,
+        endpoint: str | None = None,
+    ) -> int:
+        """Unbind a browser/PWA push endpoint (or all caller endpoints when omitted, T174).
+
+        When `endpoint` is supplied, removes the unique device endpoint regardless of which
+        account previously owned it on that shared phone/browser so stale manager/colleague
+        bindings are always cleared on logout or user switch. When `endpoint` is omitted,
+        deletes only subscriptions belonging to `employee_id`.
+        """
+        clean_endpoint: str | None = None
+        if endpoint is not None:
+            clean_endpoint = endpoint.strip()
+            if not clean_endpoint.startswith(("https://", "http://")):
+                raise ValidationError("Push-endpoint skal være en gyldig HTTP(S)-adresse.")
+
+        try:
+            with self._uow_factory() as uow:
+                if clean_endpoint is not None:
+                    deleted = uow.notifications.delete_push_subscription_by_endpoint(
+                        clean_endpoint,
+                    )
+                    return 1 if deleted else 0
+                return uow.notifications.delete_push_subscriptions_for_employee(employee_id)
+        except DataUnavailableError as exc:
+            raise DatabaseUnavailableError() from exc
+        except DataError as exc:
+            raise BodyShiftError() from exc
+
     def send_test_push(self, employee_id: UUID) -> TestPushResult:
         """Send an immediate diagnostic W3C Web Push to caller's registered devices (T170)."""
         if self._vapid_credentials_provider is None:

@@ -558,6 +558,16 @@ export function registerPushSubscription(
   );
 }
 
+export function deletePushSubscription(
+  endpoint?: string | null,
+  options?: { suppressAuthEvents?: boolean }
+): Promise<void> {
+  return apiDelete<void>("/notifications/push-subscriptions", {
+    query: endpoint ? { endpoint } : undefined,
+    suppressAuthEvents: options?.suppressAuthEvents,
+  });
+}
+
 export function sendTestPushNotification(): Promise<TestPushResponse> {
   return apiPost<TestPushResponse>("/notifications/test-push");
 }

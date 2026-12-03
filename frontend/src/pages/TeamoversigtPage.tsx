@@ -34,6 +34,7 @@ import type { ScheduleDetail, ScheduleSummary, ShiftRead } from "../api/types";
 import { ShiftCard } from "../components/ShiftCard";
 import { useAuth } from "../context/AuthContext";
 import { useNotifications } from "../context/NotificationContext";
+import { mergeContiguousTeamShifts } from "../utils/teamShifts";
 
 type ViewMode = "DAY" | "WEEK" | "MONTH";
 
@@ -262,8 +263,9 @@ export function TeamoversigtPage() {
   }, [detail, employeeFilter, user?.id]);
 
   const shiftsByDate = useMemo(() => {
+    const mergedShifts = mergeContiguousTeamShifts(filteredShifts);
     const grouped = new Map<string, ShiftRead[]>();
-    for (const shift of filteredShifts) {
+    for (const shift of mergedShifts) {
       const list = grouped.get(shift.local_date) ?? [];
       list.push(shift);
       grouped.set(shift.local_date, list);

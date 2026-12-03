@@ -49,6 +49,7 @@ import {
   useWebSocket,
   type WebSocketConnectionStatus,
 } from "../api/useWebSocket";
+import { syncDevicePushSubscriptionForUser } from "../utils/webPush";
 import { useAuth } from "./AuthContext";
 
 export interface ToastItem {
@@ -676,6 +677,17 @@ export function NotificationProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     store.syncSession(activeUserId, wsEnabled);
     void refreshNavBadges();
+
+    if (!activeUserId) {
+      return;
+    }
+    const pushSyncController = new AbortController();
+    void syncDevicePushSubscriptionForUser({
+      signal: pushSyncController.signal,
+    });
+    return () => {
+      pushSyncController.abort();
+    };
   }, [store, activeUserId, wsEnabled, refreshNavBadges]);
 
   const subscribeWsEvent = useCallback((subscriber: WsEventSubscriber) => {

@@ -92,6 +92,6 @@ Ikke godt:
 
 [X] Laura kan ikke tage en vagt fra 10:00-14:30, fordi hun skal arbejde fra 143:30 til 19:00. Hun ma da godt tage vagten, fordi det er samme dag, og fordi den overlapper ikke ikke med hendes i den forstand, at hun vil "komme for sent" til hendes egen vagt. Beskeden hun får er: "Brud på 11-timers reglen for Laura Bjerre - Kun 0,0 timers hvile mellem vagtr d. 04/12/2026 kl. 14:30 og vat d. 04/12/2026 kl. 14:30 (krav: mindst 11 timer)
 
-[] Når Laura Bjerre har fået godkendt at tage den sygemelde vagt (context på linje 93), så vises hun 2 gange ind på teamoversigt. Det skal egentlig bare være sådan, at hendes nuværende vagt bliver ændret fra starten af vagten hun har taget til slutningen af hendes vagt. Og hun skal derfor ikke stå 2 gange under teamoversigt.
+[X] Når Laura Bjerre har fået godkendt at tage den sygemelde vagt (context på linje 93), så vises hun 2 gange ind på teamoversigt. Det skal egentlig bare være sådan, at hendes nuværende vagt bliver ændret fra starten af vagten hun har taget til slutningen af hendes vagt. Og hun skal derfor ikke stå 2 gange under teamoversigt.
 
-[] Selvom jeg er logget ind som Freja, så får jeg notifikationer som om jeg var chefen.
+[X] Selvom jeg er logget ind som Freja, så får jeg notifikationer som om jeg var chefen.

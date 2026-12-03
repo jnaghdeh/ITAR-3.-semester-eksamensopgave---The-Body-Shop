@@ -1564,3 +1564,156 @@ async def test_t170_test_push_endpoint_diagnostics_vapid_subject_and_cleanup(
     with db_schema.uow_factory() as uow:
         remaining = uow.notifications.list_push_subscriptions(freja_id)
     assert [sub.endpoint for sub in remaining] == [ep_phone]
+
+
+@pytest.mark.asyncio
+async def test_t174_push_subscription_delete_and_shared_device_account_switch(
+    started_app: Any,
+    async_client: httpx.AsyncClient,
+    manager_client: httpx.AsyncClient,
+    employee_client: httpx.AsyncClient,
+    db_schema: DbHandle,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """T174: DELETE /notifications/push-subscriptions unbinds device on logout/user switch."""
+    anna_id = _lookup_employee_id(db_schema, DEMO_EMAILS["anna"])
+    freja_id = _lookup_employee_id(db_schema, DEMO_EMAILS["freja"])
+
+    # 1. Unauthenticated caller is denied with 401; invalid endpoint URI fails with 422
+    assert (
+        await async_client.delete("/api/v1/notifications/push-subscriptions")
+    ).status_code == 401
+    bad_ep = await manager_client.delete(
+        "/api/v1/notifications/push-subscriptions",
+        params={"endpoint": "ftp://not-http.invalid/sub"},
+    )
+    assert bad_ep.status_code == 422
+
+    push_calls: list[dict[str, Any]] = []
+
+    def _fake_webpush(**kwargs: Any) -> SimpleNamespace:
+        push_calls.append(kwargs)
+        return SimpleNamespace(status_code=201)
+
+    monkeypatch.setattr(pywebpush, "webpush", _fake_webpush)
+
+    shared_phone_ep = "https://web.push.apple.com/shared-store-iphone"
+    anna_laptop_ep = "https://fcm.googleapis.com/fcm/send/anna-laptop"
+    sub_keys = {
+        "p256dh_key": "BNcRdreALRFXTkOOUHK1EtK2wtaz5Ry4YfYCA_0QTpQ",
+        "auth_key": "tBHItJI5svbpez7KI4CCXg",
+    }
+
+    # Enable push for both Anna (manager) and Freja (employee)
+    for client in (manager_client, employee_client):
+        assert (
+            await client.put(
+                "/api/v1/notifications/preferences",
+                json={"web_push_enabled": True},
+            )
+        ).status_code == 200
+
+    # 2. Anna registers both her phone and laptop, then signs out of the phone
+    for ep in (shared_phone_ep, anna_laptop_ep):
+        assert (
+            await manager_client.post(
+                "/api/v1/notifications/push-subscriptions",
+                json={"endpoint": ep, **sub_keys},
+            )
+        ).status_code == 201
+
+    unbind_phone = await manager_client.delete(
+        "/api/v1/notifications/push-subscriptions",
+        params={"endpoint": shared_phone_ep},
+    )
+    assert unbind_phone.status_code == 204
+
+    # Manager notification for Anna reaches ONLY Anna's laptop, never the signed-out phone
+    push_calls.clear()
+    started_app.state.notification_service.create_and_dispatch(
+        [
+            NotificationInput(
+                recipient_id=anna_id,
+                category="SWAP_AND_SICK",
+                title_da="Chef-notifikation",
+                body_da="Ny sygemelding afventer godkendelse.",
+                link_path="/utilgaengelighed",
+            )
+        ]
+    )
+    assert [c["subscription_info"]["endpoint"] for c in push_calls] == [anna_laptop_ep]
+
+    # 3. Account switch on shared phone (Anna -> Freja with web_push_enabled=True):
+    #    Even if Anna never signed out, Freja's automatic login re-sync transfers endpoint to Freja
+    assert (
+        await manager_client.post(
+            "/api/v1/notifications/push-subscriptions",
+            json={"endpoint": shared_phone_ep, **sub_keys},
+        )
+    ).status_code == 201
+    assert (
+        await employee_client.post(
+            "/api/v1/notifications/push-subscriptions",
+            json={"endpoint": shared_phone_ep, **sub_keys},
+        )
+    ).status_code == 201
+
+    push_calls.clear()
+    started_app.state.notification_service.create_and_dispatch(
+        [
+            NotificationInput(
+                recipient_id=anna_id,
+                category="SWAP_AND_SICK",
+                title_da="Chef-alarm",
+                body_da="Kun til butikschefen.",
+                link_path="/utilgaengelighed",
+            )
+        ]
+    )
+    assert [c["subscription_info"]["endpoint"] for c in push_calls] == [anna_laptop_ep]
+
+    push_calls.clear()
+    started_app.state.notification_service.create_and_dispatch(
+        [
+            NotificationInput(
+                recipient_id=freja_id,
+                category="CRITICAL_SHIFT",
+                title_da="Vagtopdatering til Freja",
+                body_da="Din vagt er opdateret.",
+                link_path="/min-vagtplan",
+            )
+        ]
+    )
+    assert [c["subscription_info"]["endpoint"] for c in push_calls] == [shared_phone_ep]
+
+    # 4. Stale shared-device cleanup when next user has web_push_enabled=False:
+    #    Anna still owns shared_phone_ep; Freja calls DELETE ?endpoint=shared_phone_ep -> cleared!
+    assert (
+        await manager_client.post(
+            "/api/v1/notifications/push-subscriptions",
+            json={"endpoint": shared_phone_ep, **sub_keys},
+        )
+    ).status_code == 201
+    cleanup_resp = await employee_client.delete(
+        "/api/v1/notifications/push-subscriptions",
+        params={"endpoint": shared_phone_ep},
+    )
+    assert cleanup_resp.status_code == 204
+    with db_schema.uow_factory() as uow:
+        anna_subs = [s.endpoint for s in uow.notifications.list_push_subscriptions(anna_id)]
+    assert anna_subs == [anna_laptop_ep]
+
+    # 5. Calling DELETE without endpoint removes only caller's own subscriptions
+    assert (
+        await employee_client.post(
+            "/api/v1/notifications/push-subscriptions",
+            json={"endpoint": "https://fcm.googleapis.com/fcm/send/freja-only", **sub_keys},
+        )
+    ).status_code == 201
+    delete_own = await employee_client.delete("/api/v1/notifications/push-subscriptions")
+    assert delete_own.status_code == 204
+    with db_schema.uow_factory() as uow:
+        assert uow.notifications.list_push_subscriptions(freja_id) == []
+        assert [s.endpoint for s in uow.notifications.list_push_subscriptions(anna_id)] == [
+            anna_laptop_ep
+        ]

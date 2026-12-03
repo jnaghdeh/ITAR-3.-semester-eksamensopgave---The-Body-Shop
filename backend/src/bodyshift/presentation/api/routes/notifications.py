@@ -9,7 +9,7 @@ from __future__ import annotations
 
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, Query, status
+from fastapi import APIRouter, Depends, Query, Response, status
 
 from bodyshift.business.models import (
     AuthenticatedUser,
@@ -172,6 +172,31 @@ def register_push_subscription(
         p256dh_key=saved.p256dh_key,
         auth_key=saved.auth_key,
     )
+
+
+@router.delete(
+    "/push-subscriptions",
+    status_code=status.HTTP_204_NO_CONTENT,
+    summary=(
+        "Unbind current browser/PWA W3C Web Push endpoint "
+        "(or all caller endpoints when omitted, US-16)"
+    ),
+    responses={
+        401: {"model": ErrorResponse, "description": "Unauthorized"},
+        403: {"model": ErrorResponse, "description": "Password change required"},
+        422: {"model": ErrorResponse, "description": "Validation error"},
+    },
+)
+def delete_push_subscription(
+    endpoint: str | None = Query(default=None, min_length=1),
+    current_user: AuthenticatedUser = Depends(require_active_password),
+    service: NotificationService = Depends(get_notification_service),
+) -> Response:
+    service.unregister_push_subscription(
+        current_user.id,
+        endpoint=endpoint,
+    )
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
 @router.post(
