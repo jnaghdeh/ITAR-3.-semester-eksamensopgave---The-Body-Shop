@@ -1012,12 +1012,19 @@ export interface PayrollCsvDownloadResult {
   sha256: string | null;
 }
 
+export type PayrollExportSource = "approved_entries" | "schedule_preview";
+
 export async function downloadPayrollCsv(
   period: string,
-  signal?: AbortSignal
+  signal?: AbortSignal,
+  source: PayrollExportSource = "approved_entries"
 ): Promise<PayrollCsvDownloadResult> {
   const requestSeq = ++nextRequestSeq;
-  const url = buildUrl("/payroll/export", { period });
+  const params: Record<string, string> = { period };
+  if (source !== "approved_entries") {
+    params.source = source;
+  }
+  const url = buildUrl("/payroll/export", params);
   let response: Response;
   try {
     response = await fetch(url, {

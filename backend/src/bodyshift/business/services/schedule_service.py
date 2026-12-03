@@ -601,7 +601,7 @@ class ScheduleService:
             (
                 emp
                 for emp in employees.values()
-                if emp.is_active or emp.id in shifts_by_emp
+                if emp.role != "BUTIKSCHEF" and (emp.is_active or emp.id in shifts_by_emp)
             ),
             key=lambda emp: (emp.full_name.casefold(), str(emp.id)),
         )

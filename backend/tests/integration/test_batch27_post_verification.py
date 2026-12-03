@@ -868,3 +868,25 @@ async def test_t165_seeded_published_schedule_covers_full_month_and_validates_cl
     assert val["coverage_gaps"] == [], f"Unexpected coverage gaps: {val['coverage_gaps']}"
     assert val["warnings"] == [], f"Unexpected compliance warnings: {val['warnings']}"
     assert val["is_valid"] is True
+
+    # T167: Butikschef (Anna) has zero seeded floor shifts and is excluded from budget_summary
+    assert all(
+        (s["employee"] is None or s["employee"]["role"] != "BUTIKSCHEF")
+        for s in detail["shifts"]
+    )
+    budget = detail["budget_summary"]
+    assert budget is not None
+    budget_names = {e["full_name"] for e in budget["employees"]}
+    assert "Anna Jacobsen" not in budget_names
+    assert len(budget["employees"]) == 8
+
+    # T168: Prototype schedule_preview CSV includes all 8 floor employees and excludes Anna
+    curr_period = detail["start_date"][:7]
+    csv_res = await manager_client.get(
+        f"/api/v1/payroll/export?period={curr_period}&source=schedule_preview"
+    )
+    assert csv_res.status_code == 200
+    csv_text = csv_res.content.decode("utf-8-sig")
+    csv_lines = [line for line in csv_text.split("\r\n") if line]
+    assert len(csv_lines) == 9  # 1 header + 8 BUTIKSMEDARBEJDER rows
+    assert "anna@bodyshift.dk" not in csv_text

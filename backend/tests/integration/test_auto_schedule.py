@@ -208,8 +208,18 @@ async def test_auto_fill_generates_valid_deterministic_3week_draft_with_fair_wee
     # Full-time 37h staff (Maja & Camilla) must work at most 1 of the 3 weekends (approx. every 3rd)
     maja_id = str(_lookup_employee_id(db_schema, "maja@bodyshift.dk"))
     camilla_id = str(_lookup_employee_id(db_schema, "camilla@bodyshift.dk"))
+    anna_id = str(_lookup_employee_id(db_schema, DEMO_EMAILS["anna"]))
     assert len(weekends_by_emp_id[maja_id]) <= 1
     assert len(weekends_by_emp_id[camilla_id]) <= 1
+
+    # T167: Butikschef (Anna) must NEVER be scheduled by auto-fill or included in budget norms
+    assert all(sh["employee"]["id"] != anna_id for sh in shifts1)
+    assert all(sh["employee"]["role"] != "BUTIKSCHEF" for sh in shifts1)
+    budget_emp_ids = {
+        e["employee_id"] for e in body1["schedule"]["budget_summary"]["employees"]
+    }
+    assert anna_id not in budget_emp_ids
+    assert len(budget_emp_ids) == 8
 
     # Determinism: REPLACE_DRAFT produces the exact same assignments on repeat execution
     resp2 = await async_client.post(

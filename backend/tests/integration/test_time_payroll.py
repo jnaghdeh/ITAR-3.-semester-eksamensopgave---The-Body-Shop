@@ -823,3 +823,100 @@ async def test_manager_approve_adjust_return_and_payroll_export_gate_and_csv(
     )
     assert post_export_edit.status_code == 409
     assert post_export_edit.json()["code"] == "PAYROLL_PERIOD_LOCKED"
+
+
+@pytest.mark.asyncio
+async def test_t167_t168_butikschef_excluded_and_schedule_preview_csv_includes_all_8_staff(
+    db_schema: DbHandle,
+    started_app: FastAPI,
+    async_client: httpx.AsyncClient,
+    login_as: Callable[..., Any],
+) -> None:
+    """T167 & T168: Exclude Butikschef from Lønkontrol/CSV; prototype schedule_preview CSV."""
+    anna = _lookup_employee(db_schema, DEMO_EMAILS["anna"])
+    freja = _lookup_employee(db_schema, DEMO_EMAILS["freja"])
+    svc = started_app.state.time_tracking_service
+
+    # 1. Manager clock-in in an isolated period (2026-08) must NOT appear in Lønkontrol or block CSV
+    aug_day = date(2026, 8, 12)
+    aug_start = datetime.combine(aug_day, time(10, 0), tzinfo=CPH_TZ).astimezone(UTC)
+    aug_end = datetime.combine(aug_day, time(16, 0), tzinfo=CPH_TZ).astimezone(UTC)
+    svc.clock_in(anna, shift_id=None, now_utc=aug_start)
+
+    freja_shift = _create_shift(
+        db_schema,
+        employee_id=freja.id,
+        starts_at=aug_start,
+        ends_at=aug_end,
+        break_minutes=30,
+    )
+    f_ci = svc.clock_in(freja, shift_id=freja_shift, now_utc=aug_start)
+    f_co = svc.clock_out(freja, f_ci.id, now_utc=aug_end)
+    assert f_co.status == "GODKENDT"
+
+    await login_as(async_client, DEMO_EMAILS["anna"])
+    aug_overview = await async_client.get("/api/v1/time-entries?period=2026-08")
+    assert aug_overview.status_code == 200
+    aug_body = aug_overview.json()
+    assert aug_body["blocking_count"] == 0
+    assert aug_body["can_export_payroll"] is True
+    assert all(e["employee_id"] != str(anna.id) for e in aug_body["entries"])
+    assert [e["employee_id"] for e in aug_body["entries"]] == [str(freja.id)]
+
+    # Standard payroll export succeeds (not blocked by Anna's open clock-in) and excludes Anna
+    aug_export = await async_client.get("/api/v1/payroll/export?period=2026-08")
+    assert aug_export.status_code == 200
+    aug_csv = aug_export.content.decode("utf-8-sig")
+    assert freja.email in aug_csv
+    assert anna.email not in aug_csv
+
+    # 2. Schedule-preview CSV requires BUTIKSCHEF (403 for employee)
+    await login_as(async_client, DEMO_EMAILS["freja"])
+    forbidden_preview = await async_client.get(
+        "/api/v1/payroll/export?period=2026-12&source=schedule_preview"
+    )
+    assert forbidden_preview.status_code == 403
+
+    # 3. Schedule-preview CSV for the seeded published month contains all 8 floor employees,
+    #    excludes Butikschef Anna, and does NOT lock the pay period or bypass FR-032.
+    await login_as(async_client, DEMO_EMAILS["anna"])
+    scheds = (await async_client.get("/api/v1/schedules")).json()
+    pub_sched = next(s for s in scheds if s["status"] == "UDGIVET")
+    curr_period = pub_sched["start_date"][:7]
+
+    preview_resp = await async_client.get(
+        f"/api/v1/payroll/export?period={curr_period}&source=schedule_preview"
+    )
+    assert preview_resp.status_code == 200, preview_resp.text
+    assert preview_resp.content.startswith(UTF8_BOM_BYTES)
+    assert (
+        preview_resp.headers["content-disposition"]
+        == f'attachment; filename="bodyshift-loengrundlag-{curr_period}-vagtplan-eksempel.csv"'
+    )
+
+    decoded = preview_resp.content.decode("utf-8-sig")
+    lines = [line for line in decoded.split("\r\n") if line]
+    assert len(lines) == 9  # Header + all 8 BUTIKSMEDARBEJDER employees
+    assert anna.email not in decoded
+    for expected_email in (
+        "maja@bodyshift.dk",
+        "camilla@bodyshift.dk",
+        "jasmina@bodyshift.dk",
+        "emilie@bodyshift.dk",
+        "freja@bodyshift.dk",
+        "laura@bodyshift.dk",
+        "nadia@bodyshift.dk",
+        "sofie@bodyshift.dk",
+    ):
+        assert expected_email in decoded
+
+    # Period must NOT be locked by preview export
+    with db_schema.uow_factory() as uow:
+        assert uow.time_entries.get_payroll_export(curr_period) is None
+        pending_in_period = uow.time_entries.list_blocking_entries_for_period(curr_period)
+
+    # FR-032 hard-block remains intact when pending time entries exist in period
+    if pending_in_period:
+        real_export = await async_client.get(f"/api/v1/payroll/export?period={curr_period}")
+        assert real_export.status_code == 409
+        assert real_export.json()["code"] == "PAYROLL_EXPORT_BLOCKED"
