@@ -1289,6 +1289,19 @@ components:
           type: string
           enum: [NONE, LEDIG_VAGT, LEDIG_GRUNDET_SYGDOM]
 
+    ChatReadReceipt:
+      type: object
+      required: [employee_id, employee_name, last_read_at]
+      properties:
+        employee_id:
+          type: string
+          format: uuid
+        employee_name:
+          type: string
+        last_read_at:
+          type: string
+          format: date-time
+
     ChatThreadRead:
       type: object
       required: [id, thread_type, created_at]
@@ -1315,6 +1328,10 @@ components:
         last_message:
           $ref: '#/components/schemas/ChatMessageRead'
           nullable: true
+        read_receipts:
+          type: array
+          items:
+            $ref: '#/components/schemas/ChatReadReceipt'
 
     ChatMessageCreate:
       type: object

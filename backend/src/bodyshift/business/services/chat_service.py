@@ -37,6 +37,7 @@ from bodyshift.business.exceptions import (
 from bodyshift.business.models import (
     AuthenticatedUser,
     ChatMessageItem,
+    ChatReadReceiptItem,
     ChatShiftContextData,
     ChatThreadItem,
     ColleagueSummary,
@@ -142,6 +143,7 @@ class ChatService:
         last_message: ChatMessageRecord | None = None,
     ) -> ChatThreadItem:
         member_summaries: list[ColleagueSummary] = []
+        receipts: list[ChatReadReceiptItem] = []
         seen: set[UUID] = set()
         for mem in members_records:
             if mem.employee_id in seen:
@@ -150,7 +152,16 @@ class ChatService:
             if emp is not None:
                 seen.add(mem.employee_id)
                 member_summaries.append(_to_colleague_summary(emp))
+                if mem.last_read_at is not None:
+                    receipts.append(
+                        ChatReadReceiptItem(
+                            employee_id=emp.id,
+                            employee_name=emp.full_name,
+                            last_read_at=mem.last_read_at,
+                        )
+                    )
         member_summaries.sort(key=lambda m: m.full_name.lower())
+        receipts.sort(key=lambda r: r.last_read_at, reverse=True)
 
         shift_ctx = (
             self._build_shift_context(shift, shift_types)
@@ -166,6 +177,7 @@ class ChatService:
             members=tuple(member_summaries),
             created_at=thread.created_at,
             last_message=_to_message_item(last_message) if last_message is not None else None,
+            read_receipts=tuple(receipts),
         )
 
     def _chat_message_ws_payload(
@@ -429,11 +441,17 @@ class ChatService:
         thread_id: UUID,
     ) -> list[ChatMessageItem]:
         """Return ordered messages for `thread_id` after enforcing thread access control."""
+        read_ws_recipients: list[UUID] = []
+        read_ws_payload: dict[str, Any] | None = None
+
         try:
             with self._uow_factory() as uow:
                 thread = uow.chat.get_thread(thread_id)
                 if thread is None:
                     raise NotFoundError("Chattråden blev ikke fundet.")
+
+                employees = {emp.id: emp for emp in uow.employees.list_all_with_competencies()}
+                marked_member: ChatThreadMemberRecord | None = None
 
                 if thread.thread_type == "SHIFT":
                     if thread.shift_id is None:
@@ -445,17 +463,39 @@ class ChatService:
                             code="FORBIDDEN_SHIFT_CHAT",
                         )
                     if uow.chat.is_thread_member(thread.id, caller.id):
-                        uow.chat.mark_thread_read(thread.id, caller.id)
+                        marked_member = uow.chat.mark_thread_read(thread.id, caller.id)
+                        read_ws_recipients = self._shift_ws_recipients(uow, shift, employees)
                 elif thread.thread_type == "DIRECT_1_TO_1":
                     if not uow.chat.is_thread_member(thread.id, caller.id):
                         raise ForbiddenError(
                             "Du har ikke adgang til denne direkte samtale.",
                             code="FORBIDDEN_DIRECT_CHAT",
                         )
-                    uow.chat.mark_thread_read(thread.id, caller.id)
+                    marked_member = uow.chat.mark_thread_read(thread.id, caller.id)
+                    members = uow.chat.list_thread_members(thread.id)
+                    read_ws_recipients = sorted(
+                        (
+                            m.employee_id
+                            for m in members
+                            if m.employee_id in employees and employees[m.employee_id].is_active
+                        ),
+                        key=str,
+                    )
                 else:
                     # STORE_GROUP
-                    uow.chat.mark_thread_read(thread.id, caller.id)
+                    marked_member = uow.chat.mark_thread_read(thread.id, caller.id)
+                    read_ws_recipients = sorted(
+                        (emp.id for emp in employees.values() if emp.is_active),
+                        key=str,
+                    )
+
+                if marked_member is not None and marked_member.last_read_at is not None:
+                    read_ws_payload = {
+                        "thread_id": str(thread.id),
+                        "employee_id": str(caller.id),
+                        "employee_name": caller.full_name,
+                        "last_read_at": marked_member.last_read_at.isoformat(),
+                    }
 
                 # Synchronise unread notification bell count immediately (FR-026, T145)
                 uow.notifications.mark_chat_notifications_read(
@@ -464,13 +504,17 @@ class ChatService:
                 )
 
                 records = uow.chat.list_messages(thread.id)
-                return [_to_message_item(rec) for rec in records]
+                result = [_to_message_item(rec) for rec in records]
         except (ConflictError, ForbiddenError, NotFoundError, ValidationError):
             raise
         except DataUnavailableError as exc:
             raise DatabaseUnavailableError() from exc
         except DataError as exc:
             raise BodyShiftError() from exc
+
+        if read_ws_payload is not None and read_ws_recipients:
+            self._emit_ws_event("chat.read", read_ws_recipients, read_ws_payload)
+        return result
 
     def send_message(
         self,

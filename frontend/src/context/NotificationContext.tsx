@@ -20,13 +20,27 @@ import {
 } from "react";
 import {
   ApiError,
+  fetchAnnouncements,
   fetchNotifications,
+  fetchOpenShifts,
+  fetchShiftChangeConfirmations,
+  fetchSickReports,
+  fetchSwapRequests,
+  fetchTimeEntries,
+  fetchUnavailability,
   markNotificationRead,
 } from "../api/client";
 import type {
+  AnnouncementRead,
   NotificationCategory,
   NotificationListResponse,
   NotificationRead,
+  OpenShiftRead,
+  ShiftChangeConfirmationRead,
+  SickReportRead,
+  SwapRequestRead,
+  TimeEntryDetailWithSupplements,
+  UnavailabilityRead,
   WebSocketEnvelope,
 } from "../api/types";
 import {
@@ -402,14 +416,120 @@ export class NotificationStore {
   }
 }
 
+export interface NavBadgeCounts {
+  "/chat": number;
+  "/opslagstavle": number;
+  "/vagtbytte": number;
+  "/min-vagtplan": number;
+  "/fravaer": number;
+  "/loenkontrol": number;
+  [route: string]: number;
+}
+
+export const EMPTY_NAV_BADGES: NavBadgeCounts = {
+  "/chat": 0,
+  "/opslagstavle": 0,
+  "/vagtbytte": 0,
+  "/min-vagtplan": 0,
+  "/fravaer": 0,
+  "/loenkontrol": 0,
+};
+
+function getCurrentCopenhagenPayPeriod(): string {
+  const parts = new Intl.DateTimeFormat("en-GB", {
+    timeZone: "Europe/Copenhagen",
+    year: "numeric",
+    month: "2-digit",
+  }).formatToParts(new Date());
+  const byType = Object.fromEntries(parts.map((p) => [p.type, p.value]));
+  return `${byType.year}-${byType.month}`;
+}
+
+/**
+ * Pure badge calculator shared by `NotificationProvider` and unit tests (T156).
+ */
+export function computeNavBadgeCounts(input: {
+  userId: string;
+  isManager: boolean;
+  unreadChatCount: number;
+  announcements: AnnouncementRead[];
+  swapRequests: SwapRequestRead[];
+  openShifts: OpenShiftRead[];
+  confirmations: ShiftChangeConfirmationRead[];
+  unavailability: UnavailabilityRead[];
+  sickReports: SickReportRead[];
+  timeEntries: TimeEntryDetailWithSupplements[];
+}): NavBadgeCounts {
+  const unreadAnnouncements = input.announcements.filter(
+    (a) => !a.is_read_by_me && a.author_id !== input.userId
+  ).length;
+
+  let swapBadgeCount = 0;
+  if (input.isManager) {
+    swapBadgeCount = input.swapRequests.filter(
+      (r) => r.status === "AFVENTER_CHEF"
+    ).length;
+  } else {
+    const awaitingReply = input.swapRequests.filter(
+      (r) =>
+        r.status === "AFVENTER_KOLLEGA" &&
+        r.target_employee_id === input.userId
+    ).length;
+    const ownPendingClaimShiftIds = new Set(
+      input.swapRequests
+        .filter(
+          (r) =>
+            r.requester_id === input.userId &&
+            (r.status === "AFVENTER_CHEF" || r.status === "AFVENTER_KOLLEGA")
+        )
+        .map((r) => r.source_shift_id)
+    );
+    const eligibleOpen = input.openShifts.filter(
+      (item) =>
+        item.is_eligible &&
+        item.shift.employee?.id !== input.userId &&
+        !ownPendingClaimShiftIds.has(item.shift.id)
+    ).length;
+    swapBadgeCount = awaitingReply + eligibleOpen;
+  }
+
+  const pendingConfirmations = input.isManager
+    ? 0
+    : input.confirmations.filter(
+        (c) =>
+          c.status === "AFVENTER_MEDARBEJDER" && c.employee_id === input.userId
+      ).length;
+
+  const pendingAbsencesAndSick = input.isManager
+    ? input.unavailability.filter((u) => u.status === "AFVENTER").length +
+      input.sickReports.filter((s) => s.status === "AFVENTER_CHEF").length
+    : 0;
+
+  const pendingTimeDeviations = input.isManager
+    ? input.timeEntries.filter((e) => e.status === "AFVENTER_GODKENDELSE")
+        .length
+    : 0;
+
+  return {
+    "/chat": input.unreadChatCount,
+    "/opslagstavle": unreadAnnouncements,
+    "/vagtbytte": swapBadgeCount,
+    "/min-vagtplan": pendingConfirmations,
+    "/fravaer": pendingAbsencesAndSick,
+    "/loenkontrol": pendingTimeDeviations,
+  };
+}
+
 export interface NotificationContextValue {
   notifications: NotificationRead[];
   unreadCount: number;
   unreadChatCount: number;
+  navBadges: NavBadgeCounts;
   isLoading: boolean;
   wsStatus: WebSocketConnectionStatus;
   toasts: ToastItem[];
   refreshNotifications: () => Promise<void>;
+  refreshNavBadges: () => Promise<void>;
   markAsRead: (notificationId: string) => Promise<void>;
   markChatThreadReadLocally: (threadId?: string) => void;
   pushToast: (toast: Omit<ToastItem, "id">) => void;
@@ -452,10 +572,74 @@ export function NotificationProvider({ children }: { children: ReactNode }) {
 
   const wsEnabled = isAuthenticated && !mustChangePassword && user !== null;
   const activeUserId = wsEnabled ? user.id : null;
+  const activeIsManager = wsEnabled && user.role === "BUTIKSCHEF";
+
+  const [actionBadges, setActionBadges] =
+    useState<NavBadgeCounts>(EMPTY_NAV_BADGES);
+  const badgeFetchGenRef = useRef(0);
+
+  const refreshNavBadges = useCallback(async () => {
+    if (!activeUserId) {
+      setActionBadges(EMPTY_NAV_BADGES);
+      return;
+    }
+    const gen = ++badgeFetchGenRef.current;
+    const period = getCurrentCopenhagenPayPeriod();
+
+    const [
+      announcements,
+      swapRequests,
+      openShifts,
+      confirmations,
+      unavailability,
+      sickReports,
+      timeResp,
+    ] = await Promise.all([
+      fetchAnnouncements().catch(() => [] as AnnouncementRead[]),
+      fetchSwapRequests().catch(() => [] as SwapRequestRead[]),
+      activeIsManager
+        ? Promise.resolve([] as OpenShiftRead[])
+        : fetchOpenShifts().catch(() => [] as OpenShiftRead[]),
+      activeIsManager
+        ? Promise.resolve([] as ShiftChangeConfirmationRead[])
+        : fetchShiftChangeConfirmations().catch(
+            () => [] as ShiftChangeConfirmationRead[]
+          ),
+      activeIsManager
+        ? fetchUnavailability().catch(() => [] as UnavailabilityRead[])
+        : Promise.resolve([] as UnavailabilityRead[]),
+      activeIsManager
+        ? fetchSickReports().catch(() => [] as SickReportRead[])
+        : Promise.resolve([] as SickReportRead[]),
+      activeIsManager
+        ? fetchTimeEntries(period).catch(() => null)
+        : Promise.resolve(null),
+    ]);
+
+    if (gen !== badgeFetchGenRef.current) {
+      return;
+    }
+
+    const computed = computeNavBadgeCounts({
+      userId: activeUserId,
+      isManager: activeIsManager,
+      unreadChatCount: 0,
+      announcements,
+      swapRequests,
+      openShifts,
+      confirmations,
+      unavailability,
+      sickReports,
+      timeEntries: timeResp?.entries ?? [],
+    });
+
+    setActionBadges(computed);
+  }, [activeUserId, activeIsManager]);
 
   useEffect(() => {
     store.syncSession(activeUserId, wsEnabled);
-  }, [store, activeUserId, wsEnabled]);
+    void refreshNavBadges();
+  }, [store, activeUserId, wsEnabled, refreshNavBadges]);
 
   const subscribeWsEvent = useCallback((subscriber: WsEventSubscriber) => {
     wsSubscribersRef.current.add(subscriber);
@@ -470,11 +654,20 @@ export function NotificationProvider({ children }: { children: ReactNode }) {
       if (!accepted) {
         return;
       }
+      if (
+        envelope.event === "notification.created" ||
+        envelope.event === "swap.updated" ||
+        envelope.event === "shift.updated" ||
+        envelope.event === "schedule.published" ||
+        envelope.event === "announcement.published"
+      ) {
+        void refreshNavBadges();
+      }
       for (const subscriber of wsSubscribersRef.current) {
         subscriber(envelope);
       }
     },
-    [store, activeUserId]
+    [store, activeUserId, refreshNavBadges]
   );
 
   const handleWsPasswordChangeRequired = useCallback(() => {
@@ -524,14 +717,20 @@ export function NotificationProvider({ children }: { children: ReactNode }) {
         !n.is_read &&
         (n.category === "DIRECT_CHAT" || n.category === "GROUP_CHAT")
     ).length;
+    const navBadges: NavBadgeCounts = {
+      ...actionBadges,
+      "/chat": unreadChatCount,
+    };
     return {
       notifications: snapshot.notifications,
       unreadCount: snapshot.unreadCount,
       unreadChatCount,
+      navBadges,
       isLoading: snapshot.isLoading,
       wsStatus,
       toasts: snapshot.toasts,
       refreshNotifications,
+      refreshNavBadges,
       markAsRead,
       markChatThreadReadLocally,
       pushToast,
@@ -540,8 +739,10 @@ export function NotificationProvider({ children }: { children: ReactNode }) {
     };
   }, [
     snapshot,
+    actionBadges,
     wsStatus,
     refreshNotifications,
+    refreshNavBadges,
     markAsRead,
     markChatThreadReadLocally,
     pushToast,

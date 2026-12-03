@@ -528,6 +528,17 @@ html.dark .text-purple-700 {
   color: oklch(0.89 0.095 305) !important;
 }
 
+/* Absence timeline cells: lock high-contrast foreground/background in dark mode (T157) */
+html.dark .timeline-cell-pending-vac {
+  background-color: #f59e0b !important;
+  color: #1c1917 !important;
+}
+
+html.dark .timeline-cell-pending-unavail {
+  background-color: #7c3aed !important;
+  color: #ffffff !important;
+}
+
 /* Shift-type colour pills: boost lightness on dark surfaces to preserve >= 4.5:1 AA contrast */
 html.dark .shift-type-badge {
   background-color: color-mix(

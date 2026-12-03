@@ -131,7 +131,7 @@ function competencyLabelDa(comp: Competency): string {
 
 export function OpslagstavlePage() {
   const { isManager } = useAuth();
-  const { subscribeWsEvent, pushToast } = useNotifications();
+  const { subscribeWsEvent, pushToast, refreshNavBadges } = useNotifications();
 
   const [announcements, setAnnouncements] = useState<AnnouncementRead[]>([]);
   const [isLoading, setIsLoading] = useState(true);
@@ -278,6 +278,7 @@ export function OpslagstavlePage() {
       setAnnouncements((prev) =>
         prev.map((item) => (item.id === updated.id ? updated : item))
       );
+      void refreshNavBadges();
       pushToast({
         titleDa: "Læsekvittering registreret",
         bodyDa: `Du har markeret "${updated.title}" som læst.`,

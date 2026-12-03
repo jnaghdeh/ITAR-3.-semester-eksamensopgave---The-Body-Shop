@@ -133,7 +133,7 @@ function toastPresentation(variant: ToastItem["variant"]): {
 
 export function AppShell() {
   const { user, isManager, signOut } = useAuth();
-  const { toasts, dismissToast, unreadChatCount } = useNotifications();
+  const { toasts, dismissToast, navBadges, refreshNavBadges } = useNotifications();
   const location = useLocation();
   const navigate = useNavigate();
 
@@ -152,6 +152,11 @@ export function AppShell() {
   useEffect(() => {
     document.title = `${pageTitle} | BodyShift – The Body Shop`;
   }, [pageTitle]);
+
+  // Refresh pending-action nav badges on route navigation so completed actions clear immediately (T156)
+  useEffect(() => {
+    void refreshNavBadges();
+  }, [location.pathname, refreshNavBadges]);
 
   // Modal drawer keyboard handling: move initial focus inside, trap Tab, close on Escape,
   // and restore focus to the menu button on close.
@@ -210,24 +215,30 @@ export function AppShell() {
     <ul className="space-y-1">
       {items.map((item) => {
         const Icon = item.icon;
-        const chatBadgeCount = item.to === "/chat" ? unreadChatCount : 0;
+        const badgeCount = navBadges[item.to] ?? 0;
+        const badgeAriaNoun =
+          item.to === "/chat"
+            ? "ulæste beskeder"
+            : item.to === "/opslagstavle"
+              ? "ulæste opslag"
+              : "afventende handlinger";
         return (
           <li key={item.to}>
             <NavLink
               to={item.to}
               onClick={onNavigate}
               aria-label={
-                chatBadgeCount > 0
-                  ? `${item.label} (${chatBadgeCount} ulæste beskeder)`
+                badgeCount > 0
+                  ? `${item.label} (${badgeCount} ${badgeAriaNoun})`
                   : undefined
               }
               className={({ isActive }) =>
                 [
                   "flex min-h-[44px] items-center gap-3 rounded-xl px-3 py-2 text-sm transition",
-                  chatBadgeCount > 0 ? "font-bold text-white" : "font-medium",
+                  badgeCount > 0 ? "font-bold text-white" : "font-medium",
                   isActive
                     ? "bg-brand-800 text-white shadow-sm"
-                    : chatBadgeCount > 0
+                    : badgeCount > 0
                       ? "bg-brand-800/40 text-white hover:bg-brand-800/70"
                       : "text-brand-100 hover:bg-brand-800/60 hover:text-white",
                 ].join(" ")
@@ -235,12 +246,12 @@ export function AppShell() {
             >
               <Icon className="h-4 w-4 shrink-0" aria-hidden={true} />
               <span className="truncate">{item.label}</span>
-              {chatBadgeCount > 0 && (
+              {badgeCount > 0 && (
                 <span
                   aria-hidden={true}
                   className="ml-auto inline-flex min-h-[20px] min-w-[20px] shrink-0 items-center justify-center rounded-full bg-red-600 px-1.5 text-[11px] font-bold leading-none text-white tabular-nums shadow-sm"
                 >
-                  {chatBadgeCount > 99 ? "99+" : chatBadgeCount}
+                  {badgeCount > 99 ? "99+" : badgeCount}
                 </span>
               )}
             </NavLink>
@@ -376,23 +387,29 @@ export function AppShell() {
         <ul className="grid grid-cols-5">
           {MOBILE_BOTTOM_TABS.map((item) => {
             const Icon = item.icon;
-            const chatBadgeCount = item.to === "/chat" ? unreadChatCount : 0;
+            const badgeCount = navBadges[item.to] ?? 0;
+            const badgeAriaNoun =
+              item.to === "/chat"
+                ? "ulæste beskeder"
+                : item.to === "/opslagstavle"
+                  ? "ulæste opslag"
+                  : "afventende handlinger";
             return (
               <li key={item.to}>
                 <NavLink
                   to={item.to}
                   aria-label={
-                    chatBadgeCount > 0
-                      ? `${item.label} (${chatBadgeCount} ulæste beskeder)`
+                    badgeCount > 0
+                      ? `${item.label} (${badgeCount} ${badgeAriaNoun})`
                       : undefined
                   }
                   className={({ isActive }) =>
                     [
                       "flex min-h-[58px] flex-col items-center justify-center gap-1 px-1 py-2 text-[11px] transition",
-                      chatBadgeCount > 0 ? "font-bold" : "font-medium",
+                      badgeCount > 0 ? "font-bold" : "font-medium",
                       isActive
                         ? "font-semibold text-brand-800"
-                        : chatBadgeCount > 0
+                        : badgeCount > 0
                           ? "text-stone-900"
                           : "text-stone-600 hover:text-stone-900",
                     ].join(" ")
@@ -400,12 +417,12 @@ export function AppShell() {
                 >
                   <span className="relative inline-flex">
                     <Icon className="h-5 w-5" aria-hidden={true} />
-                    {chatBadgeCount > 0 && (
+                    {badgeCount > 0 && (
                       <span
                         aria-hidden={true}
                         className="absolute -right-2.5 -top-1.5 inline-flex min-h-[16px] min-w-[16px] items-center justify-center rounded-full bg-red-600 px-1 text-[10px] font-bold leading-none text-white tabular-nums"
                       >
-                        {chatBadgeCount > 99 ? "99+" : chatBadgeCount}
+                        {badgeCount > 99 ? "99+" : badgeCount}
                       </span>
                     )}
                   </span>

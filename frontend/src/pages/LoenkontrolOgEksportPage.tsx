@@ -41,14 +41,18 @@ import {
   PayrollExportBlockedApiError,
   approveOrReturnTimeEntry,
   downloadPayrollCsv,
+  fetchScheduleDetail,
+  fetchSchedules,
   fetchTimeEntries,
 } from "../api/client";
 import type {
   PayrollBlockingEntry,
+  ScheduleDetail,
   TimeControlPeriodResponse,
   TimeEntryDetailWithSupplements,
   TimeEntryStatus,
 } from "../api/types";
+import { ScheduleBudgetPanel } from "../components/ScheduleBudgetPanel";
 
 const STORE_TIMEZONE = "Europe/Copenhagen";
 
@@ -249,6 +253,8 @@ export function LoenkontrolOgEksportPage() {
   const [selectedPeriod, setSelectedPeriod] = useState<string>(currentMonthPeriod);
   const [statusFilter, setStatusFilter] = useState<StatusFilter>("ALL");
   const [periodData, setPeriodData] = useState<TimeControlPeriodResponse | null>(null);
+  const [budgetScheduleDetail, setBudgetScheduleDetail] =
+    useState<ScheduleDetail | null>(null);
 
   const [isLoading, setIsLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
@@ -286,11 +292,36 @@ export function LoenkontrolOgEksportPage() {
       setIsLoading(true);
       setLoadError(null);
       try {
-        const data = await fetchTimeEntries(selectedPeriod, signal);
+        const [data, schedules] = await Promise.all([
+          fetchTimeEntries(selectedPeriod, signal),
+          fetchSchedules(signal).catch(() => []),
+        ]);
         if (signal?.aborted) return;
         setPeriodData(data);
         if (data.can_export_payroll) {
           setExportBlockingEntries([]);
+        }
+        // Load matching schedule's norm-hours & estimated wage-budget summary (T154)
+        const periodStart = `${selectedPeriod}-01`;
+        const [yNum, mNum] = selectedPeriod.split("-").map(Number);
+        const lastDay = new Date(Date.UTC(yNum, mNum, 0)).getUTCDate();
+        const periodEnd = `${selectedPeriod}-${pad2(lastDay)}`;
+        const overlapping = schedules.filter(
+          (s) => s.start_date <= periodEnd && s.end_date >= periodStart
+        );
+        const preferred =
+          overlapping.find((s) => s.status === "UDGIVET") ??
+          overlapping[0] ??
+          null;
+        if (preferred) {
+          const detail = await fetchScheduleDetail(preferred.id, signal).catch(
+            () => null
+          );
+          if (!signal?.aborted) {
+            setBudgetScheduleDetail(detail);
+          }
+        } else {
+          setBudgetScheduleDetail(null);
         }
       } catch (err) {
         if (signal?.aborted) return;
@@ -827,6 +858,15 @@ export function LoenkontrolOgEksportPage() {
           </p>
         </div>
       </section>
+
+      {/* Normtimer & estimeret lønbudget (US-08 / T154 — lives exclusively in Lønkontrol) */}
+      {budgetScheduleDetail?.budget_summary && (
+        <ScheduleBudgetPanel
+          budget={budgetScheduleDetail.budget_summary}
+          startDate={budgetScheduleDetail.start_date}
+          endDate={budgetScheduleDetail.end_date}
+        />
+      )}
 
       {/* Main Content */}
       {loadError ? (

@@ -480,24 +480,24 @@ async def test_t149_chat_threads_return_last_message_preview(
 
 
 @pytest.mark.asyncio
-async def test_t151_open_shift_post_notifies_eligible_and_blocks_non_keyholder_claim(
+async def test_t151_t154_open_shift_post_notifies_eligible_and_respects_day_keyholder_coverage(
     started_app: Any,
     manager_client: httpx.AsyncClient,
     db_schema: Any,
     test_settings: Settings,
 ) -> None:
-    """T151: Posting LEDIG_VAGT notifies eligible staff & blocks non-keyholder Åbnevagt claim."""
+    """T151+T154: LEDIG_VAGT notifies eligible staff; sole keyholder blocks Sofie, 2+ allows her."""
     anna_id = _lookup_employee_id(db_schema, DEMO_EMAILS["anna"])
     maja_id = _lookup_employee_id(db_schema, DEMO_EMAILS["maja"])
     jasmina_id = _lookup_employee_id(db_schema, DEMO_EMAILS["jasmina"])
+    freja_id = _lookup_employee_id(db_schema, DEMO_EMAILS["freja"])
     sofie_id = _lookup_employee_id(db_schema, DEMO_EMAILS["sofie"])
 
-    # Create a dedicated free keyholder so we can verify targeted open-shift notifications
     create_kh = await manager_client.post(
         "/api/v1/employees",
         json={
-            "full_name": "Laura Nøglebærer",
-            "email": "laura.t151@bodyshift.dk",
+            "full_name": "Klara Nøglebærer",
+            "email": "klara.t154@bodyshift.dk",
             "role": "BUTIKSMEDARBEJDER",
             "contract_weekly_hours": 25,
             "hourly_wage_dkk": 175,
@@ -505,52 +505,47 @@ async def test_t151_open_shift_post_notifies_eligible_and_blocks_non_keyholder_c
         },
     )
     assert create_kh.status_code == 201
-    laura_id = UUID(create_kh.json()["employee"]["id"])
+    klara_id = UUID(create_kh.json()["employee"]["id"])
 
     settings_res = await manager_client.get("/api/v1/store-settings")
     shift_types = {st["code"]: st["id"] for st in settings_res.json()["shift_types"]}
 
-    day = date(2027, 11, 22)  # Monday, open 10:00-19:00
-    sched = (
+    # Day A (sole opening keyholder Maja): Sofie MUST be blocked by day-level KEYHOLDER_COVERAGE
+    day_sole = date(2027, 11, 22)
+    sched_sole = (
         await manager_client.post(
             "/api/v1/schedules",
             json={
-                "name": "T151 Open Shift Test",
-                "start_date": day.isoformat(),
-                "end_date": day.isoformat(),
+                "name": "T154 Sole Keyholder",
+                "start_date": day_sole.isoformat(),
+                "end_date": day_sole.isoformat(),
             },
         )
     ).json()
-    sched_id = sched["id"]
-
-    # Anna works VAREOPFYLDNING 08:00-12:00 (overlaps 10:00-10:30 opening window!)
-    # Maja works AABNEVAGT 09:45-15:45; Jasmina works LUKKEVAGT 13:15-19:15;
-    # Freja works MELLEMVAGT 10:00-19:00 so MIN_STAFFING_2 is fully covered.
-    freja_id = _lookup_employee_id(db_schema, DEMO_EMAILS["freja"])
     for st_code, emp_id, s_hm, e_hm, brk in (
-        ("VAREOPFYLDNING", anna_id, (8, 0), (12, 0), 0),
         ("AABNEVAGT", maja_id, (9, 45), (15, 45), 30),
         ("LUKKEVAGT", jasmina_id, (13, 15), (19, 15), 30),
         ("MELLEMVAGT", freja_id, (10, 0), (19, 0), 30),
     ):
         res = await manager_client.post(
-            f"/api/v1/schedules/{sched_id}/shifts",
+            f"/api/v1/schedules/{sched_sole['id']}/shifts",
             json={
                 "shift_type_id": shift_types[st_code],
                 "employee_id": str(emp_id),
-                "starts_at": _cph_iso(day, s_hm[0], s_hm[1]),
-                "ends_at": _cph_iso(day, e_hm[0], e_hm[1]),
+                "starts_at": _cph_iso(day_sole, s_hm[0], s_hm[1]),
+                "ends_at": _cph_iso(day_sole, e_hm[0], e_hm[1]),
                 "break_minutes": brk,
             },
         )
         assert res.status_code == 201
         if st_code == "AABNEVAGT":
-            maja_shift_id = res.json()["id"]
-
-    assert (await manager_client.post(f"/api/v1/schedules/{sched_id}/publish")).status_code == 200
+            maja_sole_shift_id = res.json()["id"]
+    assert (
+        await manager_client.post(f"/api/v1/schedules/{sched_sole['id']}/publish")
+    ).status_code == 200
 
     with db_schema.uow_factory() as uow:
-        laura_before = len(uow.notifications.list_for_employee(laura_id, limit=50))
+        klara_before = len(uow.notifications.list_for_employee(klara_id, limit=50))
         sofie_before = len(uow.notifications.list_for_employee(sofie_id, limit=50))
 
     maja_token = create_direct_session_token(db_schema.uow_factory, DEMO_EMAILS["maja"])
@@ -562,42 +557,83 @@ async def test_t151_open_shift_post_notifies_eligible_and_blocks_non_keyholder_c
         base_url="http://testserver",
         cookies={test_settings.session_cookie_name: maja_token},
     ) as maja_client:
-        post_open = await maja_client.post(f"/api/v1/shifts/{maja_shift_id}/post-open")
+        post_open = await maja_client.post(f"/api/v1/shifts/{maja_sole_shift_id}/post-open")
         assert post_open.status_code == 200
         assert post_open.json()["open_status"] == "LEDIG_VAGT"
 
-    # Eligible keyholder Laura MUST receive notification; ineligible NYANSAT Sofie MUST NOT
+    # Eligible keyholder Klara notified; ineligible NYANSAT Sofie NOT notified & blocked (409)
     with db_schema.uow_factory() as uow:
-        laura_notifs = uow.notifications.list_for_employee(laura_id, limit=50)
-        assert len(laura_notifs) == laura_before + 1
-        assert any(
-            n.category == "SWAP_AND_SICK" and "ledig vagt" in n.title_da.lower()
-            for n in laura_notifs
-        )
-        sofie_notifs = uow.notifications.list_for_employee(sofie_id, limit=50)
-        assert len(sofie_notifs) == sofie_before
+        klara_notifs = uow.notifications.list_for_employee(klara_id, limit=50)
+        assert len(klara_notifs) == klara_before + 1
+        assert len(uow.notifications.list_for_employee(sofie_id, limit=50)) == sofie_before
 
-    # Even though Anna's Vareopfyldning overlaps 10:00-10:30, Sofie (NYANSAT) MUST be blocked
-    # from claiming Maja's AABNEVAGT both in /shifts/open and on POST /swap-requests
     async with httpx.AsyncClient(
         transport=transport,
         base_url="http://testserver",
         cookies={test_settings.session_cookie_name: sofie_token},
     ) as sofie_client:
         open_list = (await sofie_client.get("/api/v1/shifts/open")).json()
-        entry = next(item for item in open_list if item["shift"]["id"] == maja_shift_id)
-        assert entry["is_eligible"] is False
-        assert any("åbne-/lukkeansvarlig" in r.lower() for r in entry["ineligible_reasons_da"])
+        sole_entry = next(item for item in open_list if item["shift"]["id"] == maja_sole_shift_id)
+        assert sole_entry["is_eligible"] is False
+        assert any("åbne-/lukkeansvarlig" in r.lower() for r in sole_entry["ineligible_reasons_da"])
 
-        claim_attempt = await sofie_client.post(
+        blocked_claim = await sofie_client.post(
             "/api/v1/swap-requests",
+            json={"request_type": "OPEN_SHIFT_CLAIM", "source_shift_id": maja_sole_shift_id},
+        )
+        assert blocked_claim.status_code == 409
+        assert blocked_claim.json()["code"] == "COMPLIANCE_VIOLATION"
+
+    # Day B (2+ keyholders cover opening: Anna 09:45-16:00 + Maja 09:45-15:45):
+    # Sofie IS supervised 100% AND Anna covers opening -> Sofie MUST be eligible (T154)!
+    day_dual = date(2027, 11, 24)
+    sched_dual = (
+        await manager_client.post(
+            "/api/v1/schedules",
             json={
-                "request_type": "OPEN_SHIFT_CLAIM",
-                "source_shift_id": maja_shift_id,
+                "name": "T154 Dual Keyholder",
+                "start_date": day_dual.isoformat(),
+                "end_date": day_dual.isoformat(),
             },
         )
-        assert claim_attempt.status_code == 409
-        assert claim_attempt.json()["code"] == "COMPLIANCE_VIOLATION"
+    ).json()
+    for st_code, emp_id, s_hm, e_hm, brk in (
+        ("AABNEVAGT", anna_id, (9, 45), (16, 0), 30),
+        ("AABNEVAGT", maja_id, (9, 45), (15, 45), 30),
+        ("LUKKEVAGT", jasmina_id, (13, 15), (19, 15), 30),
+        ("MELLEMVAGT", freja_id, (13, 0), (19, 0), 30),
+    ):
+        res = await manager_client.post(
+            f"/api/v1/schedules/{sched_dual['id']}/shifts",
+            json={
+                "shift_type_id": shift_types[st_code],
+                "employee_id": str(emp_id),
+                "starts_at": _cph_iso(day_dual, s_hm[0], s_hm[1]),
+                "ends_at": _cph_iso(day_dual, e_hm[0], e_hm[1]),
+                "break_minutes": brk,
+            },
+        )
+        assert res.status_code == 201
+        if emp_id == maja_id:
+            maja_dual_shift_id = res.json()["id"]
+    assert (
+        await manager_client.post(f"/api/v1/schedules/{sched_dual['id']}/publish")
+    ).status_code == 200
+
+    async with httpx.AsyncClient(
+        transport=transport,
+        base_url="http://testserver",
+        cookies={test_settings.session_cookie_name: maja_token},
+    ) as maja_client:
+        eligible_resp = await maja_client.get(
+            f"/api/v1/shifts/{maja_dual_shift_id}/eligible-colleagues"
+        )
+        assert eligible_resp.status_code == 200
+        sofie_cand = next(
+            c for c in eligible_resp.json() if c["employee"]["id"] == str(sofie_id)
+        )
+        assert sofie_cand["is_eligible"] is True
+        assert sofie_cand["ineligible_reasons_da"] == []
 
 
 @pytest.mark.asyncio
@@ -665,3 +701,102 @@ async def test_t152_strict_shift_type_hours_api_rejects_1015_open_and_1845_close
         },
     )
     assert valid_open.status_code == 201
+
+
+@pytest.mark.asyncio
+async def test_t155_chat_read_receipts_populated_on_thread_open(
+    started_app: Any,
+    manager_client: httpx.AsyncClient,
+    db_schema: Any,
+    test_settings: Settings,
+) -> None:
+    """T155: Opening a chat thread persists last_read_at and exposes read_receipts on threads."""
+    freja_id = _lookup_employee_id(db_schema, DEMO_EMAILS["freja"])
+    freja_token = create_direct_session_token(db_schema.uow_factory, DEMO_EMAILS["freja"])
+
+    dm_resp = await manager_client.post(
+        "/api/v1/chat/threads",
+        json={"thread_type": "DIRECT_1_TO_1", "other_employee_id": str(freja_id)},
+    )
+    assert dm_resp.status_code == 200
+    dm_id = dm_resp.json()["id"]
+
+    send_resp = await manager_client.post(
+        f"/api/v1/chat/threads/{dm_id}/messages",
+        json={"body": "Bekræft gerne når du har læst denne besked."},
+    )
+    assert send_resp.status_code == 201
+
+    # Before Freja reads: Anna sees no receipt for Freja after this message
+    before_threads = (await manager_client.get("/api/v1/chat/threads")).json()
+    before_dm = next(t for t in before_threads if t["id"] == dm_id)
+    assert not any(r["employee_id"] == str(freja_id) for r in before_dm["read_receipts"])
+
+    # Freja opens the thread -> GET messages marks thread read
+    transport = httpx.ASGITransport(app=started_app)
+    async with httpx.AsyncClient(
+        transport=transport,
+        base_url="http://testserver",
+        cookies={test_settings.session_cookie_name: freja_token},
+    ) as freja_client:
+        assert (await freja_client.get(f"/api/v1/chat/threads/{dm_id}/messages")).status_code == 200
+
+    # After Freja reads: Anna sees Freja's read_receipt with employee_name & last_read_at
+    after_threads = (await manager_client.get("/api/v1/chat/threads")).json()
+    after_dm = next(t for t in after_threads if t["id"] == dm_id)
+    freja_receipt = next(
+        (r for r in after_dm["read_receipts"] if r["employee_id"] == str(freja_id)),
+        None,
+    )
+    assert freja_receipt is not None
+    assert freja_receipt["employee_name"] == "Freja Lindholm"
+    assert freja_receipt["last_read_at"] is not None
+
+
+@pytest.mark.asyncio
+async def test_t158_locked_critical_alerts_auto_bound_clockin_and_9_seeded_staff(
+    started_app: Any,
+    manager_client: httpx.AsyncClient,
+    employee_client: httpx.AsyncClient,
+    db_schema: Any,
+    test_settings: Settings,
+) -> None:
+    """T158: Locked critical alerts, auto-bound/409 NO_SHIFT_TODAY clock-in, 9 seeded staff."""
+    # 1. Attempting to disable receive_critical_shift_alerts stays locked True
+    put_prefs = await employee_client.put(
+        "/api/v1/notifications/preferences",
+        json={"receive_critical_shift_alerts": False, "quiet_on_days_off": True},
+    )
+    assert put_prefs.status_code == 200
+    assert put_prefs.json()["receive_critical_shift_alerts"] is True
+    assert put_prefs.json()["quiet_on_days_off"] is True
+
+    # 2. Verify 9 seeded employees (1 Butikschef 37t + 8 Butiksmedarbejdere: 2x37, 2x20, 3x15, 1x12)
+    emps = (await manager_client.get("/api/v1/employees")).json()
+    assert len(emps) == 9
+    managers = [e for e in emps if e["role"] == "BUTIKSCHEF"]
+    staff = [e for e in emps if e["role"] == "BUTIKSMEDARBEJDER"]
+    assert len(managers) == 1
+    assert float(managers[0]["contract_weekly_hours"]) == 37.0
+    assert sorted(float(e["contract_weekly_hours"]) for e in staff) == [
+        12.0,
+        15.0,
+        15.0,
+        15.0,
+        20.0,
+        20.0,
+        37.0,
+        37.0,
+    ]
+
+    # 3. Employee with no shift today gets 409 NO_SHIFT_TODAY when clocking in with shift_id=None
+    camilla_token = create_direct_session_token(db_schema.uow_factory, "camilla@bodyshift.dk")
+    transport = httpx.ASGITransport(app=started_app)
+    async with httpx.AsyncClient(
+        transport=transport,
+        base_url="http://testserver",
+        cookies={test_settings.session_cookie_name: camilla_token},
+    ) as camilla_client:
+        blocked_ci = await camilla_client.post("/api/v1/time-entries/clock-in", json={})
+        assert blocked_ci.status_code == 409
+        assert blocked_ci.json()["code"] == "NO_SHIFT_TODAY"

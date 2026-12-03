@@ -25,6 +25,7 @@ from bodyshift.presentation.schemas.chat import (
     ChatMessageCreate,
     ChatMessageKindEnum,
     ChatMessageRead,
+    ChatReadReceipt,
     ChatShiftContext,
     ChatThreadCreate,
     ChatThreadRead,
@@ -78,6 +79,14 @@ def _to_thread_dto(item: ChatThreadItem) -> ChatThreadRead:
             if item.last_message is not None
             else None
         ),
+        read_receipts=[
+            ChatReadReceipt(
+                employee_id=receipt.employee_id,
+                employee_name=receipt.employee_name,
+                last_read_at=receipt.last_read_at,
+            )
+            for receipt in item.read_receipts
+        ],
     )
 
 

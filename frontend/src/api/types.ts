@@ -524,6 +524,12 @@ export interface ChatShiftContext {
   open_status: ShiftOpenStatus;
 }
 
+export interface ChatReadReceipt {
+  employee_id: string;
+  employee_name: string;
+  last_read_at: string;
+}
+
 export interface ChatThreadRead {
   id: string;
   thread_type: ChatThreadType;
@@ -532,6 +538,7 @@ export interface ChatThreadRead {
   members: EmployeeColleagueSummary[];
   created_at: string;
   last_message?: ChatMessageRead | null;
+  read_receipts?: ChatReadReceipt[];
 }
 
 export interface ChatMessageCreate {
@@ -627,6 +634,7 @@ export interface PushSubscriptionCreate {
 
 export type WebSocketEventName =
   | "chat.message"
+  | "chat.read"
   | "notification.created"
   | "schedule.published"
   | "shift.updated"

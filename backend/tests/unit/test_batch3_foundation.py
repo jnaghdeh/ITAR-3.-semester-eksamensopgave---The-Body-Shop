@@ -1330,10 +1330,10 @@ class TestLivePostgresBatch3Isolated:
             assert seed_database(pool, seed_dev_password=seed_pwd, today=anchor_day) is True
 
             with pool.connection() as conn, conn.cursor() as cur:
-                # Verify 5 demo accounts & Argon2id hashes
+                # Verify 9 demo accounts (1 Butikschef + 8 Butiksmedarbejdere) & Argon2id hashes
                 cur.execute(
                     """
-                    SELECT email, password_hash, must_change_password
+                    SELECT email, role, contract_weekly_hours, password_hash, must_change_password
                     FROM employees
                     ORDER BY email
                     """
@@ -1341,11 +1341,21 @@ class TestLivePostgresBatch3Isolated:
                 emps = cur.fetchall()
                 assert [e["email"] for e in emps] == [
                     "anna@bodyshift.dk",
+                    "camilla@bodyshift.dk",
+                    "emilie@bodyshift.dk",
                     "freja@bodyshift.dk",
                     "jasmina@bodyshift.dk",
+                    "laura@bodyshift.dk",
                     "maja@bodyshift.dk",
+                    "nadia@bodyshift.dk",
                     "sofie@bodyshift.dk",
                 ]
+                staff_hours = sorted(
+                    float(e["contract_weekly_hours"])
+                    for e in emps
+                    if e["role"] == "BUTIKSMEDARBEJDER"
+                )
+                assert staff_hours == [12.0, 15.0, 15.0, 15.0, 20.0, 20.0, 37.0, 37.0]
                 hasher = PasswordHash((Argon2Hasher(),))
                 assert all(
                     (not e["must_change_password"]) and hasher.verify(seed_pwd, e["password_hash"])

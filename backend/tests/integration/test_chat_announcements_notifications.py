@@ -585,7 +585,15 @@ async def test_us15_announcements_targeting_rbac_idempotent_receipts_and_roster(
     seeded_read_names = {r["employee"]["full_name"] for r in seeded["read_by"]}
     seeded_unread_names = {e["full_name"] for e in seeded["unread_by"]}
     assert seeded_read_names == {"Anna Jacobsen", "Jasmina El-Khoury"}
-    assert seeded_unread_names == {"Freja Lindholm", "Maja Sørensen", "Sofie Nørgaard"}
+    assert seeded_unread_names == {
+        "Camilla Lind",
+        "Emilie Krogh",
+        "Freja Lindholm",
+        "Laura Bjerre",
+        "Maja Sørensen",
+        "Nadia Vestergaard",
+        "Sofie Nørgaard",
+    }
     # GDPR projection invariant: no wages/phone/email in read_by or unread_by
     for entry in seeded["unread_by"]:
         assert "hourly_wage_dkk" not in entry
@@ -634,9 +642,13 @@ async def test_us15_announcements_targeting_rbac_idempotent_receipts_and_roster(
         assert all_ann["is_read_by_me"] is True
         assert all_ann["read_by"] == []
         assert {e["full_name"] for e in all_ann["unread_by"]} == {
+            "Camilla Lind",
+            "Emilie Krogh",
             "Freja Lindholm",
             "Jasmina El-Khoury",
+            "Laura Bjerre",
             "Maja Sørensen",
+            "Nadia Vestergaard",
             "Sofie Nørgaard",
         }
 
@@ -653,6 +665,8 @@ async def test_us15_announcements_targeting_rbac_idempotent_receipts_and_roster(
         keyholder_ann_id = keyholder_ann["id"]
         assert keyholder_ann["read_by"] == []
         assert {e["full_name"] for e in keyholder_ann["unread_by"]} == {
+            "Camilla Lind",
+            "Emilie Krogh",
             "Jasmina El-Khoury",
             "Maja Sørensen",
         }
@@ -730,9 +744,11 @@ async def test_us15_announcements_targeting_rbac_idempotent_receipts_and_roster(
         assert len(anna_after_first["read_by"]) == 1
         assert anna_after_first["read_by"][0]["employee"]["full_name"] == "Jasmina El-Khoury"
         first_read_at = anna_after_first["read_by"][0]["read_at"]
-        assert [e["full_name"] for e in anna_after_first["unread_by"]] == [
-            "Maja Sørensen"
-        ]
+        assert {e["full_name"] for e in anna_after_first["unread_by"]} == {
+            "Camilla Lind",
+            "Emilie Krogh",
+            "Maja Sørensen",
+        }
 
         # Calling POST /read a second time is idempotent (same read_at, still 1 receipt)
         second_read = await jasmina_client.post(
@@ -818,7 +834,10 @@ async def test_us15_announcements_targeting_rbac_idempotent_receipts_and_roster(
             for a in (await manager_client.get("/api/v1/announcements")).json()
             if a["id"] == keyholder_ann_id
         )
-        assert anna_after_deactivations["unread_by"] == []
+        assert {e["full_name"] for e in anna_after_deactivations["unread_by"]} == {
+            "Camilla Lind",
+            "Emilie Krogh",
+        }
         jasmina_receipt = next(
             r
             for r in anna_after_deactivations["read_by"]

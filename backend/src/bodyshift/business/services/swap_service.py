@@ -44,10 +44,6 @@ from bodyshift.business.models import (
     StoreOpeningHour,
     SwapRequestItem,
 )
-from bodyshift.business.rules.competencies import (
-    RULE_KEYHOLDER_COVERAGE,
-    is_keyholder,
-)
 from bodyshift.business.rules.engine import (
     CONTEXT_SWAP_APPROVAL,
     RuleEmployeeInput,
@@ -407,43 +403,6 @@ class SwapService:
                 store_timezone=self._store_timezone,
             )
             warnings = _dedupe_warnings([*warnings, *counter_warnings])
-
-        # Enforce shift-role keyholder competency on Åbnevagt / Lukkevagt swaps & open-shift claims
-        # even when another keyholder happens to overlap opening/closing (e.g. Vareopfyldning).
-        role_warnings: list[ComplianceWarningData] = []
-        for target_shift, target_emp_id in (
-            (new_source, candidate_employee_id),
-            (new_counter, source_shift.employee_id if new_counter is not None else None),
-        ):
-            if target_shift is None or target_emp_id is None:
-                continue
-            code = (target_shift.shift_type_code or "").upper()
-            if code not in ("AABNEVAGT", "LUKKEVAGT"):
-                continue
-            cand_emp = employees.get(target_emp_id)
-            if cand_emp is not None and not is_keyholder(cand_emp.competencies):
-                shift_label = "Åbnevagten" if code == "AABNEVAGT" else "Lukkevagten"
-                day_str = (
-                    target_shift.local_date.strftime("%d/%m/%Y")
-                    if target_shift.local_date is not None
-                    else target_shift.starts_at.astimezone(self._tz).strftime("%d/%m/%Y")
-                )
-                role_warnings.append(
-                    ComplianceWarningData(
-                        rule_code=RULE_KEYHOLDER_COVERAGE,
-                        severity="BLOCKING",
-                        employee_id=target_emp_id,
-                        local_date=target_shift.local_date,
-                        message_da=(
-                            f"{shift_label} d. {day_str} kræver kompetencen "
-                            f"Åbne-/lukkeansvarlig ({cand_emp.full_name} mangler denne kompetence)."
-                        ),
-                        can_override=True,
-                    )
-                )
-
-        if role_warnings:
-            warnings = _dedupe_warnings([*warnings, *role_warnings])
 
         return warnings
 

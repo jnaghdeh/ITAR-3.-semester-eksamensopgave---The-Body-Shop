@@ -68,13 +68,13 @@ import type {
   ShiftTypeRead,
   ShiftUpsertRequest,
   SickReportRead,
+  StoreOpeningHour,
   UnavailabilityRead,
 } from "../api/types";
 import {
   ComplianceWarningModal,
   getComplianceRuleMeta,
 } from "../components/ComplianceWarningModal";
-import { ScheduleBudgetPanel } from "../components/ScheduleBudgetPanel";
 import { ShiftCard, formatShiftTimeDa } from "../components/ShiftCard";
 import { ShiftChecklistHandoverPanel } from "../components/ShiftChecklistHandoverPanel";
 import { TemplateControlsPanel } from "../components/TemplateControlsPanel";
@@ -247,6 +247,7 @@ export function PlanlaeggerPage() {
   const [selectedScheduleId, setSelectedScheduleId] = useState<string>("");
   const [detail, setDetail] = useState<ScheduleDetail | null>(null);
   const [shiftTypes, setShiftTypes] = useState<ShiftTypeRead[]>([]);
+  const [openingHours, setOpeningHours] = useState<StoreOpeningHour[]>([]);
   const [employees, setEmployees] = useState<EmployeeManagerDetail[]>([]);
   const [periods, setPeriods] = useState<PlanningPeriodRead[]>([]);
   const [sickReports, setSickReports] = useState<SickReportRead[]>([]);
@@ -334,6 +335,7 @@ export function PlanlaeggerPage() {
         ]);
       setSchedules(schedList);
       setShiftTypes(settingsData.shift_types);
+      setOpeningHours(settingsData.opening_hours);
       setEmployees(empList.filter((e) => e.is_active));
       setPeriods(periodList);
       setSickReports(sickList);
@@ -607,19 +609,120 @@ export function PlanlaeggerPage() {
     }
   };
 
+  const parseHhmmToMinutes = (hhmm: string): number => {
+    const [hStr, mStr] = hhmm.split(":");
+    const h = Number(hStr);
+    const m = Number(mStr);
+    if (Number.isNaN(h) || Number.isNaN(m)) return 600;
+    return h * 60 + m;
+  };
+
+  const formatMinutesToHhmm = (totalMinutes: number): string => {
+    const clamped = Math.max(0, Math.min(23 * 60 + 55, totalMinutes));
+    const h = Math.floor(clamped / 60);
+    const m = clamped % 60;
+    return `${String(h).padStart(2, "0")}:${String(m).padStart(2, "0")}`;
+  };
+
+  const getStoreHoursForDate = (
+    dateStr?: string
+  ): { opensMin: number; closesMin: number; opensHhmm: string; closesHhmm: string } => {
+    if (dateStr) {
+      const parts = dateStr.split("-").map(Number);
+      if (parts.length === 3 && !parts.some(Number.isNaN)) {
+        const [y, m, d] = parts;
+        // Nytårsaftensdag (31 Dec): reduced 10:00–14:00 opening hours
+        if (m === 12 && d === 31) {
+          return {
+            opensMin: 10 * 60,
+            closesMin: 14 * 60,
+            opensHhmm: "10:00",
+            closesHhmm: "14:00",
+          };
+        }
+        const jsDay = new Date(y, m - 1, d).getDay(); // 0=Sun..6=Sat
+        const weekday = (jsDay + 6) % 7; // 0=Mon..6=Sun
+        const configured = openingHours.find((row) => row.weekday === weekday);
+        if (configured && configured.opens_at && configured.closes_at) {
+          const opensHhmm = configured.opens_at.slice(0, 5);
+          const closesHhmm = configured.closes_at.slice(0, 5);
+          return {
+            opensMin: parseHhmmToMinutes(opensHhmm),
+            closesMin: parseHhmmToMinutes(closesHhmm),
+            opensHhmm,
+            closesHhmm,
+          };
+        }
+        if (weekday >= 5) {
+          return {
+            opensMin: 10 * 60,
+            closesMin: 16 * 60 + 30,
+            opensHhmm: "10:00",
+            closesHhmm: "16:30",
+          };
+        }
+      }
+    }
+    return {
+      opensMin: 10 * 60,
+      closesMin: 19 * 60,
+      opensHhmm: "10:00",
+      closesHhmm: "19:00",
+    };
+  };
+
   const defaultShiftTimesForType = (
-    shiftTypeCode?: string
+    shiftTypeCode?: string,
+    dateStr?: string
   ): { start_time: string; end_time: string; break_minutes: string } => {
+    const { opensMin, closesMin } = getStoreHoursForDate(dateStr);
+    const openDuration = closesMin - opensMin;
+
     switch (shiftTypeCode) {
-      case "AABNEVAGT":
-        return { start_time: "09:45", end_time: "15:45", break_minutes: "30" };
-      case "LUKKEVAGT":
-        return { start_time: "13:15", end_time: "19:15", break_minutes: "30" };
-      case "VAREOPFYLDNING":
-        return { start_time: "08:00", end_time: "12:00", break_minutes: "0" };
+      case "AABNEVAGT": {
+        const startMin = opensMin - 15;
+        const endMin =
+          openDuration <= 7 * 60 ? closesMin + 15 : opensMin + 5 * 60 + 45;
+        const gross = endMin - startMin;
+        return {
+          start_time: formatMinutesToHhmm(startMin),
+          end_time: formatMinutesToHhmm(endMin),
+          break_minutes: gross >= 6 * 60 ? "30" : "0",
+        };
+      }
+      case "LUKKEVAGT": {
+        const endMin = closesMin + 15;
+        const startMin =
+          openDuration <= 7 * 60
+            ? Math.max(opensMin, closesMin - 5 * 60)
+            : closesMin - 5 * 60 - 45;
+        const gross = endMin - startMin;
+        return {
+          start_time: formatMinutesToHhmm(startMin),
+          end_time: formatMinutesToHhmm(endMin),
+          break_minutes: gross >= 6 * 60 ? "30" : "0",
+        };
+      }
+      case "VAREOPFYLDNING": {
+        const startMin = Math.max(6 * 60, opensMin - 2 * 60);
+        const endMin = opensMin + 2 * 60;
+        return {
+          start_time: formatMinutesToHhmm(startMin),
+          end_time: formatMinutesToHhmm(endMin),
+          break_minutes: "0",
+        };
+      }
       case "MELLEMVAGT":
-      default:
-        return { start_time: "11:00", end_time: "16:00", break_minutes: "0" };
+      default: {
+        const startMin = Math.min(opensMin + 60, Math.max(opensMin, closesMin - 4 * 60));
+        const endMin = Math.min(startMin + 5 * 60, closesMin);
+        const gross = endMin - startMin;
+        return {
+          start_time: formatMinutesToHhmm(startMin),
+          end_time: formatMinutesToHhmm(endMin),
+          break_minutes: gross >= 6 * 60 ? "30" : "0",
+        };
+      }
     }
   };
 
@@ -628,7 +731,7 @@ export function PlanlaeggerPage() {
     setConfirmDeleteShift(false);
     setShiftFormError(null);
     const defaultType = shiftTypes[0];
-    const defaults = defaultShiftTimesForType(defaultType?.code);
+    const defaults = defaultShiftTimesForType(defaultType?.code, dateStr);
     setShiftForm({
       date: dateStr,
       shift_type_id: defaultType?.id ?? "",
@@ -1577,15 +1680,6 @@ export function PlanlaeggerPage() {
             </div>
           )}
 
-          {/* Live Normtimer & Lønbudget Panel (US-08, T122) */}
-          {detail?.budget_summary && (
-            <ScheduleBudgetPanel
-              budget={detail.budget_summary}
-              startDate={detail.start_date}
-              endDate={detail.end_date}
-            />
-          )}
-
           {/* Active View Canvas */}
           {detailLoading || !detail ? (
             <div className="rounded-2xl border border-stone-200 bg-white p-10 text-center shadow-sm">
@@ -2134,9 +2228,28 @@ export function PlanlaeggerPage() {
                   type="date"
                   required
                   value={shiftForm.date}
-                  onChange={(e) =>
-                    setShiftForm((prev) => ({ ...prev, date: e.target.value }))
-                  }
+                  onChange={(e) => {
+                    const nextDate = e.target.value;
+                    setShiftForm((prev) => {
+                      if (editingShift) {
+                        return { ...prev, date: nextDate };
+                      }
+                      const chosen = shiftTypes.find(
+                        (st) => st.id === prev.shift_type_id
+                      );
+                      const defaults = defaultShiftTimesForType(
+                        chosen?.code,
+                        nextDate
+                      );
+                      return {
+                        ...prev,
+                        date: nextDate,
+                        start_time: defaults.start_time,
+                        end_time: defaults.end_time,
+                        break_minutes: defaults.break_minutes,
+                      };
+                    });
+                  }}
                   className="mt-1 min-h-[44px] w-full rounded-xl border border-stone-300 px-3.5 text-sm text-stone-900"
                 />
               </div>
@@ -2159,7 +2272,10 @@ export function PlanlaeggerPage() {
                       if (editingShift) {
                         return { ...prev, shift_type_id: nextId };
                       }
-                      const defaults = defaultShiftTimesForType(chosen?.code);
+                      const defaults = defaultShiftTimesForType(
+                        chosen?.code,
+                        prev.date
+                      );
                       return {
                         ...prev,
                         shift_type_id: nextId,
@@ -2181,19 +2297,23 @@ export function PlanlaeggerPage() {
                   const chosen = shiftTypes.find(
                     (st) => st.id === shiftForm.shift_type_id
                   );
+                  const hours = getStoreHoursForDate(shiftForm.date);
                   if (chosen?.code === "AABNEVAGT") {
+                    const recStart = formatMinutesToHhmm(hours.opensMin - 15);
                     return (
                       <p className="mt-1 text-xs text-stone-500">
-                        Åbnevagt skal starte senest ved butikkens åbningstid
-                        (anbefalet mødetid kl. 09:45 til klargøring og kasse).
+                        Åbnevagt skal starte senest ved butikkens åbningstid kl.{" "}
+                        {hours.opensHhmm} (anbefalet mødetid kl. {recStart} til
+                        klargøring og kasse).
                       </p>
                     );
                   }
                   if (chosen?.code === "LUKKEVAGT") {
+                    const recEnd = formatMinutesToHhmm(hours.closesMin + 15);
                     return (
                       <p className="mt-1 text-xs text-stone-500">
                         Lukkevagt skal slutte tidligst ved butikkens lukketid
-                        (anbefalet sluttid 15 min. efter lukning).
+                        kl. {hours.closesHhmm} (anbefalet sluttid kl. {recEnd}).
                       </p>
                     );
                   }

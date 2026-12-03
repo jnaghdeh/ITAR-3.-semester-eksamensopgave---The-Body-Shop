@@ -28,7 +28,7 @@ import httpx
 import pytest
 from fastapi import FastAPI
 
-from bodyshift.business.exceptions import ValidationError
+from bodyshift.business.exceptions import ConflictError, ValidationError
 from bodyshift.business.exporters.salary_csv import UTF8_BOM_BYTES
 from bodyshift.business.models import AuthenticatedUser
 from tests.conftest import DEMO_EMAILS
@@ -311,20 +311,26 @@ async def test_clock_out_auto_approval_within_5m_vs_deviation_and_break_rules(
     assert co_3.status == "AFVENTER_GODKENDELSE"
     assert co_3.break_minutes == 0
 
-    # 4. Unscheduled shift >= 6h defaults break_minutes to 30 and routes to AFVENTER_GODKENDELSE
-    day_4 = date(2026, 12, 6)
+    # 4. Regular staff unscheduled clock-in blocked with NO_SHIFT_TODAY (T158);
+    #    manager unscheduled shift >= 6h defaults break_minutes to 30 -> AFVENTER_GODKENDELSE
+    anna = _lookup_employee(db_schema, DEMO_EMAILS["anna"])
+    day_4 = date(2026, 10, 6)  # Unseeded day: Freja has no published shift
     unsched_start = datetime.combine(day_4, time(9, 0), tzinfo=CPH_TZ).astimezone(UTC)
-    ci_4 = svc.clock_in(freja, shift_id=None, now_utc=unsched_start)
+    with pytest.raises(ConflictError) as exc_info:
+        svc.clock_in(freja, shift_id=None, now_utc=unsched_start)
+    assert exc_info.value.code == "NO_SHIFT_TODAY"
+
+    ci_4 = svc.clock_in(anna, shift_id=None, now_utc=unsched_start)
     assert ci_4.break_minutes == 0
     # Break >= gross duration rejected with ValidationError
     with pytest.raises(ValidationError):
         svc.clock_out(
-            freja,
+            anna,
             ci_4.id,
             break_minutes=60,
             now_utc=unsched_start + timedelta(minutes=45),
         )
-    co_4 = svc.clock_out(freja, ci_4.id, now_utc=unsched_start + timedelta(hours=6, minutes=15))
+    co_4 = svc.clock_out(anna, ci_4.id, now_utc=unsched_start + timedelta(hours=6, minutes=15))
     assert co_4.break_minutes == 30
     assert co_4.status == "AFVENTER_GODKENDELSE"
 
@@ -469,7 +475,15 @@ async def test_deviation_lifecycle_locks_and_manager_notification(
     # D. Missed clock-out (open entry) closed via deviation releases the open clock-in lock
     day_missed = date(2026, 11, 12)
     missed_start = datetime.combine(day_missed, time(10, 0), tzinfo=CPH_TZ).astimezone(UTC)
+    missed_shift = _create_shift(
+        db_schema,
+        employee_id=freja.id,
+        starts_at=missed_start,
+        ends_at=missed_start + timedelta(hours=5),
+        break_minutes=0,
+    )
     open_missed = svc.clock_in(freja, shift_id=None, now_utc=missed_start)
+    assert open_missed.shift_id == missed_shift
     assert open_missed.clock_out_at is None
 
     close_via_dev = await async_client.post(
@@ -615,14 +629,33 @@ async def test_manager_approve_adjust_return_and_payroll_export_gate_and_csv(
     # 1. Freja: open clock-in (missing clock-out) on Wed 2026-10-07 14:00
     open_day = date(2026, 10, 7)
     open_start = datetime.combine(open_day, time(14, 0), tzinfo=CPH_TZ).astimezone(UTC)
+    _create_shift(
+        db_schema,
+        employee_id=freja.id,
+        starts_at=open_start,
+        ends_at=open_start + timedelta(hours=5),
+        break_minutes=0,
+    )
     open_entry = svc.clock_in(freja, shift_id=None, now_utc=open_start)
 
     # 2. Jasmina: closed >=6h shift with 0 min break (triggers break_warning_da) + deviation
     sat_day = date(2026, 10, 10)  # Saturday
     sat_start = datetime.combine(sat_day, time(12, 0), tzinfo=CPH_TZ).astimezone(UTC)
     sat_end = datetime.combine(sat_day, time(18, 0), tzinfo=CPH_TZ).astimezone(UTC)
+    _create_shift(
+        db_schema,
+        employee_id=jasmina.id,
+        starts_at=sat_start,
+        ends_at=sat_end - timedelta(minutes=15),
+        break_minutes=30,
+    )
     jasmina_ci = svc.clock_in(jasmina, shift_id=None, now_utc=sat_start)
-    jasmina_co = svc.clock_out(jasmina, jasmina_ci.id, break_minutes=0, now_utc=sat_end)
+    jasmina_co = svc.clock_out(
+        jasmina,
+        jasmina_ci.id,
+        break_minutes=0,
+        now_utc=sat_end,
+    )
     assert jasmina_co.status == "AFVENTER_GODKENDELSE"
 
     # 3. Deactivate Jasmina later AFTER approving her shift to confirm deactivated-with-hours export

@@ -190,18 +190,18 @@ function getRecordMeta(rec: UnavailabilityRead): RecordBadgeMeta {
       };
     }
     return {
-      label: "Ferieønske (afventer)",
+      label: "Afventer ferie",
       badgeClass: "border-amber-300 bg-amber-50 text-amber-950",
-      cellClass: "bg-amber-400 text-amber-950",
-      shortCode: "?",
+      cellClass: "timeline-cell-pending-vac bg-amber-400 text-stone-950",
+      shortCode: "F?",
       Icon: Clock,
     };
   }
   if (rec.status === "AFVENTER") {
     return {
-      label: "Utilgængelig (afventer)",
-      badgeClass: "border-amber-300 bg-amber-50 text-amber-950",
-      cellClass: "bg-amber-300 text-amber-950",
+      label: "Afventer utilgængelighed",
+      badgeClass: "border-purple-300 bg-purple-50 text-purple-950",
+      cellClass: "timeline-cell-pending-unavail bg-purple-600 text-white",
       shortCode: "U?",
       Icon: Clock,
     };
@@ -636,8 +636,12 @@ export function FravaerskalenderPage() {
               </h2>
               <div className="flex flex-wrap items-center gap-2 text-[11px] font-medium text-stone-600">
                 <span className="inline-flex items-center gap-1">
-                  <span className="inline-block h-3 w-3 rounded bg-amber-400" />
-                  Ferieønske (?)
+                  <span className="timeline-cell-pending-vac inline-block h-3 w-3 rounded bg-amber-400" />
+                  Afventer ferie (F?)
+                </span>
+                <span className="inline-flex items-center gap-1">
+                  <span className="timeline-cell-pending-unavail inline-block h-3 w-3 rounded bg-purple-600" />
+                  Afventer utilg. (U?)
                 </span>
                 <span className="inline-flex items-center gap-1">
                   <span className="inline-block h-3 w-3 rounded bg-emerald-500" />

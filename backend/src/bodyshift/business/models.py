@@ -506,6 +506,15 @@ class ChatMessageItem:
 
 
 @dataclass(frozen=True, slots=True)
+class ChatReadReceiptItem:
+    """Per-member last-read timestamp for chat delivery/read receipts (US-16, T155)."""
+
+    employee_id: UUID
+    employee_name: str
+    last_read_at: datetime
+
+
+@dataclass(frozen=True, slots=True)
 class ChatThreadItem:
     """Domain representation of an accessible chat thread (GDPR-safe members)."""
 
@@ -516,6 +525,7 @@ class ChatThreadItem:
     members: tuple[ColleagueSummary, ...]
     created_at: datetime
     last_message: ChatMessageItem | None = None
+    read_receipts: tuple[ChatReadReceiptItem, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)

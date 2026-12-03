@@ -291,8 +291,7 @@ export function StempelOgTimerPage() {
   const [actionError, setActionError] = useState<string | null>(null);
   const [actionFeedback, setActionFeedback] = useState<string | null>(null);
 
-  // Clock-in controls
-  const [selectedShiftId, setSelectedShiftId] = useState<string>("");
+  // Clock-in controls (auto-bound to today's published shift, T158)
   const [isClockingIn, setIsClockingIn] = useState(false);
 
   // Clock-out controls
@@ -404,34 +403,22 @@ export function StempelOgTimerPage() {
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [deviationTarget, isSubmittingDeviation]);
 
-  // Candidate shifts for clock-in (today's non-sick shifts first, then upcoming within 7 days)
-  const selectableShifts = useMemo(() => {
+  // Automatically resolve today's scheduled non-sick shift (T158 — zero manual shift picker)
+  const todayShift = useMemo(() => {
+    const todays = myShifts
+      .filter(
+        (shift) =>
+          shift.local_date === todayLocalDate && !shift.is_sick_reported
+      )
+      .sort((a, b) => a.starts_at.localeCompare(b.starts_at));
+    if (todays.length === 0) return null;
     const now = Date.now();
-    const sevenDaysMs = 7 * 24 * 3600 * 1000;
-    const candidates = myShifts.filter((shift) => {
-      if (shift.is_sick_reported) return false;
-      if (shift.local_date === todayLocalDate) return true;
-      const startMs = new Date(shift.starts_at).getTime();
-      return Math.abs(startMs - now) <= sevenDaysMs;
-    });
-    return candidates.sort((a, b) => {
-      const aToday = a.local_date === todayLocalDate ? 0 : 1;
-      const bToday = b.local_date === todayLocalDate ? 0 : 1;
-      if (aToday !== bToday) return aToday - bToday;
-      return a.starts_at.localeCompare(b.starts_at);
-    });
+    return todays.reduce((best, candidate) => {
+      const bestDist = Math.abs(new Date(best.starts_at).getTime() - now);
+      const candDist = Math.abs(new Date(candidate.starts_at).getTime() - now);
+      return candDist < bestDist ? candidate : best;
+    }, todays[0]);
   }, [myShifts, todayLocalDate]);
-
-  // Auto-select today's first shift if available and none chosen yet
-  useEffect(() => {
-    if (selectedShiftId !== "") return;
-    const todayShift = selectableShifts.find(
-      (s) => s.local_date === todayLocalDate
-    );
-    if (todayShift) {
-      setSelectedShiftId(todayShift.id);
-    }
-  }, [selectableShifts, todayLocalDate, selectedShiftId]);
 
   const summaryStats = useMemo(() => {
     let approvedMinutes = 0;
@@ -469,15 +456,16 @@ export function StempelOgTimerPage() {
   }, [periodEntries]);
 
   async function handleClockIn() {
+    if (!todayShift && !isManager) {
+      return;
+    }
     setIsClockingIn(true);
     setActionError(null);
     setActionFeedback(null);
     try {
-      const shiftId =
-        selectedShiftId && selectedShiftId !== "__UNSCHEDULED__"
-          ? selectedShiftId
-          : null;
-      const created = await clockInTimeEntry({ shift_id: shiftId });
+      const created = await clockInTimeEntry({
+        shift_id: todayShift ? todayShift.id : null,
+      });
       setClockOutBreakInput("");
       setActionFeedback(
         `Du er nu stemplet ind kl. ${formatTimeDa(created.clock_in_at)} (forudfyldt pause: ${created.break_minutes} min).`
@@ -809,57 +797,74 @@ export function StempelOgTimerPage() {
               </div>
               <div>
                 <h2 className="text-lg font-semibold text-brand-900">
-                  Klar til vagtstart
+                  {todayShift ? "Klar til vagtstart" : "Ingen planlagt vagt i dag"}
                 </h2>
                 <p className="mt-0.5 text-sm text-stone-600">
-                  Vælg din planlagte vagt for at arve pausetiden og aktivere
-                  automatisk ±5 min godkendelse, eller stempel ind uden planlagt
-                  vagt.
+                  {todayShift
+                    ? "Din indstempling knyttes automatisk til dagens planlagte vagt, så pausetid og ±5 min auto-godkendelse beregnes korrekt."
+                    : isManager
+                      ? "Du har ingen planlagt vagt i dag. Som butikschef kan du stadig stemple ind ved akut behov eller registrere timer i Lønkontrol."
+                      : "Du har ingen udgivet vagt i dag og kan derfor ikke stemple ind. Kontakt butikschefen ved ekstravagt."}
                 </p>
               </div>
             </div>
 
-            <div className="grid gap-4 sm:grid-cols-[1fr_auto] sm:items-end">
-              <div>
-                <label
-                  htmlFor="shift-picker"
-                  className="block text-sm font-medium text-stone-700"
-                >
-                  Vælg vagt
-                </label>
-                <select
-                  id="shift-picker"
-                  value={selectedShiftId || "__UNSCHEDULED__"}
-                  onChange={(e) => setSelectedShiftId(e.target.value)}
-                  className="mt-1.5 w-full min-h-[44px] rounded-xl border border-stone-300 bg-white px-3.5 py-2 text-sm text-stone-900 focus:border-brand-700 focus:outline-none focus:ring-2 focus:ring-brand-200"
-                >
-                  {selectableShifts.map((shift) => {
-                    const isToday = shift.local_date === todayLocalDate;
-                    const prefix = isToday ? "I dag · " : `${formatDateDa(shift.starts_at)} · `;
-                    return (
-                      <option key={shift.id} value={shift.id}>
-                        {prefix}
-                        {formatTimeDa(shift.starts_at)}–{formatTimeDa(shift.ends_at)} (
-                        {shift.break_minutes} min pause)
-                      </option>
-                    );
-                  })}
-                  <option value="__UNSCHEDULED__">
-                    Uden planlagt vagt (ekstravagt / ad hoc)
-                  </option>
-                </select>
-              </div>
+            {todayShift ? (
+              <div className="flex flex-col gap-3 rounded-xl border border-brand-200 bg-brand-50/60 p-4 sm:flex-row sm:items-center sm:justify-between">
+                <div className="space-y-1">
+                  <p className="text-xs font-semibold uppercase tracking-wide text-brand-800">
+                    Dagens vagt · {todayShift.shift_type_name_da}
+                  </p>
+                  <p className="text-base font-bold tabular-nums text-stone-900">
+                    {formatTimeDa(todayShift.starts_at)} –{" "}
+                    {formatTimeDa(todayShift.ends_at)}
+                  </p>
+                  <p className="text-xs text-stone-600">
+                    Planlagt pause: {todayShift.break_minutes} min.
+                  </p>
+                </div>
 
-              <button
-                type="button"
-                onClick={() => void handleClockIn()}
-                disabled={isClockingIn}
-                className="inline-flex min-h-[48px] w-full items-center justify-center gap-2 rounded-xl bg-brand-800 px-6 py-2.5 text-sm font-semibold text-white shadow-sm transition hover:bg-brand-900 disabled:opacity-60 sm:w-auto"
-              >
-                <LogIn className="h-4 w-4" aria-hidden={true} />
-                {isClockingIn ? "Stempler ind…" : "Stempel ind"}
-              </button>
-            </div>
+                <button
+                  type="button"
+                  onClick={() => void handleClockIn()}
+                  disabled={isClockingIn}
+                  className="inline-flex min-h-[48px] w-full shrink-0 items-center justify-center gap-2 rounded-xl bg-brand-800 px-6 py-2.5 text-sm font-semibold text-white shadow-sm transition hover:bg-brand-900 disabled:opacity-60 sm:w-auto"
+                >
+                  <LogIn className="h-4 w-4" aria-hidden={true} />
+                  {isClockingIn ? "Stempler ind…" : "Stempel ind"}
+                </button>
+              </div>
+            ) : (
+              <div className="flex flex-col gap-3 rounded-xl border border-stone-200 bg-stone-50 p-4 sm:flex-row sm:items-center sm:justify-between">
+                <p className="text-sm text-stone-700">
+                  Ingen aktiv vagt fundet for i dag (
+                  <span className="tabular-nums">{todayLocalDate}</span>).
+                </p>
+                {isManager ? (
+                  <button
+                    type="button"
+                    onClick={() => void handleClockIn()}
+                    disabled={isClockingIn}
+                    className="inline-flex min-h-[48px] w-full shrink-0 items-center justify-center gap-2 rounded-xl border border-brand-300 bg-brand-50 px-5 py-2.5 text-sm font-semibold text-brand-900 transition hover:bg-brand-100 disabled:opacity-60 sm:w-auto"
+                  >
+                    <LogIn className="h-4 w-4" aria-hidden={true} />
+                    {isClockingIn
+                      ? "Stempler ind…"
+                      : "Stempel ind (ekstravagt)"}
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    disabled
+                    aria-disabled="true"
+                    className="inline-flex min-h-[48px] w-full shrink-0 cursor-not-allowed items-center justify-center gap-2 rounded-xl border border-stone-200 bg-stone-100 px-6 py-2.5 text-sm font-semibold text-stone-400 sm:w-auto"
+                  >
+                    <LogIn className="h-4 w-4" aria-hidden={true} />
+                    Stempel ind
+                  </button>
+                )}
+              </div>
+            )}
           </div>
         )}
       </section>

@@ -1880,8 +1880,12 @@ async def test_us13_one_click_release_targeted_notifications_ineligible_block_an
     assert released["shift"]["open_status"] == "LEDIG_GRUNDET_SYGDOM"
     assert released["shift"]["is_sick_reported"] is True
 
-    # Exclusive notification targeting: ONLY Jasmina (free keyholder) is notified!
-    assert released["notified_employee_ids"] == [str(jasmina_id)]
+    # Exclusive notification targeting: free keyholders (incl. Jasmina) notified;
+    # ineligible colleagues (Freja, Maja, Sofie) MUST be excluded!
+    assert str(jasmina_id) in released["notified_employee_ids"]
+    assert str(freja_id) not in released["notified_employee_ids"]
+    assert str(maja_id) not in released["notified_employee_ids"]
+    assert str(sofie_id) not in released["notified_employee_ids"]
 
     with db_schema.uow_factory() as uow:
         jasmina_notifs = uow.notifications.list_for_employee(jasmina_id, limit=50)

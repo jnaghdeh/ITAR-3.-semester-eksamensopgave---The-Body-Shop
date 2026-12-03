@@ -186,7 +186,8 @@ class NotificationService:
         if category == "GROUP_CHAT" and preferences.mute_group_chat:
             return False
         if category in CRITICAL_PUSH_CATEGORIES:
-            return bool(preferences.receive_critical_shift_alerts)
+            # Critical shift updates are permanently locked ON (T158)
+            return True
         if category in NON_CRITICAL_PUSH_CATEGORIES:
             return not (preferences.quiet_on_days_off and not has_active_shift_today)
         return False
@@ -432,7 +433,14 @@ class NotificationService:
         try:
             with self._uow_factory() as uow:
                 row = uow.notifications.get_or_create_preferences(employee_id)
-                return _to_preferences(row)
+                prefs = _to_preferences(row)
+                if not prefs.receive_critical_shift_alerts:
+                    row = uow.notifications.update_preferences(
+                        employee_id,
+                        receive_critical_shift_alerts=True,
+                    )
+                    prefs = _to_preferences(row)
+                return prefs
         except ForeignKeyViolationError as exc:
             raise NotFoundError("Medarbejderen blev ikke fundet.") from exc
         except DataUnavailableError as exc:
@@ -449,14 +457,18 @@ class NotificationService:
         receive_critical_shift_alerts: bool | None = None,
         web_push_enabled: bool | None = None,
     ) -> NotificationPreferences:
-        """Update the employee's quiet-mode and Web Push notification preferences."""
+        """Update the employee's quiet-mode and Web Push notification preferences.
+
+        `receive_critical_shift_alerts` is permanently locked ON (T158).
+        """
+        _ = receive_critical_shift_alerts
         try:
             with self._uow_factory() as uow:
                 row = uow.notifications.update_preferences(
                     employee_id,
                     mute_group_chat=mute_group_chat,
                     quiet_on_days_off=quiet_on_days_off,
-                    receive_critical_shift_alerts=receive_critical_shift_alerts,
+                    receive_critical_shift_alerts=True,
                     web_push_enabled=web_push_enabled,
                 )
                 return _to_preferences(row)

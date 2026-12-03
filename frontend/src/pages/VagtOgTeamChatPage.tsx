@@ -30,6 +30,8 @@ import {
   Archive,
   ArrowLeft,
   Calendar,
+  Check,
+  CheckCheck,
   CheckCircle2,
   Clock,
   Hand,
@@ -58,6 +60,7 @@ import {
 } from "../api/client";
 import type {
   ChatMessageRead,
+  ChatReadReceipt,
   ChatThreadRead,
   Competency,
   EmployeeColleagueSummary,
@@ -126,6 +129,26 @@ function formatMessageTimeDa(iso: string): string {
   } catch {
     return "";
   }
+}
+
+function isChatReadWsData(
+  data: unknown
+): data is {
+  thread_id: string;
+  employee_id: string;
+  employee_name: string;
+  last_read_at: string;
+} {
+  if (typeof data !== "object" || data === null) {
+    return false;
+  }
+  const obj = data as Record<string, unknown>;
+  return (
+    typeof obj.thread_id === "string" &&
+    typeof obj.employee_id === "string" &&
+    typeof obj.employee_name === "string" &&
+    typeof obj.last_read_at === "string"
+  );
 }
 
 export function formatLastMessagePreview(
@@ -419,6 +442,29 @@ export function VagtOgTeamChatPage() {
           };
           return [updatedThread, ...prev.slice(0, idx), ...prev.slice(idx + 1)];
         });
+      } else if (envelope.event === "chat.read" && isChatReadWsData(envelope.data)) {
+        const { thread_id, employee_id, employee_name, last_read_at } =
+          envelope.data;
+        setThreads((prev) =>
+          prev.map((thread) => {
+            if (thread.id !== thread_id) {
+              return thread;
+            }
+            const existing = thread.read_receipts ?? [];
+            const filtered = existing.filter(
+              (r) => r.employee_id !== employee_id
+            );
+            const nextReceipt: ChatReadReceipt = {
+              employee_id,
+              employee_name,
+              last_read_at,
+            };
+            return {
+              ...thread,
+              read_receipts: [nextReceipt, ...filtered],
+            };
+          })
+        );
       } else if (
         envelope.event === "shift.updated" ||
         envelope.event === "swap.updated" ||
@@ -1412,6 +1458,16 @@ export function VagtOgTeamChatPage() {
                       );
                     }
 
+                    const msgTimeMs = new Date(msg.created_at).getTime();
+                    const readersForMsg =
+                      isMine && activeThread
+                        ? (activeThread.read_receipts ?? []).filter(
+                            (r) =>
+                              r.employee_id !== user?.id &&
+                              new Date(r.last_read_at).getTime() >= msgTimeMs
+                          )
+                        : [];
+
                     return (
                       <div
                         key={msg.id}
@@ -1436,6 +1492,42 @@ export function VagtOgTeamChatPage() {
                         >
                           {msg.body}
                         </div>
+                        {isMine && (
+                          <div
+                            title={
+                              readersForMsg.length > 0
+                                ? `Læst af ${readersForMsg
+                                    .map((r) => r.employee_name)
+                                    .join(", ")}`
+                                : "Leveret til chatten"
+                            }
+                            className="mt-1 inline-flex items-center gap-1 px-1 text-[11px] font-medium text-stone-500"
+                          >
+                            {readersForMsg.length > 0 ? (
+                              <>
+                                <CheckCheck
+                                  className="h-3.5 w-3.5 text-brand-700"
+                                  aria-hidden={true}
+                                />
+                                <span className="text-brand-800">
+                                  {activeThread?.thread_type === "DIRECT_1_TO_1"
+                                    ? "Læst"
+                                    : readersForMsg.length === 1
+                                      ? `Læst af ${readersForMsg[0].employee_name.split(/\s+/)[0]}`
+                                      : `Læst af ${readersForMsg.length}`}
+                                </span>
+                              </>
+                            ) : (
+                              <>
+                                <Check
+                                  className="h-3.5 w-3.5 text-stone-400"
+                                  aria-hidden={true}
+                                />
+                                <span>Leveret</span>
+                              </>
+                            )}
+                          </div>
+                        )}
                       </div>
                     );
                   })

@@ -18,6 +18,7 @@ import {
   BellOff,
   CheckCircle2,
   Clock,
+  Lock,
   Monitor,
   Moon,
   Palette,
@@ -647,31 +648,32 @@ export function IndstillingerPage() {
               />
             </label>
 
-            <label className="flex min-h-[60px] cursor-pointer items-center justify-between gap-4 px-4 py-3">
+            <div className="flex min-h-[60px] items-center justify-between gap-4 px-4 py-3">
               <div className="min-w-0">
-                <p className="text-sm font-semibold text-stone-900">
-                  Modtag kritiske vagtopdateringer
-                </p>
+                <div className="flex flex-wrap items-center gap-2">
+                  <p className="text-sm font-semibold text-stone-900">
+                    Modtag kritiske vagtopdateringer
+                  </p>
+                  <span className="inline-flex items-center gap-1 rounded-full border border-emerald-300 bg-emerald-50 px-2 py-0.5 text-[11px] font-semibold text-emerald-900">
+                    <Lock className="h-3 w-3" aria-hidden={true} />
+                    Altid slået til
+                  </span>
+                </div>
                 <p className="mt-0.5 text-xs text-stone-600">
                   Leverer akutte vagtændringer, vagtbytte/sygdom og officielle
-                  driftsopslag selv på fridage.
+                  driftsopslag selv på fridage. Kan ikke slås fra af
+                  driftsmæssige hensyn.
                 </p>
               </div>
               <input
                 type="checkbox"
-                disabled={prefsSaving}
-                checked={notifPrefs.receive_critical_shift_alerts}
-                onChange={(e) =>
-                  void applyPreferencePatch(
-                    { receive_critical_shift_alerts: e.target.checked },
-                    e.target.checked
-                      ? "Kritiske vagtopdateringer er slået til."
-                      : "Kritiske vagtopdateringer er slået fra."
-                  )
-                }
-                className="h-5 w-5 shrink-0 rounded border-stone-300 text-brand-800 focus:ring-brand-700"
+                checked={true}
+                disabled
+                aria-disabled="true"
+                aria-label="Modtag kritiske vagtopdateringer (altid slået til)"
+                className="h-5 w-5 shrink-0 cursor-not-allowed rounded border-stone-300 text-brand-800 opacity-75"
               />
-            </label>
+            </div>
 
             <label className="flex min-h-[60px] cursor-pointer items-center justify-between gap-4 px-4 py-3">
               <div className="min-w-0">

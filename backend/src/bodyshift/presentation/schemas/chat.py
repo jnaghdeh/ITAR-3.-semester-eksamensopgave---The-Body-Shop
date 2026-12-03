@@ -72,6 +72,14 @@ class ChatMessageRead(BaseModel):
     created_at: datetime
 
 
+class ChatReadReceipt(BaseModel):
+    """Per-member last-read watermark for chat read receipts (US-16, T155)."""
+
+    employee_id: UUID
+    employee_name: str
+    last_read_at: datetime
+
+
 class ChatThreadRead(BaseModel):
     """Response DTO representing an accessible chat thread."""
 
@@ -82,6 +90,7 @@ class ChatThreadRead(BaseModel):
     members: list[EmployeeColleagueSummary] = Field(default_factory=list)
     created_at: datetime
     last_message: ChatMessageRead | None = None
+    read_receipts: list[ChatReadReceipt] = Field(default_factory=list)
 
 
 class ChatMessageCreate(BaseModel):

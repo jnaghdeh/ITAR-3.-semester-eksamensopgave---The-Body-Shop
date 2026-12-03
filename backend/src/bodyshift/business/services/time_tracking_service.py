@@ -17,7 +17,7 @@ Enforces:
 
 from __future__ import annotations
 
-from datetime import UTC, datetime
+from datetime import UTC, datetime, time, timedelta
 from decimal import Decimal
 from typing import Any
 from uuid import UUID
@@ -230,9 +230,10 @@ class TimeTrackingService:
                         code="ALREADY_CLOCKED_IN",
                     )
 
+                resolved_shift_id = shift_id
                 break_minutes = 0
-                if shift_id is not None:
-                    shift = uow.schedules.get_shift(shift_id)
+                if resolved_shift_id is not None:
+                    shift = uow.schedules.get_shift(resolved_shift_id)
                     if shift is None:
                         raise NotFoundError("Den valgte vagt blev ikke fundet.")
 
@@ -262,10 +263,45 @@ class TimeTrackingService:
                         )
 
                     break_minutes = shift.break_minutes
+                else:
+                    # Auto-bind to today's active published shift in Europe/Copenhagen (T158)
+                    today_local = clock_in_utc.astimezone(self._tz).date()
+                    day_start_utc = datetime.combine(
+                        today_local, time.min, tzinfo=self._tz
+                    ).astimezone(UTC)
+                    day_end_utc = datetime.combine(
+                        today_local + timedelta(days=1), time.min, tzinfo=self._tz
+                    ).astimezone(UTC)
+                    today_shifts = [
+                        s
+                        for s in uow.schedules.list_shifts_in_window(
+                            day_start_utc,
+                            day_end_utc,
+                            schedule_status="UDGIVET",
+                        )
+                        if s.employee_id == caller.id
+                        and s.local_date == today_local
+                        and not s.is_sick_reported
+                    ]
+                    if today_shifts:
+                        today_shifts.sort(
+                            key=lambda s: abs(
+                                (s.starts_at.astimezone(UTC) - clock_in_utc).total_seconds()
+                            )
+                        )
+                        chosen = today_shifts[0]
+                        resolved_shift_id = chosen.id
+                        break_minutes = chosen.break_minutes
+                    elif caller.role != MANAGER_ROLE:
+                        raise ConflictError(
+                            "Du har ingen planlagt vagt i dag og kan derfor ikke stemple ind. "
+                            "Kontakt butikschefen, hvis du skal registreres på en ekstravagt.",
+                            code="NO_SHIFT_TODAY",
+                        )
 
                 created = uow.time_entries.create_clock_in(
                     employee_id=caller.id,
-                    shift_id=shift_id,
+                    shift_id=resolved_shift_id,
                     pay_period=pay_period,
                     clock_in_at=clock_in_utc,
                     break_minutes=break_minutes,

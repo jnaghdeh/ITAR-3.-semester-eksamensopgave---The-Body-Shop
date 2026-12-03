@@ -265,6 +265,7 @@ def _seed_operational_demo_data(
 
     password_hash = _PASSWORD_HASHER.hash(seed_dev_password)
 
+    # 1 Butikschef (37t) + 8 Butiksmedarbejdere (2×37t, 2×20t, 3×15t, 1×12t) = 9 staff (T158)
     employees_spec = [
         (
             "anna",
@@ -273,6 +274,24 @@ def _seed_operational_demo_data(
             "BUTIKSCHEF",
             Decimal("37.0"),
             Decimal("225.00"),
+            ("AABNE_LUKKEANSVARLIG", "ERFAREN"),
+        ),
+        (
+            "maja",
+            "Maja Sørensen",
+            "maja@bodyshift.dk",
+            "BUTIKSMEDARBEJDER",
+            Decimal("37.0"),
+            Decimal("172.00"),
+            ("AABNE_LUKKEANSVARLIG", "ERFAREN"),
+        ),
+        (
+            "camilla",
+            "Camilla Lind",
+            "camilla@bodyshift.dk",
+            "BUTIKSMEDARBEJDER",
+            Decimal("37.0"),
+            Decimal("172.00"),
             ("AABNE_LUKKEANSVARLIG", "ERFAREN"),
         ),
         (
@@ -285,6 +304,15 @@ def _seed_operational_demo_data(
             ("AABNE_LUKKEANSVARLIG", "ERFAREN"),
         ),
         (
+            "emilie",
+            "Emilie Krogh",
+            "emilie@bodyshift.dk",
+            "BUTIKSMEDARBEJDER",
+            Decimal("20.0"),
+            Decimal("165.00"),
+            ("AABNE_LUKKEANSVARLIG", "ERFAREN"),
+        ),
+        (
             "freja",
             "Freja Lindholm",
             "freja@bodyshift.dk",
@@ -294,13 +322,22 @@ def _seed_operational_demo_data(
             ("ERFAREN",),
         ),
         (
-            "maja",
-            "Maja Sørensen",
-            "maja@bodyshift.dk",
+            "laura",
+            "Laura Bjerre",
+            "laura@bodyshift.dk",
             "BUTIKSMEDARBEJDER",
-            Decimal("37.0"),
-            Decimal("172.00"),
-            ("AABNE_LUKKEANSVARLIG", "ERFAREN"),
+            Decimal("15.0"),
+            Decimal("155.00"),
+            ("ERFAREN",),
+        ),
+        (
+            "nadia",
+            "Nadia Vestergaard",
+            "nadia@bodyshift.dk",
+            "BUTIKSMEDARBEJDER",
+            Decimal("15.0"),
+            Decimal("152.00"),
+            ("ERFAREN",),
         ),
         (
             "sofie",
