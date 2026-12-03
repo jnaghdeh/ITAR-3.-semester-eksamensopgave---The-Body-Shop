@@ -34,3 +34,5 @@ Ikke godt:
 
 []Batch 17:
  - Freja kan sætte en ledig vagt op, og kan klikke på vagtchat, dog kan det være svært for andre at se da de ingen notifikationer får, og manuelt skal gå ind og tjekke.
+
+[] General fejl: farver skal passe til dark theme hvis man vælger det på sin enhed
