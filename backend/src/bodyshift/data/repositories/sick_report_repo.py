@@ -282,10 +282,10 @@ class SickReportRepository:
         self,
         sick_report_id: UUID,
         *,
-        released_by: UUID,
-        released_as_open_at: datetime,
+        released_by: UUID | None,
+        released_as_open_at: datetime | None,
     ) -> SickReportRecord | None:
-        """Record manager 1-click release of an approved sick shift (US-13)."""
+        """Record (or clear on reversal) manager release of an approved sick shift (US-13, T162)."""
 
         def _exec() -> SickReportRecord | None:
             with self._conn.cursor() as cur:

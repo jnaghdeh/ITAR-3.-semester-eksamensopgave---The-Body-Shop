@@ -28,12 +28,14 @@ import {
   fetchSwapRequests,
   fetchTimeEntries,
   fetchUnavailability,
+  markAllNotificationsRead,
   markNotificationRead,
 } from "../api/client";
 import type {
   AnnouncementRead,
   NotificationCategory,
   NotificationListResponse,
+  NotificationMarkAllReadResponse,
   NotificationRead,
   OpenShiftRead,
   ShiftChangeConfirmationRead,
@@ -70,12 +72,14 @@ export interface NotificationStateSnapshot {
 export interface NotificationStoreDependencies {
   fetchNotifications: (signal?: AbortSignal) => Promise<NotificationListResponse>;
   markNotificationRead: (notificationId: string) => Promise<NotificationRead>;
+  markAllNotificationsRead: () => Promise<NotificationMarkAllReadResponse>;
   toastTtlMs: number;
 }
 
 const DEFAULT_NOTIFICATION_DEPS: NotificationStoreDependencies = {
   fetchNotifications,
   markNotificationRead,
+  markAllNotificationsRead,
   toastTtlMs: 6000,
 };
 
@@ -281,6 +285,35 @@ export class NotificationStore {
     }
   }
 
+  async markAllAsRead(): Promise<void> {
+    if (this.activeUserId === null) {
+      return;
+    }
+    const ownerUserId = this.activeUserId;
+    const requestGen = this.generation;
+
+    const optimistic = this.state.notifications.map((item) =>
+      item.is_read ? item : { ...item, is_read: true }
+    );
+    this.setState({
+      ...this.state,
+      notifications: optimistic,
+      unreadCount: 0,
+    });
+
+    try {
+      await this.deps.markAllNotificationsRead();
+      if (
+        requestGen !== this.generation ||
+        this.activeUserId !== ownerUserId
+      ) {
+        return;
+      }
+    } catch {
+      // Keep optimistic state if backend is temporarily unreachable; refresh later.
+    }
+  }
+
   markChatThreadReadLocally(threadId?: string): void {
     if (this.activeUserId === null) {
       return;
@@ -421,6 +454,7 @@ export interface NavBadgeCounts {
   "/opslagstavle": number;
   "/vagtbytte": number;
   "/min-vagtplan": number;
+  "/utilgaengelighed": number;
   "/fravaer": number;
   "/loenkontrol": number;
   [route: string]: number;
@@ -431,6 +465,7 @@ export const EMPTY_NAV_BADGES: NavBadgeCounts = {
   "/opslagstavle": 0,
   "/vagtbytte": 0,
   "/min-vagtplan": 0,
+  "/utilgaengelighed": 0,
   "/fravaer": 0,
   "/loenkontrol": 0,
 };
@@ -515,7 +550,8 @@ export function computeNavBadgeCounts(input: {
     "/opslagstavle": unreadAnnouncements,
     "/vagtbytte": swapBadgeCount,
     "/min-vagtplan": pendingConfirmations,
-    "/fravaer": pendingAbsencesAndSick,
+    "/utilgaengelighed": pendingAbsencesAndSick,
+    "/fravaer": 0,
     "/loenkontrol": pendingTimeDeviations,
   };
 }
@@ -531,6 +567,7 @@ export interface NotificationContextValue {
   refreshNotifications: () => Promise<void>;
   refreshNavBadges: () => Promise<void>;
   markAsRead: (notificationId: string) => Promise<void>;
+  markAllAsRead: () => Promise<void>;
   markChatThreadReadLocally: (threadId?: string) => void;
   pushToast: (toast: Omit<ToastItem, "id">) => void;
   dismissToast: (toastId: string) => void;
@@ -694,6 +731,8 @@ export function NotificationProvider({ children }: { children: ReactNode }) {
     [store]
   );
 
+  const markAllAsRead = useCallback(() => store.markAllAsRead(), [store]);
+
   const markChatThreadReadLocally = useCallback(
     (threadId?: string) => store.markChatThreadReadLocally(threadId),
     [store]
@@ -732,6 +771,7 @@ export function NotificationProvider({ children }: { children: ReactNode }) {
       refreshNotifications,
       refreshNavBadges,
       markAsRead,
+      markAllAsRead,
       markChatThreadReadLocally,
       pushToast,
       dismissToast,
@@ -744,6 +784,7 @@ export function NotificationProvider({ children }: { children: ReactNode }) {
     refreshNotifications,
     refreshNavBadges,
     markAsRead,
+    markAllAsRead,
     markChatThreadReadLocally,
     pushToast,
     dismissToast,

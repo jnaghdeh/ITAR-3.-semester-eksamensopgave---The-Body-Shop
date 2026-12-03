@@ -428,6 +428,16 @@ class NotificationService:
         except DataError as exc:
             raise BodyShiftError() from exc
 
+    def mark_all_read(self, employee_id: UUID) -> int:
+        """Mark all unread notifications for `employee_id` as read (T164)."""
+        try:
+            with self._uow_factory() as uow:
+                return uow.notifications.mark_all_read(employee_id)
+        except DataUnavailableError as exc:
+            raise DatabaseUnavailableError() from exc
+        except DataError as exc:
+            raise BodyShiftError() from exc
+
     def get_preferences(self, employee_id: UUID) -> NotificationPreferences:
         """Return (or lazily create) the employee's notification & quiet-mode preferences."""
         try:

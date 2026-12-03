@@ -193,7 +193,7 @@ async def test_t142_unavailability_manager_notification_and_review_workflow(
     shift_types = {st["code"]: st["id"] for st in settings_res.json()["shift_types"]}
 
     target_day = date(2027, 11, 8)  # Monday
-    # 1. Freja submits UTILGAENGELIGHED -> status AFVENTER + manager notified linking to /fravaer
+    # 1. Freja submits UTILGAENGELIGHED -> AFVENTER + manager notified (/utilgaengelighed)
     sub = await employee_client.post(
         "/api/v1/unavailability",
         json={
@@ -211,7 +211,7 @@ async def test_t142_unavailability_manager_notification_and_review_workflow(
         anna_notifs = uow.notifications.list_for_employee(anna_id, limit=10)
         assert any(
             n.category == "CRITICAL_SHIFT"
-            and n.link_path == "/fravaer"
+            and n.link_path == "/utilgaengelighed"
             and "utilgængelighed" in n.title_da.lower()
             for n in anna_notifs
         )
@@ -790,13 +790,81 @@ async def test_t158_locked_critical_alerts_auto_bound_clockin_and_9_seeded_staff
     ]
 
     # 3. Employee with no shift today gets 409 NO_SHIFT_TODAY when clocking in with shift_id=None
-    camilla_token = create_direct_session_token(db_schema.uow_factory, "camilla@bodyshift.dk")
+    today_cph = datetime.now(CPH).date()
+    off_duty_email: str | None = None
+    with db_schema.uow_factory() as uow:
+        all_emps = uow.employees.list_all_with_competencies()
+        day_start = datetime(
+            today_cph.year, today_cph.month, today_cph.day, 0, 0, tzinfo=CPH
+        ).astimezone(UTC)
+        day_end = day_start + timedelta(days=1)
+        today_shifts = uow.schedules.list_shifts_in_window(
+            day_start, day_end, schedule_status="UDGIVET"
+        )
+        working_today = {
+            s.employee_id
+            for s in today_shifts
+            if s.local_date == today_cph and not s.is_sick_reported
+        }
+        for emp in all_emps:
+            if emp.role == "BUTIKSMEDARBEJDER" and emp.is_active and emp.id not in working_today:
+                off_duty_email = emp.email
+                break
+    assert off_duty_email is not None, "Expected at least one off-duty staff member today"
+
+    off_duty_token = create_direct_session_token(db_schema.uow_factory, off_duty_email)
     transport = httpx.ASGITransport(app=started_app)
     async with httpx.AsyncClient(
         transport=transport,
         base_url="http://testserver",
-        cookies={test_settings.session_cookie_name: camilla_token},
-    ) as camilla_client:
-        blocked_ci = await camilla_client.post("/api/v1/time-entries/clock-in", json={})
+        cookies={test_settings.session_cookie_name: off_duty_token},
+    ) as off_duty_client:
+        blocked_ci = await off_duty_client.post("/api/v1/time-entries/clock-in", json={})
         assert blocked_ci.status_code == 409
         assert blocked_ci.json()["code"] == "NO_SHIFT_TODAY"
+
+
+@pytest.mark.asyncio
+async def test_t165_seeded_published_schedule_covers_full_month_and_validates_cleanly(
+    manager_client: httpx.AsyncClient,
+) -> None:
+    """T165: Seeded current-month published schedule fills all open days with 0 rule/gap errors."""
+    from bodyshift.business.rules.danish_holidays import is_closed_danish_holiday
+
+    scheds_res = await manager_client.get("/api/v1/schedules")
+    assert scheds_res.status_code == 200
+    published = [s for s in scheds_res.json() if s["status"] == "UDGIVET"]
+    assert len(published) >= 1
+    curr_sched = published[0]
+
+    detail_res = await manager_client.get(f"/api/v1/schedules/{curr_sched['id']}")
+    assert detail_res.status_code == 200
+    detail = detail_res.json()
+
+    start_d = date.fromisoformat(detail["start_date"])
+    end_d = date.fromisoformat(detail["end_date"])
+    shifts_by_date: dict[date, list[dict[str, Any]]] = {}
+    for s in detail["shifts"]:
+        d = date.fromisoformat(s["local_date"])
+        shifts_by_date.setdefault(d, []).append(s)
+
+    cursor = start_d
+    open_day_count = 0
+    while cursor <= end_d:
+        if is_closed_danish_holiday(cursor):
+            assert shifts_by_date.get(cursor, []) == [], f"Unexpected shift on holiday {cursor}"
+        else:
+            open_day_count += 1
+            assert len(shifts_by_date.get(cursor, [])) >= 2, (
+                f"Expected >= 2 shifts on open day {cursor}"
+            )
+        cursor += timedelta(days=1)
+
+    assert open_day_count >= 25
+
+    val_res = await manager_client.post(f"/api/v1/schedules/{curr_sched['id']}/validate")
+    assert val_res.status_code == 200
+    val = val_res.json()
+    assert val["coverage_gaps"] == [], f"Unexpected coverage gaps: {val['coverage_gaps']}"
+    assert val["warnings"] == [], f"Unexpected compliance warnings: {val['warnings']}"
+    assert val["is_valid"] is True

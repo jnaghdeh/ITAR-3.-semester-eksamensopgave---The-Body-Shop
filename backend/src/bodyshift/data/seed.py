@@ -532,54 +532,226 @@ def _seed_operational_demo_data(
     if day_swap is None:
         day_swap = today if today in open_curr_days else open_curr_days[-1]
 
-    # Select up to 6 representative open days in the current month
-    selected_days: list[date] = []
-    if past_in_curr_month:
-        selected_days.append(past_open_day)
-    if today in open_curr_days and today not in selected_days:
-        selected_days.append(today)
-    for d in future_open_days:
-        if d not in selected_days and (d == day_swap or len(selected_days) < 5):
-            selected_days.append(d)
-    if day_swap not in selected_days:
-        selected_days.append(day_swap)
-    selected_days.sort()
+    # Seed rule-compliant shifts across ALL open non-holiday days of the current month (T165)
+    contract_minutes_by_slug: dict[str, int] = {
+        slug: int(hours * 60) for slug, _, _, _, hours, _, _ in employees_spec
+    }
+    keyholder_slugs = ("maja", "camilla", "jasmina", "emilie")
+    experienced_staff_slugs = ("freja", "laura", "nadia", "jasmina", "emilie", "maja", "camilla")
+    support_staff_slugs = ("freja", "laura", "nadia", "sofie", "jasmina", "emilie")
+
+    worked_dates: dict[str, set[date]] = {slug: set() for slug in emp_ids}
+    weekly_minutes: dict[tuple[str, int, int], int] = {}
+    weekly_days: dict[tuple[str, int, int], int] = {}
+    total_minutes: dict[str, int] = {slug: 0 for slug in emp_ids}
+
+    def _consecutive_streak_if_added(slug: str, day: date) -> int:
+        streak = 1
+        back = day - timedelta(days=1)
+        while back in worked_dates[slug]:
+            streak += 1
+            back -= timedelta(days=1)
+        fwd = day + timedelta(days=1)
+        while fwd in worked_dates[slug]:
+            streak += 1
+            fwd += timedelta(days=1)
+        return streak
+
+    def _can_assign(
+        slug: str,
+        day: date,
+        net_minutes: int,
+        assigned_today: set[str],
+        *,
+        enforce_ft_weekend_cadence: bool = True,
+        enforce_soft_cap: bool = True,
+    ) -> bool:
+        if slug in assigned_today:
+            return False
+        # Keep Jasmina completely free on day_swap so the seeded Freja->Jasmina handover is valid
+        if day == day_swap and slug == "jasmina":
+            return False
+        # Reserve a guaranteed rest day before forced demo anchor shifts
+        if (
+            past_in_curr_month
+            and slug in ("jasmina", "freja")
+            and day == past_open_day - timedelta(days=1)
+        ):
+            return False
+        if slug == "freja":
+            rest_before_swap = (
+                day_swap - timedelta(days=2)
+                if (past_in_curr_month and day_swap - timedelta(days=1) == past_open_day)
+                else day_swap - timedelta(days=1)
+            )
+            if day == rest_before_swap:
+                return False
+        if _consecutive_streak_if_added(slug, day) >= 6:
+            return False
+        iso_year, iso_week, _ = day.isocalendar()
+        wk_key = (slug, iso_year, iso_week)
+        if weekly_days.get(wk_key, 0) >= 5:
+            return False
+        current_wk_mins = weekly_minutes.get(wk_key, 0)
+        # Hard labour-law ceiling well below 48h/week
+        if current_wk_mins + net_minutes > 44 * 60:
+            return False
+        if enforce_ft_weekend_cadence and day.weekday() >= 5:
+            if slug == "maja" and (iso_week % 3) != 0:
+                return False
+            if slug == "camilla" and (iso_week % 3) != 1:
+                return False
+        if enforce_soft_cap:
+            target = contract_minutes_by_slug[slug]
+            if current_wk_mins + net_minutes > target + 90:
+                return False
+        return True
+
+    def _record_assignment(
+        slug: str,
+        day: date,
+        net_minutes: int,
+        assigned_today: set[str],
+    ) -> None:
+        assigned_today.add(slug)
+        worked_dates[slug].add(day)
+        iso_year, iso_week, _ = day.isocalendar()
+        wk_key = (slug, iso_year, iso_week)
+        weekly_minutes[wk_key] = weekly_minutes.get(wk_key, 0) + net_minutes
+        weekly_days[wk_key] = weekly_days.get(wk_key, 0) + 1
+        total_minutes[slug] += net_minutes
+
+    def _pick_employee(
+        candidates: tuple[str, ...],
+        day: date,
+        net_minutes: int,
+        assigned_today: set[str],
+        *,
+        fallback_candidates: tuple[str, ...] = ("anna",),
+    ) -> str:
+        iso_year, iso_week, _ = day.isocalendar()
+
+        def _score(slug: str) -> tuple[float, int, int, int]:
+            wk_mins = weekly_minutes.get((slug, iso_year, iso_week), 0)
+            target = max(1, contract_minutes_by_slug[slug])
+            return (
+                wk_mins / target,
+                weekly_days.get((slug, iso_year, iso_week), 0),
+                total_minutes[slug],
+                candidates.index(slug) if slug in candidates else 99,
+            )
+
+        for enforce_cadence, enforce_soft in (
+            (True, True),
+            (True, False),
+            (False, False),
+        ):
+            pool_cands = [
+                slug
+                for slug in candidates
+                if _can_assign(
+                    slug,
+                    day,
+                    net_minutes,
+                    assigned_today,
+                    enforce_ft_weekend_cadence=enforce_cadence,
+                    enforce_soft_cap=enforce_soft,
+                )
+            ]
+            if pool_cands:
+                pool_cands.sort(key=_score)
+                return pool_cands[0]
+
+        for slug in fallback_candidates:
+            if _can_assign(
+                slug,
+                day,
+                net_minutes,
+                assigned_today,
+                enforce_ft_weekend_cadence=False,
+                enforce_soft_cap=False,
+            ):
+                return slug
+        return fallback_candidates[0]
 
     jasmina_time_shift: tuple[UUID | None, datetime, datetime] | None = None
     freja_time_shift: tuple[UUID | None, datetime, datetime] | None = None
     freja_swap_shift: tuple[UUID, datetime, datetime] | None = None
-    sofie_seeded = False
     stock_seeded = False
 
-    for idx, d in enumerate(selected_days):
+    for d in open_curr_days:
+        assigned_today: set[str] = set()
+
         if _is_new_years_eve(d):
-            # Reduced retail opening hours on 31 Dec: 10:00-14:00
+            # Reduced retail opening hours on 31 Dec: 10:00-14:00 (min 2 staff + keyholder)
+            opener = (
+                "jasmina"
+                if (d == past_open_day and d != day_swap)
+                else _pick_employee(keyholder_slugs, d, 270, assigned_today)
+            )
+            _record_assignment(opener, d, 270, assigned_today)
             s_open = _insert_shift(
                 f"shift:curr:{d.isoformat()}:nye_open",
                 curr_schedule_id,
                 "AABNEVAGT",
-                "jasmina" if d == past_open_day else "maja",
+                opener,
                 d,
                 time(9, 45),
                 time(14, 15),
                 0,
                 "Nytårsaftensdag (åbent 10:00–14:00)",
             )
-            if d == day_swap:
-                # Keep start strictly within 10:00-14:00 (and after noon if seeded on Dec 31)
-                freja_swap_shift = _insert_shift(
-                    f"shift:curr:{d.isoformat()}:nye_freja_swap",
-                    curr_schedule_id,
-                    "MELLEMVAGT",
-                    "freja",
-                    d,
-                    time(12, 30),
-                    time(14, 0),
-                    0,
-                    "Nytårsvagt (anmodet byttet)",
-                )
-            elif d == past_open_day:
+            if d == past_open_day and opener == "jasmina":
                 jasmina_time_shift = s_open
+
+            if d == day_swap:
+                if d == today:
+                    # Ensure 2-person coverage 10:00-14:00 + post-noon swap shift for Freja
+                    mid_sup = _pick_employee(
+                        ("laura", "nadia", "emilie", "maja", "camilla"),
+                        d,
+                        240,
+                        assigned_today,
+                    )
+                    _record_assignment(mid_sup, d, 240, assigned_today)
+                    _insert_shift(
+                        f"shift:curr:{d.isoformat()}:nye_mid",
+                        curr_schedule_id,
+                        "MELLEMVAGT",
+                        mid_sup,
+                        d,
+                        time(10, 0),
+                        time(14, 0),
+                        0,
+                        "Nytårsaftensdag kundeservice",
+                    )
+                    _record_assignment("freja", d, 90, assigned_today)
+                    freja_swap_shift = _insert_shift(
+                        f"shift:curr:{d.isoformat()}:nye_freja_swap",
+                        curr_schedule_id,
+                        "MELLEMVAGT",
+                        "freja",
+                        d,
+                        time(12, 30),
+                        time(14, 0),
+                        0,
+                        "Nytårsvagt (anmodet byttet)",
+                    )
+                else:
+                    _record_assignment("freja", d, 240, assigned_today)
+                    freja_swap_shift = _insert_shift(
+                        f"shift:curr:{d.isoformat()}:nye_freja_swap",
+                        curr_schedule_id,
+                        "MELLEMVAGT",
+                        "freja",
+                        d,
+                        time(10, 0),
+                        time(14, 0),
+                        0,
+                        "Nytårsvagt (anmodet byttet)",
+                    )
+            elif d == past_open_day:
+                _record_assignment("freja", d, 240, assigned_today)
                 freja_time_shift = _insert_shift(
                     f"shift:curr:{d.isoformat()}:nye_freja_mid",
                     curr_schedule_id,
@@ -591,12 +763,35 @@ def _seed_operational_demo_data(
                     0,
                     "Nytårsaftensdag kundeservice",
                 )
+            else:
+                mid_emp = _pick_employee(support_staff_slugs, d, 240, assigned_today)
+                _record_assignment(mid_emp, d, 240, assigned_today)
+                _insert_shift(
+                    f"shift:curr:{d.isoformat()}:nye_mid",
+                    curr_schedule_id,
+                    "MELLEMVAGT",
+                    mid_emp,
+                    d,
+                    time(10, 0),
+                    time(14, 0),
+                    0,
+                    "Nytårsaftensdag kundeservice",
+                )
             continue
 
         is_weekend = d.weekday() >= 5
         if is_weekend:
-            # Sat/Sun opening hours: 10:00-16:30
-            opener = "jasmina" if d == past_open_day else ("maja" if idx % 2 == 0 else "jasmina")
+            # Sat/Sun opening hours: 10:00-16:30 (min 2 staff simultaneously + keyholder)
+            if d == past_open_day and d != day_swap:
+                opener = "jasmina"
+            else:
+                opener = _pick_employee(
+                    ("jasmina", "emilie", "maja", "camilla"),
+                    d,
+                    390,
+                    assigned_today,
+                )
+            _record_assignment(opener, d, 390, assigned_today)
             s_open = _insert_shift(
                 f"shift:curr:{d.isoformat()}:open",
                 curr_schedule_id,
@@ -608,8 +803,30 @@ def _seed_operational_demo_data(
                 30,
                 "Weekendåbning og lukning",
             )
-            if d == past_open_day:
+            if d == past_open_day and opener == "jasmina":
                 jasmina_time_shift = s_open
+
+            if d == past_open_day:
+                # 2nd full-window closer + Freja 5h mid shift (0m break for seeded time entry)
+                closer = _pick_employee(
+                    ("laura", "nadia", "emilie", "maja", "camilla"),
+                    d,
+                    375,
+                    assigned_today,
+                )
+                _record_assignment(closer, d, 375, assigned_today)
+                _insert_shift(
+                    f"shift:curr:{d.isoformat()}:close",
+                    curr_schedule_id,
+                    "LUKKEVAGT",
+                    closer,
+                    d,
+                    time(10, 0),
+                    time(16, 45),
+                    30,
+                    "Weekend lukkevagt",
+                )
+                _record_assignment("freja", d, 300, assigned_today)
                 freja_time_shift = _insert_shift(
                     f"shift:curr:{d.isoformat()}:mid",
                     curr_schedule_id,
@@ -622,35 +839,81 @@ def _seed_operational_demo_data(
                     "Weekend kundeservice",
                 )
             elif d == day_swap:
-                swap_start = time(12, 30) if d == today else time(11, 0)
-                freja_swap_shift = _insert_shift(
-                    f"shift:curr:{d.isoformat()}:freja_swap",
-                    curr_schedule_id,
-                    "MELLEMVAGT",
-                    "freja",
+                if d == today:
+                    closer = _pick_employee(
+                        ("laura", "nadia", "emilie", "maja", "camilla"),
+                        d,
+                        375,
+                        assigned_today,
+                    )
+                    _record_assignment(closer, d, 375, assigned_today)
+                    _insert_shift(
+                        f"shift:curr:{d.isoformat()}:close",
+                        curr_schedule_id,
+                        "LUKKEVAGT",
+                        closer,
+                        d,
+                        time(10, 0),
+                        time(16, 45),
+                        30,
+                        "Weekend lukkevagt",
+                    )
+                    _record_assignment("freja", d, 240, assigned_today)
+                    freja_swap_shift = _insert_shift(
+                        f"shift:curr:{d.isoformat()}:freja_swap",
+                        curr_schedule_id,
+                        "MELLEMVAGT",
+                        "freja",
+                        d,
+                        time(12, 30),
+                        time(16, 30),
+                        0,
+                        "Weekendvagt (anmodet byttet)",
+                    )
+                else:
+                    _record_assignment("freja", d, 375, assigned_today)
+                    freja_swap_shift = _insert_shift(
+                        f"shift:curr:{d.isoformat()}:freja_swap",
+                        curr_schedule_id,
+                        "LUKKEVAGT",
+                        "freja",
+                        d,
+                        time(10, 0),
+                        time(16, 45),
+                        30,
+                        "Weekendvagt (anmodet byttet)",
+                    )
+            else:
+                closer = _pick_employee(
+                    experienced_staff_slugs,
                     d,
-                    swap_start,
-                    time(16, 30),
-                    0,
-                    "Weekendvagt (anmodet byttet)",
+                    375,
+                    assigned_today,
                 )
-            elif not sofie_seeded:
+                _record_assignment(closer, d, 375, assigned_today)
                 _insert_shift(
-                    f"shift:curr:{d.isoformat()}:sofie_sup",
+                    f"shift:curr:{d.isoformat()}:close",
                     curr_schedule_id,
-                    "MELLEMVAGT",
-                    "sofie",
+                    "LUKKEVAGT",
+                    closer,
                     d,
-                    time(11, 0),
-                    time(16, 0),
-                    0,
-                    "Oplæring på gulvet sammen med erfaren kollega",
+                    time(10, 0),
+                    time(16, 45),
+                    30,
+                    "Weekend lukkevagt",
                 )
-                sofie_seeded = True
         else:
             # Weekday Mon-Fri opening hours: 10:00-19:00
-            opener = "jasmina" if d == past_open_day else "maja"
-            closer = "maja" if opener == "jasmina" else "jasmina"
+            # 4 shifts guarantee >= 2 staff continuously 10:00-19:00, opening+closing keyholders,
+            # and 100% experienced supervision for any NYANSAT support shift.
+            if d == past_open_day and d != day_swap:
+                opener = "jasmina"
+            else:
+                opener = _pick_employee(keyholder_slugs, d, 450, assigned_today)
+            opener_is_ft = opener in ("maja", "camilla")
+            opener_end = time(17, 45) if opener_is_ft else time(15, 45)
+            opener_net = 450 if opener_is_ft else 330
+            _record_assignment(opener, d, opener_net, assigned_today)
             s_open = _insert_shift(
                 f"shift:curr:{d.isoformat()}:open",
                 curr_schedule_id,
@@ -658,60 +921,102 @@ def _seed_operational_demo_data(
                 opener,
                 d,
                 time(9, 45),
-                time(15, 45),
+                opener_end,
                 30,
                 "Åbneansvarlig",
             )
+            if d == past_open_day and opener == "jasmina":
+                jasmina_time_shift = s_open
+
+            closer = _pick_employee(keyholder_slugs, d, 450, assigned_today)
+            closer_is_ft = closer in ("maja", "camilla")
+            closer_start = time(11, 15) if closer_is_ft else time(13, 15)
+            closer_net = 450 if closer_is_ft else 330
+            _record_assignment(closer, d, closer_net, assigned_today)
             _insert_shift(
                 f"shift:curr:{d.isoformat()}:close",
                 curr_schedule_id,
                 "LUKKEVAGT",
                 closer,
                 d,
-                time(13, 15),
+                closer_start,
                 time(19, 15),
                 30,
                 "Lukkeansvarlig",
             )
+
+            # Reserve Freja for afternoon shift on past_open_day or day_swap
+            morning_cands = (
+                tuple(s for s in support_staff_slugs if s != "freja")
+                if d in (past_open_day, day_swap)
+                else support_staff_slugs
+            )
+            morning_sup = _pick_employee(morning_cands, d, 270, assigned_today)
+            _record_assignment(morning_sup, d, 270, assigned_today)
+            _insert_shift(
+                f"shift:curr:{d.isoformat()}:mid_am",
+                curr_schedule_id,
+                "MELLEMVAGT",
+                morning_sup,
+                d,
+                time(10, 0),
+                time(14, 30),
+                0,
+                (
+                    "Oplæring på gulvet sammen med erfaren kollega"
+                    if morning_sup == "sofie"
+                    else "Formiddagsbemanding"
+                ),
+            )
+
             if d == past_open_day:
-                jasmina_time_shift = s_open
+                _record_assignment("freja", d, 270, assigned_today)
                 freja_time_shift = _insert_shift(
                     f"shift:curr:{d.isoformat()}:freja_mid",
                     curr_schedule_id,
                     "MELLEMVAGT",
                     "freja",
                     d,
-                    time(13, 30),
-                    time(18, 30),
+                    time(14, 30),
+                    time(19, 0),
                     0,
                     "Eftermiddagsbemanding",
                 )
             elif d == day_swap:
+                _record_assignment("freja", d, 270, assigned_today)
                 freja_swap_shift = _insert_shift(
                     f"shift:curr:{d.isoformat()}:freja_swap",
                     curr_schedule_id,
                     "MELLEMVAGT",
                     "freja",
                     d,
-                    time(14, 0),
+                    time(14, 30),
                     time(19, 0),
                     0,
                     "Eftermiddagsvagt (anmodet byttet)",
                 )
-            elif not sofie_seeded:
+            else:
+                afternoon_sup = _pick_employee(support_staff_slugs, d, 270, assigned_today)
+                _record_assignment(afternoon_sup, d, 270, assigned_today)
                 _insert_shift(
-                    f"shift:curr:{d.isoformat()}:sofie_sup",
+                    f"shift:curr:{d.isoformat()}:mid_pm",
                     curr_schedule_id,
                     "MELLEMVAGT",
-                    "sofie",
+                    afternoon_sup,
                     d,
-                    time(12, 0),
-                    time(17, 0),
+                    time(14, 30),
+                    time(19, 0),
                     0,
-                    "Oplæring på gulvet sammen med erfaren kollega",
+                    (
+                        "Oplæring på gulvet sammen med erfaren kollega"
+                        if afternoon_sup == "sofie"
+                        else "Eftermiddagsbemanding"
+                    ),
                 )
-                sofie_seeded = True
-            elif not stock_seeded:
+
+            # Seed one VAREOPFYLDNING shift for store manager Anna on an early weekday
+            if not stock_seeded and d >= today and "anna" not in assigned_today:
+                _record_assignment("anna", d, 240, assigned_today)
                 _insert_shift(
                     f"shift:curr:{d.isoformat()}:stock",
                     curr_schedule_id,

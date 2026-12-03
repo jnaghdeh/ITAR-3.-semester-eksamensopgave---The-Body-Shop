@@ -44,6 +44,7 @@ import type {
   HealthResponse,
   LoginRequest,
   NotificationListResponse,
+  NotificationMarkAllReadResponse,
   NotificationPreferencesRead,
   NotificationPreferencesUpdate,
   NotificationRead,
@@ -516,6 +517,10 @@ export function markNotificationRead(
   notificationId: string
 ): Promise<NotificationRead> {
   return apiPost<NotificationRead>(`/notifications/${notificationId}/read`);
+}
+
+export function markAllNotificationsRead(): Promise<NotificationMarkAllReadResponse> {
+  return apiPost<NotificationMarkAllReadResponse>("/notifications/read-all");
 }
 
 export function fetchNotificationPreferences(

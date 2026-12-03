@@ -76,6 +76,13 @@ class SickReportRead(BaseModel):
     released_as_open_at: datetime | None = None
     released_by: UUID | None = None
     reported_at: datetime
+    eligible_colleagues_notified: int | None = Field(
+        default=None,
+        description=(
+            "Number of eligible colleagues immediately notified when the sick shift "
+            "was auto-released as 'Ledig grundet Sygdom' (T162)."
+        ),
+    )
 
 
 class SickShiftReleaseResponse(BaseModel):

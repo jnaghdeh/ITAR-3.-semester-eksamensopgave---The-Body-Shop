@@ -82,12 +82,12 @@ test("T151: LedigeVagterOgByttePage highlights rejected swaps and clarifies non-
   assert.match(swapSrc, /hasOwnPendingClaim/);
 });
 
-test("T152: PlanlaeggerPage defaults Åbnevagt to 09:45 and UtilgaengelighedPage shows Gå til godkendelse CTA", () => {
+test("T152: PlanlaeggerPage defaults Åbnevagt to 09:45 and UtilgaengelighedPage provides manager approval controls (moved in T160)", () => {
   const plannerSrc = readSrc("pages/PlanlaeggerPage.tsx");
   assert.match(plannerSrc, /start_time:\s*"09:45"/);
   assert.match(plannerSrc, /case "AABNEVAGT":/);
 
   const unavailSrc = readSrc("pages/UtilgaengelighedPage.tsx");
-  assert.match(unavailSrc, /to="\/fravaer"/);
-  assert.match(unavailSrc, /Gå til godkendelse/);
+  assert.match(unavailSrc, /reviewVacationWish/);
+  assert.match(unavailSrc, /handleApproveAbsenceRecord/);
 });

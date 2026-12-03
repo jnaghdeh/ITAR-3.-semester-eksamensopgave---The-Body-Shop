@@ -53,6 +53,7 @@ import type {
   TimeEntryStatus,
 } from "../api/types";
 import { ScheduleBudgetPanel } from "../components/ScheduleBudgetPanel";
+import { useNotifications } from "../context/NotificationContext";
 
 const STORE_TIMEZONE = "Europe/Copenhagen";
 
@@ -248,6 +249,7 @@ function isBlockingEntry(entry: TimeEntryDetailWithSupplements): boolean {
 }
 
 export function LoenkontrolOgEksportPage() {
+  const { refreshNavBadges } = useNotifications();
   const currentMonthPeriod = useMemo(() => getCurrentCopenhagenPayPeriod(), []);
 
   const [selectedPeriod, setSelectedPeriod] = useState<string>(currentMonthPeriod);
@@ -407,6 +409,7 @@ export function LoenkontrolOgEksportPage() {
         `Tidsregistrering for ${entry.employee_name ?? "medarbejder"} (${formatDateDa(entry.clock_in_at)}) er godkendt og låst.`
       );
       await loadPeriod();
+      void refreshNavBadges();
     } catch (err) {
       setActionError(
         err instanceof ApiError
@@ -474,6 +477,7 @@ export function LoenkontrolOgEksportPage() {
         `Tidsregistrering for ${adjustTarget.employee_name ?? "medarbejder"} er justeret, godkendt og logget i revisionssporet.`
       );
       await loadPeriod();
+      void refreshNavBadges();
     } catch (err) {
       setAdjError(
         err instanceof ApiError
@@ -515,6 +519,7 @@ export function LoenkontrolOgEksportPage() {
         `Tidsregistrering for ${returnTarget.employee_name ?? "medarbejder"} er returneret med din kommentar.`
       );
       await loadPeriod();
+      void refreshNavBadges();
     } catch (err) {
       setReturnError(
         err instanceof ApiError
@@ -859,15 +864,6 @@ export function LoenkontrolOgEksportPage() {
         </div>
       </section>
 
-      {/* Normtimer & estimeret lønbudget (US-08 / T154 — lives exclusively in Lønkontrol) */}
-      {budgetScheduleDetail?.budget_summary && (
-        <ScheduleBudgetPanel
-          budget={budgetScheduleDetail.budget_summary}
-          startDate={budgetScheduleDetail.start_date}
-          endDate={budgetScheduleDetail.end_date}
-        />
-      )}
-
       {/* Main Content */}
       {loadError ? (
         <div
@@ -1110,6 +1106,15 @@ export function LoenkontrolOgEksportPage() {
             );
           })}
         </section>
+      )}
+
+      {/* Normtimer & estimeret lønbudget nederst på siden (US-08 / T154 / T161) */}
+      {budgetScheduleDetail?.budget_summary && (
+        <ScheduleBudgetPanel
+          budget={budgetScheduleDetail.budget_summary}
+          startDate={budgetScheduleDetail.start_date}
+          endDate={budgetScheduleDetail.end_date}
+        />
       )}
 
       {/* Adjust & Approve Modal */}

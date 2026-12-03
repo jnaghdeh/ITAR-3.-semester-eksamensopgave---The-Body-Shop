@@ -45,6 +45,7 @@ def to_sick_report_dto(item: SickReportItem) -> SickReportRead:
         released_as_open_at=item.released_as_open_at,
         released_by=item.released_by,
         reported_at=item.reported_at,
+        eligible_colleagues_notified=item.eligible_colleagues_notified,
     )
 
 

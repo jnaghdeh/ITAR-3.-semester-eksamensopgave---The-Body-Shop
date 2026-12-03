@@ -1365,11 +1365,13 @@ class TestLivePostgresBatch3Isolated:
                 # Zero shifts on closed Danish public holidays & valid store hours
                 cur.execute(
                     """
-                    SELECT s.local_date, s.starts_at, s.ends_at, st.code
+                    SELECT s.local_date, s.starts_at, s.ends_at, st.code, sc.status
                     FROM shifts s
                     JOIN shift_types st ON st.id = s.shift_type_id
+                    JOIN schedules sc ON sc.id = s.schedule_id
                     """
                 )
+                published_counts_by_day: dict[date, int] = {}
                 for row in cur.fetchall():
                     d = row["local_date"]
                     assert not _is_closed_danish_holiday(d), f"Shift on closed holiday {d}"
@@ -1378,6 +1380,21 @@ class TestLivePostgresBatch3Isolated:
                         assert end_local <= time(14, 15), f"Shift past NYE hours on {d}"
                     elif d.weekday() >= 5:
                         assert end_local <= time(16, 45), f"Shift past weekend hours on {d}"
+                    if row["status"] == "UDGIVET":
+                        published_counts_by_day[d] = published_counts_by_day.get(d, 0) + 1
+
+                # Every open non-holiday day in the current month has >= 2 published shifts (T165)
+                cur.execute(
+                    "SELECT start_date, end_date FROM schedules WHERE status = 'UDGIVET'"
+                )
+                pub_sched = cur.fetchone()
+                day_cursor = pub_sched["start_date"]
+                while day_cursor <= pub_sched["end_date"]:
+                    if not _is_closed_danish_holiday(day_cursor):
+                        assert published_counts_by_day.get(day_cursor, 0) >= 2, (
+                            f"Expected >= 2 published shifts on open day {day_cursor}"
+                        )
+                    day_cursor += timedelta(days=1)
 
                 # Open planning period deadline strictly before next month start & >= anchor now
                 cur.execute(

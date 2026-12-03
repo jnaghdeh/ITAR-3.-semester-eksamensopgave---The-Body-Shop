@@ -387,10 +387,10 @@ class PlanningService:
                         )
                         body_da = (
                             f"{caller.full_name} har indsendt et ferieønske ({period_label}) "
-                            "og afventer din godkendelse i Fraværskalenderen."
+                            "og afventer din godkendelse under Utilgængelighed."
                             if is_vacation
                             else f"{caller.full_name} har meldt utilgængelighed ({period_label}) "
-                            "og afventer din godkendelse i Fraværskalenderen."
+                            "og afventer din godkendelse under Utilgængelighed."
                         )
                         persisted_notifications = self._notification_service.persist_in_uow(
                             uow,
@@ -400,7 +400,7 @@ class PlanningService:
                                     category="CRITICAL_SHIFT",
                                     title_da=title_da,
                                     body_da=body_da,
-                                    link_path="/fravaer",
+                                    link_path="/utilgaengelighed",
                                 )
                                 for mgr in active_managers
                             ],

@@ -1550,7 +1550,7 @@ async def test_us12_manager_review_15min_grace_window_claim_lock_and_direct_regi
     assert rep_res.status_code == 201
     report_id = rep_res.json()[0]["id"]
 
-    # 2. Anna approves -> GODKENDT, is_sick_reported=True, SICK_UNCOVERED gap, employee notified
+    # 2. Anna approves -> GODKENDT, is_sick_reported=True, auto-released LEDIG_GRUNDET_SYGDOM (T162)
     approve_res = await manager_client.post(
         f"/api/v1/sick-reports/{report_id}/review",
         json={"decision": "GODKEND"},
@@ -1560,10 +1560,15 @@ async def test_us12_manager_review_15min_grace_window_claim_lock_and_direct_regi
     assert approved["status"] == "GODKENDT"
     assert approved["reviewed_by"] == str(anna_id)
     assert approved["reviewed_at"] is not None
+    assert approved["released_by"] == str(anna_id)
+    assert approved["released_as_open_at"] is not None
+    assert isinstance(approved["eligible_colleagues_notified"], int)
 
     with db_schema.uow_factory() as uow:
         s_approved = uow.schedules.get_shift(UUID(freja_shift["id"]))
-        assert s_approved is not None and s_approved.is_sick_reported is True
+        assert s_approved is not None
+        assert s_approved.is_sick_reported is True
+        assert s_approved.open_status == "LEDIG_GRUNDET_SYGDOM"
         freja_notifs = uow.notifications.list_for_employee(freja_id, limit=10)
         assert any(
             n.category == "SWAP_AND_SICK" and "godkendt" in n.title_da.lower()
@@ -1575,17 +1580,20 @@ async def test_us12_manager_review_15min_grace_window_claim_lock_and_direct_regi
         g["gap_type"] == "SICK_UNCOVERED" for g in sched_detail["coverage_gaps"]
     )
 
-    # 3. Within 15m grace window: Anna reverses approval -> AFVIST & is_sick_reported=False
+    # 3. Within 15m grace window: reverse -> AFVIST, is_sick_reported=False & open_status=NONE
     undo_res = await manager_client.post(
         f"/api/v1/sick-reports/{report_id}/review",
         json={"decision": "AFVIS"},
     )
     assert undo_res.status_code == 200
     assert undo_res.json()["status"] == "AFVIST"
+    assert undo_res.json()["released_as_open_at"] is None
 
     with db_schema.uow_factory() as uow:
         s_reverted = uow.schedules.get_shift(UUID(freja_shift["id"]))
-        assert s_reverted is not None and s_reverted.is_sick_reported is False
+        assert s_reverted is not None
+        assert s_reverted.is_sick_reported is False
+        assert s_reverted.open_status == "NONE"
 
     # Flip back to GODKENDT still within 15 minutes
     reapprove_res = await manager_client.post(
@@ -1630,7 +1638,7 @@ async def test_us12_manager_review_15min_grace_window_claim_lock_and_direct_regi
     assert mismatch_res.json()["code"] == "SHIFT_EMPLOYEE_MISMATCH"
 
     # 6. Direct Butikschef registration for Jasmina (sole keyholder) -> immediately GODKENDT
-    #    and triggers MISSING_KEYHOLDER + NYANSAT_SUPERVISION / KEYHOLDER_COVERAGE re-evaluation
+    #    & auto-released as LEDIG_GRUNDET_SYGDOM, triggering coverage/rule re-evaluation (T162)
     direct_res = await manager_client.post(
         "/api/v1/sick-reports",
         json={
@@ -1645,10 +1653,15 @@ async def test_us12_manager_review_15min_grace_window_claim_lock_and_direct_regi
     assert direct_report["employee_id"] == str(jasmina_id)
     assert direct_report["reviewed_by"] == str(anna_id)
     assert direct_report["reviewed_at"] is not None
+    assert direct_report["released_by"] == str(anna_id)
+    assert direct_report["released_as_open_at"] is not None
+    assert isinstance(direct_report["eligible_colleagues_notified"], int)
 
     with db_schema.uow_factory() as uow:
         s_jas = uow.schedules.get_shift(UUID(jasmina_shift["id"]))
-        assert s_jas is not None and s_jas.is_sick_reported is True
+        assert s_jas is not None
+        assert s_jas.is_sick_reported is True
+        assert s_jas.open_status == "LEDIG_GRUNDET_SYGDOM"
 
     detail_after_direct = (
         await manager_client.get(f"/api/v1/schedules/{sched_id}")
@@ -1853,22 +1866,40 @@ async def test_us13_one_click_release_targeted_notifications_ineligible_block_an
     assert rejected_release.status_code == 409
     assert rejected_release.json()["code"] == "SICK_REPORT_NOT_APPROVED"
 
-    # 4. Manager approves sick report within 15m -> GODKENDT
-    assert (
-        await manager_client.post(
-            f"/api/v1/sick-reports/{report_id}/review",
-            json={"decision": "GODKEND"},
-        )
-    ).status_code == 200
-
-    # Snapshot notification counts before release
+    # Snapshot notification counts right BEFORE manager approval (T162 auto-releases on GODKEND)
     with db_schema.uow_factory() as uow:
         jasmina_before = len(uow.notifications.list_for_employee(jasmina_id, limit=50))
         freja_before = len(uow.notifications.list_for_employee(freja_id, limit=50))
         maja_before = len(uow.notifications.list_for_employee(maja_id, limit=50))
         sofie_before = len(uow.notifications.list_for_employee(sofie_id, limit=50))
 
-    # 5. One-click release as "Ledig grundet Sygdom"
+    # 4. Manager approves sick report within 15m -> GODKENDT & IMMEDIATELY auto-released (T162)
+    approve_res = await manager_client.post(
+        f"/api/v1/sick-reports/{report_id}/review",
+        json={"decision": "GODKEND"},
+    )
+    assert approve_res.status_code == 200
+    approved_body = approve_res.json()
+    assert approved_body["status"] == "GODKENDT"
+    assert approved_body["released_by"] == str(anna_id)
+    assert approved_body["released_as_open_at"] is not None
+    assert approved_body["eligible_colleagues_notified"] >= 1
+
+    # Exclusive notification targeting happened immediately on approval:
+    # free keyholders (incl. Jasmina) notified; ineligible (Freja, Maja, Sofie) excluded!
+    with db_schema.uow_factory() as uow:
+        jasmina_notifs = uow.notifications.list_for_employee(jasmina_id, limit=50)
+        assert len(jasmina_notifs) == jasmina_before + 1
+        assert any(
+            n.category == "SWAP_AND_SICK"
+            and "ledig grundet sygdom" in n.body_da.lower()
+            for n in jasmina_notifs
+        )
+        assert len(uow.notifications.list_for_employee(freja_id, limit=50)) == freja_before
+        assert len(uow.notifications.list_for_employee(maja_id, limit=50)) == maja_before
+        assert len(uow.notifications.list_for_employee(sofie_id, limit=50)) == sofie_before
+
+    # 5. Calling /release-shift after auto-release is idempotent (200 OK, zero duplicate alerts)
     release_res = await manager_client.post(
         f"/api/v1/sick-reports/{report_id}/release-shift"
     )
@@ -1879,33 +1910,18 @@ async def test_us13_one_click_release_targeted_notifications_ineligible_block_an
     assert released["shift"]["id"] == clara_shift["id"]
     assert released["shift"]["open_status"] == "LEDIG_GRUNDET_SYGDOM"
     assert released["shift"]["is_sick_reported"] is True
-
-    # Exclusive notification targeting: free keyholders (incl. Jasmina) notified;
-    # ineligible colleagues (Freja, Maja, Sofie) MUST be excluded!
     assert str(jasmina_id) in released["notified_employee_ids"]
     assert str(freja_id) not in released["notified_employee_ids"]
     assert str(maja_id) not in released["notified_employee_ids"]
     assert str(sofie_id) not in released["notified_employee_ids"]
 
-    with db_schema.uow_factory() as uow:
-        jasmina_notifs = uow.notifications.list_for_employee(jasmina_id, limit=50)
-        assert len(jasmina_notifs) == jasmina_before + 1
-        assert any(
-            n.category == "SWAP_AND_SICK"
-            and "ledig grundet sygdom" in n.body_da.lower()
-            for n in jasmina_notifs
-        )
-        # Ineligible colleagues MUST receive ZERO notifications
-        assert len(uow.notifications.list_for_employee(freja_id, limit=50)) == freja_before
-        assert len(uow.notifications.list_for_employee(maja_id, limit=50)) == maja_before
-        assert len(uow.notifications.list_for_employee(sofie_id, limit=50)) == sofie_before
-
-    # Double release -> 409 Conflict (SHIFT_ALREADY_RELEASED)
+    # Repeat release-shift remains idempotent with zero duplicate notifications
     dup_release = await manager_client.post(
         f"/api/v1/sick-reports/{report_id}/release-shift"
     )
-    assert dup_release.status_code == 409
-    assert dup_release.json()["code"] == "SHIFT_ALREADY_RELEASED"
+    assert dup_release.status_code == 200
+    with db_schema.uow_factory() as uow:
+        assert len(uow.notifications.list_for_employee(jasmina_id, limit=50)) == jasmina_before + 1
 
     # 6. Ineligible colleague (Sofie: NYANSAT, non-keyholder) sees disabled card & gets 409 claim
     async with _make_client_for(

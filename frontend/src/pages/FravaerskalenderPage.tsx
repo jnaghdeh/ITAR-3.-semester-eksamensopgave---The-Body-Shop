@@ -1,13 +1,11 @@
 /**
- * Consolidated Danish *Fraværskalender* for *Butikschef* (`US-09`, T126, FR-017).
+ * Consolidated read-only Danish *Fraværskalender* for *Butikschef* (`US-09`, T126, T160, FR-017).
  *
  * Implements:
  * - Monthly team absence timeline combining *Ferieønsker*, *Godkendt ferie*,
  *   *Utilgængelighed*, and *Sygdom* across all employees
  * - Keyholder (`AABNE_LUKKEANSVARLIG`) overlap warning banner & highlighted dates
- * - 1-click *Godkend* / *Afvis* vacation review actions with optional note
- * - Conflicting-shifts confirmation modal on `409 VACATION_SHIFT_CONFLICT` listing
- *   every overlapping draft/published shift before unassigning them
+ * - Pure read-only overview (all approvals/rejections live in *Utilgængelighed*, T160)
  */
 
 import {
@@ -16,14 +14,10 @@ import {
   useMemo,
   useState,
   type ComponentType,
-  type FormEvent,
 } from "react";
 import {
-  AlertCircle,
   AlertTriangle,
   CalendarOff,
-  Check,
-  CheckCircle2,
   ChevronLeft,
   ChevronRight,
   Clock,
@@ -31,18 +25,15 @@ import {
   Palmtree,
   RefreshCw,
   Thermometer,
-  X,
   XCircle,
 } from "lucide-react";
 import {
   ApiError,
   fetchEmployees,
   fetchTeamAbsenceCalendar,
-  reviewVacationWish,
 } from "../api/client";
 import type {
   EmployeeManagerDetail,
-  ShiftRead,
   TeamAbsenceCalendarResponse,
   UnavailabilityRead,
 } from "../api/types";
@@ -153,14 +144,6 @@ function recordCoversDate(rec: UnavailabilityRead, isoDate: string): boolean {
   return isoDate >= startDay && isoDate <= endDay;
 }
 
-function extractConflictingShifts(err: ApiError): ShiftRead[] {
-  const raw = err.rawBody as Record<string, unknown> | null;
-  if (raw && Array.isArray(raw.conflicting_shifts)) {
-    return raw.conflicting_shifts as ShiftRead[];
-  }
-  return [];
-}
-
 interface RecordBadgeMeta {
   label: string;
   badgeClass: string;
@@ -235,23 +218,6 @@ export function FravaerskalenderPage() {
   const [employees, setEmployees] = useState<EmployeeManagerDetail[]>([]);
   const [isLoading, setIsLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
-  const [actionError, setActionError] = useState<string | null>(null);
-  const [actionFeedback, setActionFeedback] = useState<string | null>(null);
-  const [busyRecordId, setBusyRecordId] = useState<string | null>(null);
-
-  // Reject modal state
-  const [rejectTarget, setRejectTarget] = useState<UnavailabilityRead | null>(null);
-  const [rejectNote, setRejectNote] = useState("");
-  const [rejectError, setRejectError] = useState<string | null>(null);
-  const [isSubmittingReject, setIsSubmittingReject] = useState(false);
-
-  // Conflicting-shifts approval modal state (409 VACATION_SHIFT_CONFLICT)
-  const [conflictModal, setConflictModal] = useState<{
-    record: UnavailabilityRead;
-    shifts: ShiftRead[];
-    detail: string;
-  } | null>(null);
-  const [isConfirmingConflict, setIsConfirmingConflict] = useState(false);
 
   const loadData = useCallback(
     async (signal?: AbortSignal) => {
@@ -340,89 +306,6 @@ export function FravaerskalenderPage() {
       .sort((a, b) => a.full_name.localeCompare(b.full_name, "da"));
   }, [employees, unavailabilityRecords, sickReports]);
 
-  async function handleApproveVacation(
-    record: UnavailabilityRead,
-    confirmUnassign = false
-  ) {
-    if (confirmUnassign) {
-      setIsConfirmingConflict(true);
-    } else {
-      setBusyRecordId(record.id);
-    }
-    setActionError(null);
-    setActionFeedback(null);
-
-    try {
-      await reviewVacationWish(record.id, {
-        decision: "GODKEND",
-        confirm_unassign_conflicting_shifts: confirmUnassign,
-      });
-      setConflictModal(null);
-      const itemLabel =
-        record.record_type === "FERIEOENSKE"
-          ? "Ferieønsket"
-          : "Utilgængeligheden";
-      setActionFeedback(
-        `${itemLabel} for ${record.employee_name ?? "medarbejder"} er godkendt, og tidsrummet er nu låst i vagtplanlæggeren.`
-      );
-      await loadData();
-    } catch (err) {
-      if (
-        err instanceof ApiError &&
-        err.status === 409 &&
-        err.code === "VACATION_SHIFT_CONFLICT"
-      ) {
-        setConflictModal({
-          record,
-          shifts: extractConflictingShifts(err),
-          detail: err.detail,
-        });
-      } else {
-        setActionError(
-          err instanceof ApiError
-            ? err.detail
-            : "Kunne ikke godkende anmodningen. Prøv igen."
-        );
-      }
-    } finally {
-      setBusyRecordId(null);
-      setIsConfirmingConflict(false);
-    }
-  }
-
-  async function handleRejectSubmit(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    if (!rejectTarget) return;
-    setRejectError(null);
-    setIsSubmittingReject(true);
-
-    try {
-      await reviewVacationWish(rejectTarget.id, {
-        decision: "AFVIS",
-        note: rejectNote.trim() || null,
-      });
-      const itemLabel =
-        rejectTarget.record_type === "FERIEOENSKE"
-          ? "Ferieønsket"
-          : "Utilgængeligheden";
-      const empName = rejectTarget.employee_name ?? "medarbejder";
-      setRejectTarget(null);
-      setRejectNote("");
-      setActionFeedback(
-        `${itemLabel} for ${empName} er afvist, og medarbejderen er notificeret.`
-      );
-      await loadData();
-    } catch (err) {
-      setRejectError(
-        err instanceof ApiError
-          ? err.detail
-          : "Kunne ikke afvise anmodningen. Prøv igen."
-      );
-    } finally {
-      setIsSubmittingReject(false);
-    }
-  }
-
   return (
     <div className="mx-auto max-w-6xl space-y-6 pb-10">
       {/* Header */}
@@ -432,9 +315,9 @@ export function FravaerskalenderPage() {
             Fraværskalender
           </h1>
           <p className="mt-1 text-sm text-stone-600">
-            Samlet overblik over ferieønsker, godkendt ferie, utilgængelighed og
+            Læseoversigt over ferieønsker, godkendt ferie, utilgængelighed og
             sygdom på tværs af hele butiksteamet — inkl. advarsel ved
-            nøglebærer-overlap.
+            nøglebærer-overlap. Godkendelser håndteres under Utilgængelighed.
           </p>
         </div>
 
@@ -533,47 +416,6 @@ export function FravaerskalenderPage() {
           ))}
         </div>
       </section>
-
-      {/* Banners */}
-      {actionFeedback && (
-        <div
-          role="status"
-          className="flex items-start justify-between gap-3 rounded-2xl border border-emerald-200 bg-emerald-50 p-4 text-sm text-emerald-900"
-        >
-          <div className="flex items-start gap-2.5">
-            <CheckCircle2 className="mt-0.5 h-5 w-5 shrink-0 text-emerald-700" aria-hidden={true} />
-            <p>{actionFeedback}</p>
-          </div>
-          <button
-            type="button"
-            onClick={() => setActionFeedback(null)}
-            aria-label="Luk besked"
-            className="inline-flex min-h-[36px] min-w-[36px] items-center justify-center rounded-lg text-emerald-800 hover:bg-emerald-100"
-          >
-            <X className="h-4 w-4" aria-hidden={true} />
-          </button>
-        </div>
-      )}
-
-      {actionError && (
-        <div
-          role="alert"
-          className="flex items-start justify-between gap-3 rounded-2xl border border-rose-200 bg-rose-50 p-4 text-sm text-rose-900"
-        >
-          <div className="flex items-start gap-2.5">
-            <AlertCircle className="mt-0.5 h-5 w-5 shrink-0 text-rose-700" aria-hidden={true} />
-            <p>{actionError}</p>
-          </div>
-          <button
-            type="button"
-            onClick={() => setActionError(null)}
-            aria-label="Luk fejlbesked"
-            className="inline-flex min-h-[36px] min-w-[36px] items-center justify-center rounded-lg text-rose-800 hover:bg-rose-100"
-          >
-            <X className="h-4 w-4" aria-hidden={true} />
-          </button>
-        </div>
-      )}
 
       {/* Keyholder Overlap Warning Banner */}
       {overlapDateSet.size > 0 && (
@@ -753,7 +595,7 @@ export function FravaerskalenderPage() {
             </div>
           </section>
 
-          {/* Actionable Records List */}
+          {/* Read-Only Records List */}
           <section aria-label="Fraværsregistreringer og ferieønsker" className="space-y-3">
             {filteredRecords.length === 0 &&
             (filter !== "ALL" && filter !== "SICK"
@@ -781,9 +623,6 @@ export function FravaerskalenderPage() {
                   const isKeyholder = emp?.competencies.includes(
                     "AABNE_LUKKEANSVARLIG"
                   );
-                  const canReview =
-                    rec.record_type === "FERIEOENSKE" ||
-                    rec.record_type === "UTILGAENGELIGHED";
 
                   return (
                     <article
@@ -826,39 +665,6 @@ export function FravaerskalenderPage() {
                           </p>
                         )}
                       </div>
-
-                      {canReview && (
-                        <div className="flex flex-wrap items-center gap-2">
-                          {rec.status !== "GODKENDT" && (
-                            <button
-                              type="button"
-                              onClick={() => void handleApproveVacation(rec, false)}
-                              disabled={busyRecordId === rec.id}
-                              className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl bg-emerald-700 px-4 py-2 text-xs font-semibold text-white shadow-sm hover:bg-emerald-800 disabled:opacity-60"
-                            >
-                              <Check className="h-4 w-4" aria-hidden={true} />
-                              {busyRecordId === rec.id
-                                ? "Godkender…"
-                                : "Godkend"}
-                            </button>
-                          )}
-                          {rec.status !== "AFVIST" && (
-                            <button
-                              type="button"
-                              onClick={() => {
-                                setRejectTarget(rec);
-                                setRejectNote("");
-                                setRejectError(null);
-                              }}
-                              disabled={busyRecordId === rec.id}
-                              className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl border border-rose-200 bg-rose-50 px-4 py-2 text-xs font-semibold text-rose-900 hover:bg-rose-100 disabled:opacity-60"
-                            >
-                              <XCircle className="h-4 w-4" aria-hidden={true} />
-                              Afvis
-                            </button>
-                          )}
-                        </div>
-                      )}
                     </article>
                   );
                 })}
@@ -893,181 +699,6 @@ export function FravaerskalenderPage() {
             )}
           </section>
         </>
-      )}
-
-      {/* Reject Vacation Modal */}
-      {rejectTarget && (
-        <div
-          role="dialog"
-          aria-modal="true"
-          aria-labelledby="reject-vacation-title"
-          className="fixed inset-0 z-50 flex items-center justify-center bg-stone-950/50 p-4"
-          onClick={(e) => {
-            if (e.target === e.currentTarget && !isSubmittingReject) {
-              setRejectTarget(null);
-            }
-          }}
-        >
-          <div className="origin-modal w-full max-w-md rounded-2xl bg-white p-6 shadow-2xl">
-            <div className="flex items-start justify-between gap-2">
-              <div>
-                <h2
-                  id="reject-vacation-title"
-                  className="text-lg font-semibold text-brand-900"
-                >
-                  {rejectTarget.record_type === "FERIEOENSKE"
-                    ? "Afvis ferieønske"
-                    : "Afvis utilgængelighed"}
-                </h2>
-                <p className="mt-0.5 text-xs text-stone-600">
-                  {rejectTarget.employee_name ?? "Medarbejder"} ·{" "}
-                  {formatDateDa(rejectTarget.starts_at)} –{" "}
-                  {formatDateDa(rejectTarget.ends_at)}
-                </p>
-              </div>
-              <button
-                type="button"
-                onClick={() => setRejectTarget(null)}
-                disabled={isSubmittingReject}
-                aria-label="Luk vindue"
-                className="inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded-xl text-stone-600 hover:bg-stone-100"
-              >
-                <X className="h-5 w-5" aria-hidden={true} />
-              </button>
-            </div>
-
-            {rejectError && (
-              <div
-                role="alert"
-                className="mt-3 rounded-xl border border-rose-200 bg-rose-50 p-3 text-xs text-rose-900"
-              >
-                {rejectError}
-              </div>
-            )}
-
-            <form
-              onSubmit={(e) => void handleRejectSubmit(e)}
-              className="mt-4 space-y-4"
-            >
-              <div>
-                <label
-                  htmlFor="reject-note"
-                  className="block text-sm font-medium text-stone-700"
-                >
-                  Begrundelse til medarbejderen (valgfri)
-                </label>
-                <textarea
-                  id="reject-note"
-                  rows={3}
-                  placeholder="F.eks. To nøglebærere har allerede godkendt ferie i samme uge."
-                  value={rejectNote}
-                  onChange={(e) => setRejectNote(e.target.value)}
-                  className="mt-1.5 w-full rounded-xl border border-stone-300 bg-white px-3.5 py-2 text-sm text-stone-900 focus:border-brand-700 focus:outline-none focus:ring-2 focus:ring-brand-200"
-                />
-              </div>
-
-              <div className="flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
-                <button
-                  type="button"
-                  onClick={() => setRejectTarget(null)}
-                  disabled={isSubmittingReject}
-                  className="inline-flex min-h-[44px] items-center justify-center rounded-xl border border-stone-300 bg-white px-4 py-2 text-sm font-medium text-stone-700 hover:bg-stone-50"
-                >
-                  Annuller
-                </button>
-                <button
-                  type="submit"
-                  disabled={isSubmittingReject}
-                  className="inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-xl bg-rose-700 px-5 py-2 text-sm font-semibold text-white hover:bg-rose-800 disabled:opacity-60"
-                >
-                  <XCircle className="h-4 w-4" aria-hidden={true} />
-                  {isSubmittingReject ? "Afviser…" : "Afvis ferieønske"}
-                </button>
-              </div>
-            </form>
-          </div>
-        </div>
-      )}
-
-      {/* Conflicting Shifts Confirmation Modal (409 VACATION_SHIFT_CONFLICT) */}
-      {conflictModal && (
-        <div
-          role="dialog"
-          aria-modal="true"
-          aria-labelledby="conflict-shifts-title"
-          className="fixed inset-0 z-50 flex items-center justify-center bg-stone-950/50 p-4"
-          onClick={(e) => {
-            if (e.target === e.currentTarget && !isConfirmingConflict) {
-              setConflictModal(null);
-            }
-          }}
-        >
-          <div className="origin-modal w-full max-w-lg rounded-2xl bg-white p-6 shadow-2xl">
-            <div className="flex items-start gap-3">
-              <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-amber-100 text-amber-900">
-                <AlertTriangle className="h-5 w-5" aria-hidden={true} />
-              </div>
-              <div>
-                <h2
-                  id="conflict-shifts-title"
-                  className="text-lg font-semibold text-brand-900"
-                >
-                  Overlappende vagter fundet
-                </h2>
-                <p className="mt-1 text-sm text-stone-600">
-                  {conflictModal.detail}
-                </p>
-              </div>
-            </div>
-
-            <ul className="mt-4 max-h-56 space-y-2 overflow-y-auto rounded-xl border border-amber-200 bg-amber-50/70 p-3 text-xs">
-              {conflictModal.shifts.map((shift) => (
-                <li
-                  key={shift.id}
-                  className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-white px-3 py-2 text-stone-800"
-                >
-                  <span className="font-semibold">
-                    {formatDateDa(shift.local_date)} · {shift.shift_type_name_da}
-                  </span>
-                  <span className="tabular-nums text-stone-600">
-                    {formatTimeDa(shift.starts_at)} – {formatTimeDa(shift.ends_at)}
-                  </span>
-                </li>
-              ))}
-            </ul>
-
-            <p className="mt-3 text-xs text-stone-600">
-              Hvis du fortsætter, fjernes medarbejderen fra ovenstående{" "}
-              {conflictModal.shifts.length === 1 ? "vagt" : "vagter"} (eventuelle
-              afventende vagtbytter annulleres, og udgivne vagter opdateres i
-              kalendersynk).
-            </p>
-
-            <div className="mt-5 flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
-              <button
-                type="button"
-                onClick={() => setConflictModal(null)}
-                disabled={isConfirmingConflict}
-                className="inline-flex min-h-[44px] items-center justify-center rounded-xl border border-stone-300 bg-white px-4 py-2 text-sm font-medium text-stone-700 hover:bg-stone-50"
-              >
-                Annuller
-              </button>
-              <button
-                type="button"
-                onClick={() =>
-                  void handleApproveVacation(conflictModal.record, true)
-                }
-                disabled={isConfirmingConflict}
-                className="inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-xl bg-amber-700 px-5 py-2 text-sm font-semibold text-white hover:bg-amber-800 disabled:opacity-60"
-              >
-                <Check className="h-4 w-4" aria-hidden={true} />
-                {isConfirmingConflict
-                  ? "Godkender & fjerner tildeling…"
-                  : "Bekræft & fjern vagttildeling"}
-              </button>
-            </div>
-          </div>
-        </div>
       )}
     </div>
   );

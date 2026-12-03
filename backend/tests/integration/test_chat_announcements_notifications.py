@@ -907,6 +907,7 @@ async def test_us16_direct_chat_privacy_403_and_notifications_rest_endpoints(
 
     # 1. All /notifications endpoints require authentication (401)
     assert (await async_client.get("/api/v1/notifications")).status_code == 401
+    assert (await async_client.post("/api/v1/notifications/read-all")).status_code == 401
     assert (await async_client.post(f"/api/v1/notifications/{dummy_id}/read")).status_code == 401
     assert (await async_client.get("/api/v1/notifications/preferences")).status_code == 401
     assert (
@@ -1031,6 +1032,56 @@ async def test_us16_direct_chat_privacy_403_and_notifications_rest_endpoints(
         marked = await jasmina_client.post(f"/api/v1/notifications/{dm_notif['id']}/read")
         assert marked.status_code == 200
         assert marked.json()["is_read"] is True
+
+        # 5b. Mark all read (T164): clears caller's unread count without touching peers
+        started_app.state.notification_service.create_and_dispatch(
+            [
+                NotificationInput(
+                    recipient_id=jasmina_id,
+                    category="CRITICAL_SHIFT",
+                    title_da="Test notifikation 1",
+                    body_da="Første ulæste notifikation til Jasmina.",
+                    link_path="/min-vagtplan",
+                ),
+                NotificationInput(
+                    recipient_id=jasmina_id,
+                    category="ANNOUNCEMENT",
+                    title_da="Test notifikation 2",
+                    body_da="Anden ulæste notifikation til Jasmina.",
+                    link_path="/opslagstavle",
+                ),
+                NotificationInput(
+                    recipient_id=freja_id,
+                    category="CRITICAL_SHIFT",
+                    title_da="Frejas separate notifikation",
+                    body_da="Skal forblive ulæst når Jasmina markerer alt som læst.",
+                    link_path="/min-vagtplan",
+                ),
+            ]
+        )
+        freja_unread_before = (await employee_client.get("/api/v1/notifications")).json()[
+            "unread_count"
+        ]
+        assert freja_unread_before >= 1
+        jasmina_unread_before = (await jasmina_client.get("/api/v1/notifications")).json()[
+            "unread_count"
+        ]
+        assert jasmina_unread_before >= 2
+
+        mark_all_res = await jasmina_client.post("/api/v1/notifications/read-all")
+        assert mark_all_res.status_code == 200, mark_all_res.text
+        assert mark_all_res.json()["marked_read_count"] == jasmina_unread_before
+        assert mark_all_res.json()["unread_count"] == 0
+
+        assert (await jasmina_client.get("/api/v1/notifications")).json()["unread_count"] == 0
+        # Idempotent second call returns 0
+        mark_all_again = await jasmina_client.post("/api/v1/notifications/read-all")
+        assert mark_all_again.status_code == 200
+        assert mark_all_again.json() == {"marked_read_count": 0, "unread_count": 0}
+        # Freja's unread notifications MUST remain untouched
+        assert (await employee_client.get("/api/v1/notifications")).json()[
+            "unread_count"
+        ] == freja_unread_before
 
         # 6. Notification preferences GET/PUT, VAPID public key, and push subscription registration
         prefs_get = await employee_client.get("/api/v1/notifications/preferences")

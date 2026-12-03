@@ -42,6 +42,13 @@ class NotificationListResponse(BaseModel):
     items: list[NotificationRead]
 
 
+class NotificationMarkAllReadResponse(BaseModel):
+    """Response payload for `POST /api/v1/notifications/read-all` (T164)."""
+
+    marked_read_count: int
+    unread_count: int
+
+
 class NotificationPreferencesRead(BaseModel):
     """Employee's quiet-mode and Web Push notification preferences (`FR-027`)."""
 

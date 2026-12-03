@@ -479,6 +479,7 @@ class SickReportItem:
     released_as_open_at: datetime | None
     released_by: UUID | None
     reported_at: datetime
+    eligible_colleagues_notified: int | None = None
 
 
 @dataclass(frozen=True, slots=True)

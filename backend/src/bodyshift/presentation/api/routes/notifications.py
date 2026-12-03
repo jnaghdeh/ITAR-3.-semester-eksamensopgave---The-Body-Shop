@@ -25,6 +25,7 @@ from bodyshift.presentation.schemas.common import ErrorResponse
 from bodyshift.presentation.schemas.notifications import (
     NotificationCategoryEnum,
     NotificationListResponse,
+    NotificationMarkAllReadResponse,
     NotificationPreferencesRead,
     NotificationPreferencesUpdate,
     NotificationRead,
@@ -169,6 +170,26 @@ def register_push_subscription(
         endpoint=saved.endpoint,
         p256dh_key=saved.p256dh_key,
         auth_key=saved.auth_key,
+    )
+
+
+@router.post(
+    "/read-all",
+    response_model=NotificationMarkAllReadResponse,
+    summary="Mark all of caller's unread notifications as read",
+    responses={
+        401: {"model": ErrorResponse, "description": "Unauthorized"},
+        403: {"model": ErrorResponse, "description": "Password change required"},
+    },
+)
+def mark_all_notifications_read(
+    current_user: AuthenticatedUser = Depends(require_active_password),
+    service: NotificationService = Depends(get_notification_service),
+) -> NotificationMarkAllReadResponse:
+    marked_count = service.mark_all_read(current_user.id)
+    return NotificationMarkAllReadResponse(
+        marked_read_count=marked_count,
+        unread_count=0,
     )
 
 

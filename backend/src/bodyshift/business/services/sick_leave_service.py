@@ -121,6 +121,7 @@ def _to_sick_report_item(
     record: SickReportRecord,
     *,
     viewer: AuthenticatedUser,
+    eligible_colleagues_notified: int | None = None,
 ) -> SickReportItem:
     """Project `SickReportRecord` enforcing GDPR privacy on `note`."""
     can_view_note = (
@@ -138,6 +139,7 @@ def _to_sick_report_item(
         released_as_open_at=record.released_as_open_at,
         released_by=record.released_by,
         reported_at=record.reported_at,
+        eligible_colleagues_notified=eligible_colleagues_notified,
     )
 
 
@@ -254,6 +256,56 @@ class SickLeaveService:
         if self._notification_service is not None:
             self._notification_service.emit_realtime_event(event, recipient_ids, data)
 
+    def _find_eligible_colleagues_for_sick_shift(
+        self,
+        actor: AuthenticatedUser,
+        shift_id: UUID,
+    ) -> list[UUID]:
+        """Evaluate 7-rule compliance + competency eligibility for a released sick shift."""
+        if self._swap_service is None:
+            return []
+        eligible_candidates = self._swap_service.get_eligible_colleagues(
+            actor,
+            shift_id,
+        )
+        return [
+            cand.employee.id
+            for cand in eligible_candidates
+            if cand.is_eligible and cand.employee.id != actor.id
+        ]
+
+    def _dispatch_sick_release_notifications(
+        self,
+        actor: AuthenticatedUser,
+        *,
+        shift_id: UUID,
+        shift_type_name_da: str,
+        local_date: date,
+        starts_at: datetime,
+        ends_at: datetime,
+    ) -> list[UUID]:
+        """Evaluate eligible colleagues and dispatch urgent `SWAP_AND_SICK` notifications (T162)."""
+        notified_ids = self._find_eligible_colleagues_for_sick_shift(actor, shift_id)
+        if notified_ids and self._notification_service is not None:
+            date_str = self._fmt_date_da(local_date)
+            time_str = self._fmt_time_range_da(starts_at, ends_at)
+            notif_inputs = [
+                NotificationInput(
+                    recipient_id=emp_id,
+                    category="SWAP_AND_SICK",
+                    title_da=f"Akut ledig vagt grundet sygdom ({date_str})",
+                    body_da=(
+                        f"{shift_type_name_da} d. {date_str} ({time_str}) "
+                        f"er frigivet som Ledig grundet Sygdom. Du opfylder alle krav og "
+                        f"kan overtage vagten direkte under Ledige vagter."
+                    ),
+                    link_path="/vagtbytte",
+                )
+                for emp_id in notified_ids
+            ]
+            self._notification_service.create_and_dispatch(notif_inputs)
+        return notified_ids
+
     def _evaluate_day_coverage_impact(
         self,
         uow: UnitOfWork,
@@ -369,6 +421,7 @@ class SickLeaveService:
         committed_notifications: list[NotificationItem] = []
         ws_shift_events: list[dict[str, Any]] = []
         created_items: list[SickReportItem] = []
+        auto_release_targets: list[tuple[SickReportRecord, ShiftRecord, str, dict[str, Any]]] = []
 
         try:
             with self._uow_factory() as uow:
@@ -458,13 +511,20 @@ class SickLeaveService:
                             reviewed_by=actor.id,
                             reviewed_at=now_utc,
                         )
+                        released_report = uow.sick_reports.mark_released(
+                            report.id,
+                            released_by=actor.id,
+                            released_as_open_at=now_utc,
+                        )
+                        assert released_report is not None
                         updated_shift = uow.schedules.update_shift(
                             shift.id,
                             is_sick_reported=True,
+                            open_status="LEDIG_GRUNDET_SYGDOM",
                             increment_version=True,
                         )
                         assert updated_shift is not None
-                        created_records.append((report, updated_shift))
+                        created_records.append((released_report, updated_shift))
                     else:
                         report = uow.sick_reports.create_sick_report(
                             shift_id=shift.id,
@@ -498,6 +558,8 @@ class SickLeaveService:
                         time_str = self._fmt_time_range_da(
                             updated_shift.starts_at, updated_shift.ends_at
                         )
+                        st = shift_types_by_id.get(updated_shift.shift_type_id)
+                        st_name = st.name_da if st is not None else "Vagt"
                         if report.employee_id != actor.id:
                             pending_notifs.append(
                                 NotificationInput(
@@ -512,19 +574,23 @@ class SickLeaveService:
                                 )
                             )
                         gaps, warnings = impact_by_date[updated_shift.local_date]
-                        ws_shift_events.append(
-                            {
-                                "shift_id": str(updated_shift.id),
-                                "schedule_id": str(updated_shift.schedule_id),
-                                "local_date": updated_shift.local_date.isoformat(),
-                                "is_sick_reported": updated_shift.is_sick_reported,
-                                "open_status": updated_shift.open_status,
-                                "sick_report_id": str(report.id),
-                                "sick_report_status": report.status,
-                                "coverage_gap_count": len(gaps),
-                                "compliance_warning_count": len(warnings),
-                            }
-                        )
+                        ws_payload = {
+                            "shift_id": str(updated_shift.id),
+                            "schedule_id": str(updated_shift.schedule_id),
+                            "local_date": updated_shift.local_date.isoformat(),
+                            "is_sick_reported": updated_shift.is_sick_reported,
+                            "open_status": updated_shift.open_status,
+                            "sick_report_id": str(report.id),
+                            "sick_report_status": report.status,
+                            "released_as_open_at": (
+                                report.released_as_open_at.isoformat()
+                                if report.released_as_open_at is not None
+                                else None
+                            ),
+                            "coverage_gap_count": len(gaps),
+                            "compliance_warning_count": len(warnings),
+                        }
+                        auto_release_targets.append((report, updated_shift, st_name, ws_payload))
                 else:
                     # Employee submission: urgent SWAP_AND_SICK alert to all active managers
                     shift_labels = ", ".join(
@@ -552,16 +618,36 @@ class SickLeaveService:
                 committed_notifications = self._persist_notifications(
                     uow, pending_notifs
                 )
-                created_items = [
-                    _to_sick_report_item(report, viewer=actor)
-                    for report, _ in created_records
-                ]
+                if not is_manager:
+                    created_items = [
+                        _to_sick_report_item(report, viewer=actor)
+                        for report, _ in created_records
+                    ]
         except DataUnavailableError as exc:
             raise DatabaseUnavailableError() from exc
         except DataError as exc:
             raise BodyShiftError() from exc
 
         self._dispatch_notifications(committed_notifications)
+        if auto_release_targets:
+            for report, updated_shift, st_name, ws_payload in auto_release_targets:
+                notified_ids = self._dispatch_sick_release_notifications(
+                    actor,
+                    shift_id=updated_shift.id,
+                    shift_type_name_da=st_name,
+                    local_date=updated_shift.local_date,
+                    starts_at=updated_shift.starts_at,
+                    ends_at=updated_shift.ends_at,
+                )
+                ws_payload["notified_employee_ids"] = [str(uid) for uid in notified_ids]
+                ws_shift_events.append(ws_payload)
+                created_items.append(
+                    _to_sick_report_item(
+                        report,
+                        viewer=actor,
+                        eligible_colleagues_notified=len(notified_ids),
+                    )
+                )
         for payload in ws_shift_events:
             self._emit_realtime_event("shift.updated", None, payload)
 
@@ -585,6 +671,7 @@ class SickLeaveService:
 
         committed_notifications: list[NotificationItem] = []
         ws_payload: dict[str, Any] | None = None
+        auto_release_meta: tuple[SickReportRecord, ShiftRecord, str] | None = None
 
         try:
             with self._uow_factory() as uow:
@@ -656,9 +743,20 @@ class SickLeaveService:
                     updated_shift = uow.schedules.update_shift(
                         shift.id,
                         is_sick_reported=True,
+                        open_status="LEDIG_GRUNDET_SYGDOM",
                         increment_version=True,
                     )
                     assert updated_shift is not None
+                    released_report = uow.sick_reports.mark_released(
+                        updated_report.id,
+                        released_by=actor.id,
+                        released_as_open_at=now_utc,
+                    )
+                    assert released_report is not None
+                    updated_report = released_report
+                    st = shift_types_by_id.get(updated_shift.shift_type_id)
+                    st_name = st.name_da if st is not None else "Vagt"
+                    auto_release_meta = (updated_report, updated_shift, st_name)
 
                     gaps, warnings = self._evaluate_day_coverage_impact(
                         uow,
@@ -708,6 +806,11 @@ class SickLeaveService:
                         "open_status": updated_shift.open_status,
                         "sick_report_id": str(updated_report.id),
                         "sick_report_status": updated_report.status,
+                        "released_as_open_at": (
+                            updated_report.released_as_open_at.isoformat()
+                            if updated_report.released_as_open_at is not None
+                            else None
+                        ),
                         "coverage_gap_count": len(gaps),
                         "compliance_warning_count": len(warnings),
                     }
@@ -728,6 +831,13 @@ class SickLeaveService:
                         )
                         assert reverted_shift is not None
                         updated_shift = reverted_shift
+                        cleared_report = uow.sick_reports.mark_released(
+                            updated_report.id,
+                            released_by=None,
+                            released_as_open_at=None,
+                        )
+                        assert cleared_report is not None
+                        updated_report = cleared_report
 
                         if report.employee_id != actor.id:
                             pending_notifs.append(
@@ -779,6 +889,23 @@ class SickLeaveService:
             raise BodyShiftError() from exc
 
         self._dispatch_notifications(committed_notifications)
+        if auto_release_meta is not None:
+            rel_report, rel_shift, rel_st_name = auto_release_meta
+            notified_ids = self._dispatch_sick_release_notifications(
+                actor,
+                shift_id=rel_shift.id,
+                shift_type_name_da=rel_st_name,
+                local_date=rel_shift.local_date,
+                starts_at=rel_shift.starts_at,
+                ends_at=rel_shift.ends_at,
+            )
+            if ws_payload is not None:
+                ws_payload["notified_employee_ids"] = [str(uid) for uid in notified_ids]
+            result_item = _to_sick_report_item(
+                rel_report,
+                viewer=actor,
+                eligible_colleagues_notified=len(notified_ids),
+            )
         if ws_payload is not None:
             self._emit_realtime_event("shift.updated", None, ws_payload)
 
@@ -821,12 +948,6 @@ class SickLeaveService:
                         code="SICK_REPORT_NOT_APPROVED",
                     )
 
-                if report.released_as_open_at is not None:
-                    raise ConflictError(
-                        "Vagten er allerede frigivet som Ledig grundet Sygdom.",
-                        code="SHIFT_ALREADY_RELEASED",
-                    )
-
                 shift = uow.schedules.get_shift(report.shift_id, for_update=True)
                 if shift is None:
                     raise NotFoundError("Den tilknyttede vagt blev ikke fundet.")
@@ -850,25 +971,35 @@ class SickLeaveService:
                         code="SICK_REPORT_SHIFT_CLAIMED",
                     )
 
-                if shift.open_status == "LEDIG_GRUNDET_SYGDOM":
-                    raise ConflictError(
-                        "Vagten er allerede frigivet som Ledig grundet Sygdom.",
-                        code="SHIFT_ALREADY_RELEASED",
-                    )
-
-                updated_shift = uow.schedules.update_shift(
-                    shift.id,
-                    open_status="LEDIG_GRUNDET_SYGDOM",
-                    increment_version=True,
+                already_released = (
+                    report.released_as_open_at is not None
+                    and shift.open_status == "LEDIG_GRUNDET_SYGDOM"
                 )
-                assert updated_shift is not None
+                if already_released:
+                    updated_shift = shift
+                    updated_report = report
+                else:
+                    if shift.open_status != "LEDIG_GRUNDET_SYGDOM":
+                        updated_shift_res = uow.schedules.update_shift(
+                            shift.id,
+                            open_status="LEDIG_GRUNDET_SYGDOM",
+                            increment_version=True,
+                        )
+                        assert updated_shift_res is not None
+                        updated_shift = updated_shift_res
+                    else:
+                        updated_shift = shift
 
-                updated_report = uow.sick_reports.mark_released(
-                    report.id,
-                    released_by=actor.id,
-                    released_as_open_at=now_utc,
-                )
-                assert updated_report is not None
+                    if report.released_as_open_at is None:
+                        updated_report_res = uow.sick_reports.mark_released(
+                            report.id,
+                            released_by=actor.id,
+                            released_as_open_at=now_utc,
+                        )
+                        assert updated_report_res is not None
+                        updated_report = updated_report_res
+                    else:
+                        updated_report = report
 
                 shift_types_by_id = {
                     st.id: st for st in uow.store_settings.list_shift_types()
@@ -906,42 +1037,40 @@ class SickLeaveService:
                     day_shifts=day_shifts,
                     pending_confirmation_id=pending_conf_id,
                 )
-                report_item = _to_sick_report_item(updated_report, viewer=actor)
         except DataUnavailableError as exc:
             raise DatabaseUnavailableError() from exc
         except DataError as exc:
             raise BodyShiftError() from exc
 
-        # Evaluate 7-rule compliance + competency eligibility via SwapService (T083)
-        eligible_candidates = self._swap_service.get_eligible_colleagues(
+        # Evaluate 7-rule compliance + competency eligibility via SwapService (T083, T162)
+        if already_released:
+            notified_ids = self._find_eligible_colleagues_for_sick_shift(
+                actor, shift_detail.id
+            )
+            report_item = _to_sick_report_item(
+                updated_report,
+                viewer=actor,
+                eligible_colleagues_notified=len(notified_ids),
+            )
+            return SickShiftReleaseResult(
+                sick_report=report_item,
+                shift=shift_detail,
+                notified_employee_ids=tuple(notified_ids),
+            )
+
+        notified_ids = self._dispatch_sick_release_notifications(
             actor,
-            shift_detail.id,
+            shift_id=shift_detail.id,
+            shift_type_name_da=shift_detail.shift_type_name_da,
+            local_date=shift_detail.local_date,
+            starts_at=shift_detail.starts_at,
+            ends_at=shift_detail.ends_at,
         )
-        notified_ids = [
-            cand.employee.id
-            for cand in eligible_candidates
-            if cand.is_eligible and cand.employee.id != actor.id
-        ]
-
-        date_str = self._fmt_date_da(shift_detail.local_date)
-        time_str = self._fmt_time_range_da(shift_detail.starts_at, shift_detail.ends_at)
-
-        if notified_ids and self._notification_service is not None:
-            notif_inputs = [
-                NotificationInput(
-                    recipient_id=emp_id,
-                    category="SWAP_AND_SICK",
-                    title_da=f"Akut ledig vagt grundet sygdom ({date_str})",
-                    body_da=(
-                        f"{shift_detail.shift_type_name_da} d. {date_str} ({time_str}) "
-                        f"er frigivet som Ledig grundet Sygdom. Du opfylder alle krav og "
-                        f"kan overtage vagten direkte under Ledige vagter."
-                    ),
-                    link_path="/vagtbytte",
-                )
-                for emp_id in notified_ids
-            ]
-            self._notification_service.create_and_dispatch(notif_inputs)
+        report_item = _to_sick_report_item(
+            updated_report,
+            viewer=actor,
+            eligible_colleagues_notified=len(notified_ids),
+        )
 
         self._emit_realtime_event(
             "shift.updated",

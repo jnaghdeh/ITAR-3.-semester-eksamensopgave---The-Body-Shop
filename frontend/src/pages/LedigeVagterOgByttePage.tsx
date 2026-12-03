@@ -368,7 +368,7 @@ export function LedigeVagterOgByttePage() {
             ? `Vagten er nu synlig som "Ledig grundet Sygdom", og ${count} kvalificerede kollega${count === 1 ? "" : "er"} har modtaget haste-notifikation.`
             : 'Vagten er nu synlig som "Ledig grundet Sygdom". Ingen ledige kolleger opfylder alle vagtens kompetence- og arbejdstidsregler i øjeblikket.',
         linkPath: null,
-        variant: "success",
+        variant: count > 0 ? "success" : "error",
       });
       await loadAll({ silent: true });
     } catch (err) {

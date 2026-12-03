@@ -1214,6 +1214,10 @@ async def test_us06_short_notice_and_override_confirmations_accept_and_decline_o
     near_day = _next_open_weekday(min_days_ahead=5)  # < 28 days notice
     far_day = _next_open_weekday(min_days_ahead=42)  # >= 28 days notice
 
+    # Clear pre-seeded full-month shifts on near_day so this isolated 1-day test has a clean slate
+    with db_schema.uow_factory() as uow, uow.conn.cursor() as cur:
+        cur.execute("DELETE FROM shifts WHERE local_date = %s", (near_day,))
+
     # 1. Create and publish a 1-day schedule within < 4 weeks
     near_sched = (
         await manager_client.post(

@@ -11,12 +11,12 @@
  */
 
 import { useCallback, useEffect, useMemo, useState, type FormEvent } from "react";
-import { Link } from "react-router-dom";
 import {
   AlertCircle,
-  ArrowRight,
+  AlertTriangle,
   CalendarClock,
   CalendarOff,
+  Check,
   CheckCircle2,
   Clock,
   Lock,
@@ -45,6 +45,7 @@ import {
   fetchSickReports,
   fetchUnavailability,
   reviewSickReport,
+  reviewVacationWish,
   updateUnavailability,
 } from "../api/client";
 import type {
@@ -127,6 +128,14 @@ function formatDateTimeDa(iso: string): string {
   } catch {
     return iso;
   }
+}
+
+function extractConflictingShifts(err: ApiError): ShiftRead[] {
+  const raw = err.rawBody as Record<string, unknown> | null;
+  if (raw && Array.isArray(raw.conflicting_shifts)) {
+    return raw.conflicting_shifts as ShiftRead[];
+  }
+  return [];
 }
 
 function isPeriodLocked(period: PlanningPeriodRead): boolean {
@@ -289,7 +298,7 @@ function SickStatusBadge({ status }: { status: SickReportStatus }) {
 
 export function UtilgaengelighedPage() {
   const { user, isManager } = useAuth();
-  const { subscribeWsEvent } = useNotifications();
+  const { subscribeWsEvent, refreshNavBadges, pushToast } = useNotifications();
 
   const [periods, setPeriods] = useState<PlanningPeriodRead[]>([]);
   const [records, setRecords] = useState<UnavailabilityRead[]>([]);
@@ -312,6 +321,26 @@ export function UtilgaengelighedPage() {
   const [directSickNote, setDirectSickNote] = useState<string>("");
   const [directSickError, setDirectSickError] = useState<string | null>(null);
   const [directSickSubmitting, setDirectSickSubmitting] = useState(false);
+
+  // Manager absence / vacation review state (moved from Fraværskalender, T160)
+  const [busyReviewRecordId, setBusyReviewRecordId] = useState<string | null>(
+    null
+  );
+  const [reviewActionError, setReviewActionError] = useState<string | null>(
+    null
+  );
+  const [rejectTarget, setRejectTarget] = useState<UnavailabilityRead | null>(
+    null
+  );
+  const [rejectNote, setRejectNote] = useState("");
+  const [rejectError, setRejectError] = useState<string | null>(null);
+  const [isSubmittingReject, setIsSubmittingReject] = useState(false);
+  const [conflictModal, setConflictModal] = useState<{
+    record: UnavailabilityRead;
+    shifts: ShiftRead[];
+    detail: string;
+  } | null>(null);
+  const [isConfirmingConflict, setIsConfirmingConflict] = useState(false);
 
   // Create / Edit unavailability modal
   const [wishModalOpen, setWishModalOpen] = useState(false);
@@ -430,7 +459,12 @@ export function UtilgaengelighedPage() {
       if (event.key !== "Escape") {
         return;
       }
-      if (directSickModalOpen && !directSickSubmitting) {
+      if (conflictModal && !isConfirmingConflict) {
+        setConflictModal(null);
+      } else if (rejectTarget && !isSubmittingReject) {
+        setRejectTarget(null);
+        setRejectError(null);
+      } else if (directSickModalOpen && !directSickSubmitting) {
         setDirectSickModalOpen(false);
         setDirectSickError(null);
       } else if (deleteTarget && !deleteSubmitting) {
@@ -447,12 +481,16 @@ export function UtilgaengelighedPage() {
     document.addEventListener("keydown", handleKeyDown);
     return () => document.removeEventListener("keydown", handleKeyDown);
   }, [
+    conflictModal,
     deleteSubmitting,
     deleteTarget,
     directSickModalOpen,
     directSickSubmitting,
+    isConfirmingConflict,
+    isSubmittingReject,
     periodModalOpen,
     periodSubmitting,
+    rejectTarget,
     wishModalOpen,
     wishSubmitting,
   ]);
@@ -471,11 +509,22 @@ export function UtilgaengelighedPage() {
   );
 
   const visibleRecords = useMemo(() => {
-    if (selectedPeriodId === "ALL") {
-      return records;
+    const filtered =
+      selectedPeriodId === "ALL"
+        ? records
+        : records.filter((rec) => rec.planning_period_id === selectedPeriodId);
+    if (!isManager) {
+      return filtered;
     }
-    return records.filter((rec) => rec.planning_period_id === selectedPeriodId);
-  }, [records, selectedPeriodId]);
+    return [...filtered].sort((a, b) => {
+      const aPending = a.status === "AFVENTER" ? 0 : 1;
+      const bPending = b.status === "AFVENTER" ? 0 : 1;
+      if (aPending !== bPending) {
+        return aPending - bPending;
+      }
+      return new Date(a.starts_at).getTime() - new Date(b.starts_at).getTime();
+    });
+  }, [records, selectedPeriodId, isManager]);
 
   const shiftsById = useMemo(
     () => new Map(publishedShifts.map((s) => [s.id, s])),
@@ -555,16 +604,39 @@ export function UtilgaengelighedPage() {
         prev.map((item) => (item.id === updated.id ? updated : item))
       );
       setNowMs(Date.now());
-      setFeedbackBanner(
-        decision === "GODKEND"
-          ? isUndo
-            ? "Beslutningen er ændret til godkendt sygemelding, og vagten er markeret sygemeldt."
-            : "Sygemeldingen er godkendt, og vagten er nu markeret som sygemeldt i vagtplanen."
-          : isUndo
+      if (decision === "GODKEND") {
+        const notifiedCount = updated.eligible_colleagues_notified ?? 0;
+        const releaseMsg =
+          notifiedCount > 0
+            ? `Vagten er nu synlig som "Ledig grundet Sygdom", og ${notifiedCount} kvalificerede kollega${notifiedCount === 1 ? "" : "er"} har modtaget haste-notifikation.`
+            : 'Vagten er nu synlig som "Ledig grundet Sygdom". Ingen ledige kolleger opfylder alle vagtens kompetence- og arbejdstidsregler i øjeblikket.';
+        pushToast({
+          titleDa: isUndo
+            ? "Sygemelding gen-godkendt og frigivet"
+            : "Akut sygevagt frigivet",
+          bodyDa: releaseMsg,
+          linkPath: "/vagtbytte",
+          variant: notifiedCount > 0 ? "success" : "error",
+        });
+        if (notifiedCount > 0) {
+          setFeedbackBanner(
+            isUndo
+              ? `Beslutningen er ændret til godkendt sygemelding. ${releaseMsg}`
+              : `Sygemeldingen er godkendt. ${releaseMsg}`
+          );
+        } else {
+          setFeedbackBanner(null);
+          setSickActionError(releaseMsg);
+        }
+      } else {
+        setFeedbackBanner(
+          isUndo
             ? "Godkendelsen er fortrudt inden for 15-minutters fristen, og vagten er igen aktiv."
             : "Sygemeldingen er afvist, og medarbejderen har fået besked."
-      );
+        );
+      }
       await loadData();
+      void refreshNavBadges();
     } catch (err) {
       setSickActionError(
         err instanceof ApiError
@@ -598,10 +670,37 @@ export function UtilgaengelighedPage() {
       setDirectSickModalOpen(false);
       setDirectSickShiftIds([]);
       setDirectSickNote("");
-      setFeedbackBanner(
-        `Sygemelding er registreret og godkendt direkte for ${created.length} vagt${created.length === 1 ? "" : "er"}.`
+      const totalNotified = created.reduce(
+        (sum, item) => sum + (item.eligible_colleagues_notified ?? 0),
+        0
       );
+      const anyWithoutEligible = created.some(
+        (item) => (item.eligible_colleagues_notified ?? 0) === 0
+      );
+      const toastBody =
+        created.length === 1
+          ? totalNotified > 0
+            ? `Vagten er nu synlig som "Ledig grundet Sygdom", og ${totalNotified} kvalificerede kollega${totalNotified === 1 ? "" : "er"} har modtaget haste-notifikation.`
+            : 'Vagten er nu synlig som "Ledig grundet Sygdom". Ingen ledige kolleger opfylder alle vagtens kompetence- og arbejdstidsregler i øjeblikket.'
+          : !anyWithoutEligible
+            ? `Alle ${created.length} sygevagter er straks frigivet som "Ledig grundet Sygdom", og kvalificerede kolleger har fået haste-notifikation.`
+            : 'Sygevagterne er nu synlige som "Ledig grundet Sygdom", men for én eller flere vagter opfylder ingen ledige kolleger alle vagtens kompetence- og arbejdstidsregler i øjeblikket.';
+      pushToast({
+        titleDa: "Akut sygevagt frigivet",
+        bodyDa: toastBody,
+        linkPath: "/vagtbytte",
+        variant: !anyWithoutEligible && totalNotified > 0 ? "success" : "error",
+      });
+      if (!anyWithoutEligible && totalNotified > 0) {
+        setFeedbackBanner(
+          `Sygemelding er registreret og godkendt direkte for ${created.length} vagt${created.length === 1 ? "" : "er"}. ${toastBody}`
+        );
+      } else {
+        setFeedbackBanner(null);
+        setSickActionError(toastBody);
+      }
       await loadData();
+      void refreshNavBadges();
     } catch (err) {
       setDirectSickError(
         err instanceof ApiError
@@ -763,6 +862,93 @@ export function UtilgaengelighedPage() {
     }
   };
 
+  const handleApproveAbsenceRecord = async (
+    record: UnavailabilityRead,
+    confirmUnassign = false
+  ) => {
+    if (confirmUnassign) {
+      setIsConfirmingConflict(true);
+    } else {
+      setBusyReviewRecordId(record.id);
+    }
+    setReviewActionError(null);
+    setFeedbackBanner(null);
+
+    try {
+      await reviewVacationWish(record.id, {
+        decision: "GODKEND",
+        confirm_unassign_conflicting_shifts: confirmUnassign,
+      });
+      setConflictModal(null);
+      const itemLabel =
+        record.record_type === "FERIEOENSKE"
+          ? "Ferieønsket"
+          : "Utilgængeligheden";
+      setFeedbackBanner(
+        `${itemLabel} for ${record.employee_name ?? "medarbejder"} er godkendt, og tidsrummet er nu låst i vagtplanlæggeren.`
+      );
+      await loadData();
+      void refreshNavBadges();
+    } catch (err) {
+      if (
+        err instanceof ApiError &&
+        err.status === 409 &&
+        err.code === "VACATION_SHIFT_CONFLICT"
+      ) {
+        setConflictModal({
+          record,
+          shifts: extractConflictingShifts(err),
+          detail: err.detail,
+        });
+      } else {
+        setReviewActionError(
+          err instanceof ApiError
+            ? err.detail
+            : "Kunne ikke godkende anmodningen. Prøv igen."
+        );
+      }
+    } finally {
+      setBusyReviewRecordId(null);
+      setIsConfirmingConflict(false);
+    }
+  };
+
+  const handleRejectAbsenceSubmit = async (
+    event: FormEvent<HTMLFormElement>
+  ) => {
+    event.preventDefault();
+    if (!rejectTarget) return;
+    setRejectError(null);
+    setIsSubmittingReject(true);
+
+    try {
+      await reviewVacationWish(rejectTarget.id, {
+        decision: "AFVIS",
+        note: rejectNote.trim() || null,
+      });
+      const itemLabel =
+        rejectTarget.record_type === "FERIEOENSKE"
+          ? "Ferieønsket"
+          : "Utilgængeligheden";
+      const empName = rejectTarget.employee_name ?? "medarbejder";
+      setRejectTarget(null);
+      setRejectNote("");
+      setFeedbackBanner(
+        `${itemLabel} for ${empName} er afvist, og medarbejderen er notificeret.`
+      );
+      await loadData();
+      void refreshNavBadges();
+    } catch (err) {
+      setRejectError(
+        err instanceof ApiError
+          ? err.detail
+          : "Kunne ikke afvise anmodningen. Prøv igen."
+      );
+    } finally {
+      setIsSubmittingReject(false);
+    }
+  };
+
   const handleConfirmDelete = async () => {
     if (!deleteTarget) {
       return;
@@ -798,7 +984,7 @@ export function UtilgaengelighedPage() {
           </h2>
           <p className="mt-1 text-sm text-stone-600">
             {isManager
-              ? "Åbn planlægningsperioder med indmeldingsdeadline, se teamets ønsker og registrér aftalte ændringer efter deadline."
+              ? "Åbn planlægningsperioder med deadline, godkend eller afvis teamets ferieønsker, utilgængeligheder og sygemeldinger, og registrér aftalte ændringer."
               : "Indmeld eksamener, fritidsaktiviteter og ferieønsker inden planlægningsdeadlinen."}
           </p>
         </div>
@@ -1007,6 +1193,29 @@ export function UtilgaengelighedPage() {
             )}
           </div>
 
+          {reviewActionError && (
+            <div
+              role="alert"
+              className="flex items-start justify-between gap-2 rounded-xl border border-red-200 bg-red-50 px-3.5 py-3 text-sm text-red-900"
+            >
+              <div className="flex items-start gap-2">
+                <AlertCircle
+                  className="mt-0.5 h-4 w-4 shrink-0"
+                  aria-hidden={true}
+                />
+                <span>{reviewActionError}</span>
+              </div>
+              <button
+                type="button"
+                onClick={() => setReviewActionError(null)}
+                aria-label="Luk fejlbesked"
+                className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-lg text-red-800 hover:bg-red-100"
+              >
+                <X className="h-4 w-4" aria-hidden={true} />
+              </button>
+            </div>
+          )}
+
           {visibleRecords.length === 0 ? (
             <div className="rounded-2xl border border-dashed border-stone-300 bg-white p-8 text-center">
               <CalendarOff
@@ -1079,23 +1288,44 @@ export function UtilgaengelighedPage() {
                         {isManager &&
                         !recordedByManagerOnBehalf &&
                         rec.employee_id !== user?.id ? (
-                          <Link
-                            to="/fravaer"
-                            className={[
-                              "inline-flex min-h-[44px] items-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-semibold transition",
-                              rec.status === "AFVENTER"
-                                ? "bg-brand-800 text-white shadow-sm hover:bg-brand-900"
-                                : "border border-brand-200 bg-brand-50 text-brand-900 hover:bg-brand-100",
-                            ].join(" ")}
-                          >
-                            {rec.status === "AFVENTER"
-                              ? "Gå til godkendelse"
-                              : "Se i fraværskalender"}
-                            <ArrowRight
-                              className="h-3.5 w-3.5"
-                              aria-hidden={true}
-                            />
-                          </Link>
+                          <>
+                            {rec.status !== "GODKENDT" && (
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  void handleApproveAbsenceRecord(rec, false)
+                                }
+                                disabled={busyReviewRecordId === rec.id}
+                                className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl bg-emerald-700 px-3.5 py-2 text-xs font-semibold text-white shadow-sm transition hover:bg-emerald-800 disabled:opacity-60"
+                              >
+                                <Check
+                                  className="h-3.5 w-3.5"
+                                  aria-hidden={true}
+                                />
+                                {busyReviewRecordId === rec.id
+                                  ? "Godkender…"
+                                  : "Godkend"}
+                              </button>
+                            )}
+                            {rec.status !== "AFVIST" && (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setRejectTarget(rec);
+                                  setRejectNote("");
+                                  setRejectError(null);
+                                }}
+                                disabled={busyReviewRecordId === rec.id}
+                                className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl border border-rose-200 bg-rose-50 px-3.5 py-2 text-xs font-semibold text-rose-900 transition hover:bg-rose-100 disabled:opacity-60"
+                              >
+                                <XCircle
+                                  className="h-3.5 w-3.5"
+                                  aria-hidden={true}
+                                />
+                                Afvis
+                              </button>
+                            )}
+                          </>
                         ) : locked ? (
                           <span className="inline-flex min-h-[40px] items-center gap-1.5 rounded-xl border border-amber-200 bg-amber-50 px-3 py-1.5 text-xs font-medium text-amber-900">
                             <Lock className="h-3.5 w-3.5" aria-hidden={true} />
@@ -1103,6 +1333,42 @@ export function UtilgaengelighedPage() {
                           </span>
                         ) : (
                           <>
+                            {isManager && rec.status === "AFVENTER" && (
+                              <>
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    void handleApproveAbsenceRecord(rec, false)
+                                  }
+                                  disabled={busyReviewRecordId === rec.id}
+                                  className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl bg-emerald-700 px-3.5 py-2 text-xs font-semibold text-white shadow-sm transition hover:bg-emerald-800 disabled:opacity-60"
+                                >
+                                  <Check
+                                    className="h-3.5 w-3.5"
+                                    aria-hidden={true}
+                                  />
+                                  {busyReviewRecordId === rec.id
+                                    ? "Godkender…"
+                                    : "Godkend"}
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setRejectTarget(rec);
+                                    setRejectNote("");
+                                    setRejectError(null);
+                                  }}
+                                  disabled={busyReviewRecordId === rec.id}
+                                  className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl border border-rose-200 bg-rose-50 px-3.5 py-2 text-xs font-semibold text-rose-900 transition hover:bg-rose-100 disabled:opacity-60"
+                                >
+                                  <XCircle
+                                    className="h-3.5 w-3.5"
+                                    aria-hidden={true}
+                                  />
+                                  Afvis
+                                </button>
+                              </>
+                            )}
                             <button
                               type="button"
                               onClick={() => openEditWishModal(rec)}
@@ -1156,7 +1422,7 @@ export function UtilgaengelighedPage() {
               </h3>
               <p className="mt-0.5 text-xs text-stone-600">
                 {isManager
-                  ? "Godkend eller afvis medarbejdernes sygemeldinger. Beslutninger kan fortrydes inden for 15 minutter, så længe vagten ikke er overtaget."
+                  ? "Godkend eller afvis medarbejdernes sygemeldinger. Ved godkendelse frigives vagten straks som \"Ledig grundet Sygdom\" til kvalificerede kolleger. Beslutninger kan fortrydes inden for 15 minutter, så længe vagten ikke er overtaget."
                   : "Her fremgår dine sygemeldinger og deres godkendelsesstatus. Eventuelle helbredsnotater er kun synlige for dig og butikschefen."}
               </p>
             </div>
@@ -1970,8 +2236,9 @@ export function UtilgaengelighedPage() {
                 </h3>
                 <p className="mt-1 text-xs text-stone-600">
                   Brug denne formular, hvis en medarbejder har ringet sig syg.
-                  Vagterne markeres straks som godkendt sygemeldt (med 15 min.
-                  fortrydelsesfrist).
+                  Vagterne markeres straks som godkendt sygemeldt og frigives
+                  automatisk som "Ledig grundet Sygdom" til kvalificerede
+                  kolleger (med 15 min. fortrydelsesfrist).
                 </p>
               </div>
               <button
@@ -2124,6 +2391,185 @@ export function UtilgaengelighedPage() {
                 </button>
               </div>
             </form>
+          </div>
+        </div>
+      )}
+      {/* Reject Absence / Vacation Modal (T160) */}
+      {rejectTarget && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="reject-absence-title"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-stone-950/50 p-4"
+          onClick={(e) => {
+            if (e.target === e.currentTarget && !isSubmittingReject) {
+              setRejectTarget(null);
+            }
+          }}
+        >
+          <div className="origin-modal w-full max-w-md rounded-2xl bg-white p-6 shadow-2xl">
+            <div className="flex items-start justify-between gap-2">
+              <div>
+                <h2
+                  id="reject-absence-title"
+                  className="text-lg font-semibold text-brand-900"
+                >
+                  {rejectTarget.record_type === "FERIEOENSKE"
+                    ? "Afvis ferieønske"
+                    : "Afvis utilgængelighed"}
+                </h2>
+                <p className="mt-0.5 text-xs text-stone-600">
+                  {rejectTarget.employee_name ?? "Medarbejder"} ·{" "}
+                  {formatDateTimeDa(rejectTarget.starts_at)} –{" "}
+                  {formatDateTimeDa(rejectTarget.ends_at)}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setRejectTarget(null)}
+                disabled={isSubmittingReject}
+                aria-label="Luk vindue"
+                className="inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded-xl text-stone-600 hover:bg-stone-100"
+              >
+                <X className="h-5 w-5" aria-hidden={true} />
+              </button>
+            </div>
+
+            {rejectError && (
+              <div
+                role="alert"
+                className="mt-3 rounded-xl border border-rose-200 bg-rose-50 p-3 text-xs text-rose-900"
+              >
+                {rejectError}
+              </div>
+            )}
+
+            <form
+              onSubmit={(e) => void handleRejectAbsenceSubmit(e)}
+              className="mt-4 space-y-4"
+            >
+              <div>
+                <label
+                  htmlFor="reject-absence-note"
+                  className="block text-sm font-medium text-stone-700"
+                >
+                  Begrundelse til medarbejderen (valgfri)
+                </label>
+                <textarea
+                  id="reject-absence-note"
+                  rows={3}
+                  placeholder="F.eks. To nøglebærere har allerede godkendt ferie i samme uge."
+                  value={rejectNote}
+                  onChange={(e) => setRejectNote(e.target.value)}
+                  className="mt-1.5 w-full rounded-xl border border-stone-300 bg-white px-3.5 py-2 text-sm text-stone-900 focus:border-brand-700 focus:outline-none focus:ring-2 focus:ring-brand-200"
+                />
+              </div>
+
+              <div className="flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
+                <button
+                  type="button"
+                  onClick={() => setRejectTarget(null)}
+                  disabled={isSubmittingReject}
+                  className="inline-flex min-h-[44px] items-center justify-center rounded-xl border border-stone-300 bg-white px-4 py-2 text-sm font-medium text-stone-700 hover:bg-stone-50"
+                >
+                  Annullér
+                </button>
+                <button
+                  type="submit"
+                  disabled={isSubmittingReject}
+                  className="inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-xl bg-rose-700 px-5 py-2 text-sm font-semibold text-white hover:bg-rose-800 disabled:opacity-60"
+                >
+                  <XCircle className="h-4 w-4" aria-hidden={true} />
+                  {isSubmittingReject
+                    ? "Afviser…"
+                    : rejectTarget.record_type === "FERIEOENSKE"
+                      ? "Afvis ferieønske"
+                      : "Afvis utilgængelighed"}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* Conflicting Shifts Confirmation Modal (409 VACATION_SHIFT_CONFLICT, T160) */}
+      {conflictModal && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="conflict-shifts-title"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-stone-950/50 p-4"
+          onClick={(e) => {
+            if (e.target === e.currentTarget && !isConfirmingConflict) {
+              setConflictModal(null);
+            }
+          }}
+        >
+          <div className="origin-modal w-full max-w-lg rounded-2xl bg-white p-6 shadow-2xl">
+            <div className="flex items-start gap-3">
+              <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-amber-100 text-amber-900">
+                <AlertTriangle className="h-5 w-5" aria-hidden={true} />
+              </div>
+              <div>
+                <h2
+                  id="conflict-shifts-title"
+                  className="text-lg font-semibold text-brand-900"
+                >
+                  Overlappende vagter fundet
+                </h2>
+                <p className="mt-1 text-sm text-stone-600">
+                  {conflictModal.detail}
+                </p>
+              </div>
+            </div>
+
+            <ul className="mt-4 max-h-56 space-y-2 overflow-y-auto rounded-xl border border-amber-200 bg-amber-50/70 p-3 text-xs">
+              {conflictModal.shifts.map((shift) => (
+                <li
+                  key={shift.id}
+                  className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-white px-3 py-2 text-stone-800"
+                >
+                  <span className="font-semibold">
+                    {formatDateDa(shift.local_date)} · {shift.shift_type_name_da}
+                  </span>
+                  <span className="tabular-nums text-stone-600">
+                    {formatShiftTimeDa(shift.starts_at)} –{" "}
+                    {formatShiftTimeDa(shift.ends_at)}
+                  </span>
+                </li>
+              ))}
+            </ul>
+
+            <p className="mt-3 text-xs text-stone-600">
+              Hvis du fortsætter, fjernes medarbejderen fra ovenstående{" "}
+              {conflictModal.shifts.length === 1 ? "vagt" : "vagter"} (eventuelle
+              afventende vagtbytter annulleres, og udgivne vagter opdateres i
+              kalendersynk).
+            </p>
+
+            <div className="mt-5 flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
+              <button
+                type="button"
+                onClick={() => setConflictModal(null)}
+                disabled={isConfirmingConflict}
+                className="inline-flex min-h-[44px] items-center justify-center rounded-xl border border-stone-300 bg-white px-4 py-2 text-sm font-medium text-stone-700 hover:bg-stone-50"
+              >
+                Annullér
+              </button>
+              <button
+                type="button"
+                onClick={() =>
+                  void handleApproveAbsenceRecord(conflictModal.record, true)
+                }
+                disabled={isConfirmingConflict}
+                className="inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-xl bg-amber-700 px-5 py-2 text-sm font-semibold text-white hover:bg-amber-800 disabled:opacity-60"
+              >
+                <Check className="h-4 w-4" aria-hidden={true} />
+                {isConfirmingConflict
+                  ? "Godkender & fjerner tildeling…"
+                  : "Bekræft & fjern vagttildeling"}
+              </button>
+            </div>
           </div>
         </div>
       )}

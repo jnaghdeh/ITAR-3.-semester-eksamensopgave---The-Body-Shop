@@ -508,6 +508,7 @@ export interface SickReportRead {
   released_as_open_at: string | null;
   released_by: string | null;
   reported_at: string;
+  eligible_colleagues_notified?: number | null;
 }
 
 export interface SickShiftReleaseResponse {
@@ -620,6 +621,11 @@ export interface NotificationRead {
 export interface NotificationListResponse {
   unread_count: number;
   items: NotificationRead[];
+}
+
+export interface NotificationMarkAllReadResponse {
+  marked_read_count: number;
+  unread_count: number;
 }
 
 export interface NotificationPreferencesRead {

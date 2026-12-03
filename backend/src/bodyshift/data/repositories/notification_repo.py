@@ -238,6 +238,23 @@ class NotificationRepository:
 
         return run_db_operation(_exec)
 
+    def mark_all_read(self, employee_id: UUID) -> int:
+        """Mark all unread notifications for `employee_id` as read (T164)."""
+
+        def _exec() -> int:
+            with self._conn.cursor() as cur:
+                cur.execute(
+                    """
+                    UPDATE notifications
+                    SET is_read = TRUE
+                    WHERE recipient_id = %s AND is_read = FALSE
+                    """,
+                    (employee_id,),
+                )
+                return int(cur.rowcount or 0)
+
+        return run_db_operation(_exec)
+
     def mark_chat_notifications_read(
         self,
         employee_id: UUID,

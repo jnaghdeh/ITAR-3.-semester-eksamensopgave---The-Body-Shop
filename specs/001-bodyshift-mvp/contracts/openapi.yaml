@@ -1234,6 +1234,10 @@ components:
         reported_at:
           type: string
           format: date-time
+        eligible_colleagues_notified:
+          type: integer
+          nullable: true
+          description: Number of eligible colleagues notified upon automatic sick-shift release (T162).
 
     SickShiftReleaseResponse:
       type: object
@@ -1458,6 +1462,15 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/NotificationRead'
+
+    NotificationMarkAllReadResponse:
+      type: object
+      required: [marked_read_count, unread_count]
+      properties:
+        marked_read_count:
+          type: integer
+        unread_count:
+          type: integer
 
     NotificationPreferencesRead:
       type: object
@@ -3387,6 +3400,20 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/NotificationListResponse'
+        '401':
+          $ref: '#/components/responses/Unauthorized401'
+
+  /notifications/read-all:
+    post:
+      tags: [notifications]
+      summary: Mark all of caller's unread notifications as read
+      responses:
+        '200':
+          description: All unread notifications marked read
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/NotificationMarkAllReadResponse'
         '401':
           $ref: '#/components/responses/Unauthorized401'
 

@@ -85,6 +85,7 @@ test("T156: computeNavBadgeCounts computes accurate action badge counts for both
   assert.equal(staffCounts["/opslagstavle"], 1);
   assert.equal(staffCounts["/vagtbytte"], 2); // 1 awaiting colleague reply + 1 unclaimed eligible open shift
   assert.equal(staffCounts["/min-vagtplan"], 1);
+  assert.equal(staffCounts["/utilgaengelighed"], 0);
   assert.equal(staffCounts["/fravaer"], 0);
   assert.equal(staffCounts["/loenkontrol"], 0);
 
@@ -115,7 +116,8 @@ test("T156: computeNavBadgeCounts computes accurate action badge counts for both
   assert.equal(managerCounts["/chat"], 1);
   assert.equal(managerCounts["/opslagstavle"], 0); // author's own announcement excluded
   assert.equal(managerCounts["/vagtbytte"], 1); // AFVENTER_CHEF swaps
-  assert.equal(managerCounts["/fravaer"], 2); // 1 pending absence + 1 pending sick report
+  assert.equal(managerCounts["/utilgaengelighed"], 2); // 1 pending absence + 1 pending sick report (moved from /fravaer in T160)
+  assert.equal(managerCounts["/fravaer"], 0); // Fraværskalender is strictly read-only (T160)
   assert.equal(managerCounts["/loenkontrol"], 1); // 1 pending time deviation
 
   const shellSrc = readSrc("components/AppShell.tsx");
