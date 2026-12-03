@@ -97,7 +97,7 @@ Eks. `speckit-implement T039-T046 - Kør relevante tests til sidst og giv mig en
 
 - [X] **Batch 27 — `/speckit-implement T141-T145`**
   - *Phase 23 (Alle 5 fund):* Genaktivér/slet/frigiv e-mail på deaktiverede medarbejdere + påkrævet kompetence, chef-notifikation & godkendelse af al utilgængelighed, regel om min. 2 på vagt + vagttype-tidsvindue + konkret regelårsag i fejltekster, personlige medarbejder-indstillinger inkl. Lyst/Mørkt tema, samt chat ulæst-badge og synk af notifikationsklokken + tests.
-- [ ] **Batch 28 — `/speckit-implement T149-T153`**
+- [X] **Batch 28 — `/speckit-implement T149-T153`**
   - *Phase 25 (Runde 2 fejlrettelser & UX-polering):* Fix chat-flimmer/skeleton-loop, fjern side-autoscroll og tilføj besked-preview i trådliste; fix mørkt tema-kontrast på klokke/vagtplan/sygeknapper/chat; blokér ukvalificerede bud på ledige vagter, send notifikation ved ny ledig vagt og tydeliggør afviste vagtbytter; stram *Åbnevagt* (`<= 10:00` / `09:45` default) + *Gå til godkendelse*-knap på Utilgængelighed for chef + tests.
 - [ ] **Batch 29 — `/speckit-implement T146-T148`**
   - *Phase 24 (`FR-033` Auto-planlægger):* Deterministisk auto-udfyldning af lovlig vagtplankladde (*"Auto-udfyld kladde"*-knap i *Vagtplanlægger*, `POST /api/v1/schedules/{schedule_id}/auto-fill` og integrationstests).
