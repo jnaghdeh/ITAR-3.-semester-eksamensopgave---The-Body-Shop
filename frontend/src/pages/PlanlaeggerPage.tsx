@@ -349,7 +349,10 @@ export function PlanlaeggerPage() {
       setSchedules(schedList);
       setShiftTypes(settingsData.shift_types);
       setOpeningHours(settingsData.opening_hours);
-      setEmployees(empList.filter((e) => e.is_active));
+      // Exclude Butikschef from default floor-worker shift-assignment list (T167)
+      setEmployees(
+        empList.filter((e) => e.is_active && e.role !== "BUTIKSCHEF")
+      );
       setPeriods(periodList);
       setSickReports(sickList);
 
@@ -2401,6 +2404,12 @@ export function PlanlaeggerPage() {
                   className="mt-1 min-h-[44px] w-full rounded-xl border border-stone-300 bg-white px-3.5 text-sm text-stone-900"
                 >
                   <option value="">Ikke tildelt (ledig / ikke dækket)</option>
+                  {editingShift?.employee &&
+                    !employees.some((e) => e.id === editingShift.employee!.id) && (
+                      <option value={editingShift.employee.id}>
+                        {editingShift.employee.full_name} (Butikschef – nuværende tildeling)
+                      </option>
+                    )}
                   {employees.map((emp) => (
                     <option key={emp.id} value={emp.id}>
                       {emp.full_name}

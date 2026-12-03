@@ -41,11 +41,13 @@ import {
   PayrollExportBlockedApiError,
   approveOrReturnTimeEntry,
   downloadPayrollCsv,
+  fetchEmployees,
   fetchScheduleDetail,
   fetchSchedules,
   fetchTimeEntries,
 } from "../api/client";
 import type {
+  EmployeeManagerDetail,
   PayrollBlockingEntry,
   ScheduleDetail,
   TimeControlPeriodResponse,
@@ -254,6 +256,10 @@ export function LoenkontrolOgEksportPage() {
 
   const [selectedPeriod, setSelectedPeriod] = useState<string>(currentMonthPeriod);
   const [statusFilter, setStatusFilter] = useState<StatusFilter>("ALL");
+  const [selectedEmployeeId, setSelectedEmployeeId] = useState<string>("ALL");
+  const [floorEmployees, setFloorEmployees] = useState<EmployeeManagerDetail[]>(
+    []
+  );
   const [periodData, setPeriodData] = useState<TimeControlPeriodResponse | null>(null);
   const [budgetScheduleDetail, setBudgetScheduleDetail] =
     useState<ScheduleDetail | null>(null);
@@ -268,6 +274,7 @@ export function LoenkontrolOgEksportPage() {
 
   // Export state
   const [isExporting, setIsExporting] = useState(false);
+  const [isExportingPreview, setIsExportingPreview] = useState(false);
   const [exportBlockingEntries, setExportBlockingEntries] = useState<
     PayrollBlockingEntry[]
   >([]);
@@ -294,12 +301,17 @@ export function LoenkontrolOgEksportPage() {
       setIsLoading(true);
       setLoadError(null);
       try {
-        const [data, schedules] = await Promise.all([
+        const [data, schedules, employeesList] = await Promise.all([
           fetchTimeEntries(selectedPeriod, signal),
           fetchSchedules(signal).catch(() => []),
+          fetchEmployees(signal).catch(() => []),
         ]);
         if (signal?.aborted) return;
         setPeriodData(data);
+        // Exclude Butikschef from Lønkontrol employee filter selector (T167)
+        setFloorEmployees(
+          employeesList.filter((emp) => emp.role !== "BUTIKSCHEF")
+        );
         if (data.can_export_payroll) {
           setExportBlockingEntries([]);
         }
@@ -368,12 +380,16 @@ export function LoenkontrolOgEksportPage() {
   );
 
   const filteredEntries = useMemo(() => {
-    if (statusFilter === "ALL") return entries;
+    const byEmployee =
+      selectedEmployeeId === "ALL"
+        ? entries
+        : entries.filter((entry) => entry.employee_id === selectedEmployeeId);
+    if (statusFilter === "ALL") return byEmployee;
     if (statusFilter === "ACTION_NEEDED") {
-      return entries.filter((entry) => isBlockingEntry(entry));
+      return byEmployee.filter((entry) => isBlockingEntry(entry));
     }
-    return entries.filter((entry) => entry.status === statusFilter);
-  }, [entries, statusFilter]);
+    return byEmployee.filter((entry) => entry.status === statusFilter);
+  }, [entries, selectedEmployeeId, statusFilter]);
 
   const totals = useMemo(() => {
     let totalNetHours = 0;
@@ -569,6 +585,41 @@ export function LoenkontrolOgEksportPage() {
     }
   }
 
+  async function handleExportSchedulePreviewCsv() {
+    setIsExportingPreview(true);
+    setActionError(null);
+    setActionFeedback(null);
+
+    try {
+      const { blob, filename, sha256 } = await downloadPayrollCsv(
+        selectedPeriod,
+        undefined,
+        "schedule_preview"
+      );
+      const objectUrl = URL.createObjectURL(blob);
+      const anchor = document.createElement("a");
+      anchor.href = objectUrl;
+      anchor.download = filename;
+      document.body.appendChild(anchor);
+      anchor.click();
+      anchor.remove();
+      window.setTimeout(() => URL.revokeObjectURL(objectUrl), 1000);
+
+      const hashSuffix = sha256 ? ` (SHA-256: ${sha256.slice(0, 12)}…)` : "";
+      setActionFeedback(
+        `Prototype vagtplan-eksempel (${filename}) for alle butiksmedarbejdere i ${formatPayPeriodLabelDa(selectedPeriod).toLowerCase()} er downloadet i salary.dk CSV-format uden at låse lønperioden${hashSuffix}.`
+      );
+    } catch (err) {
+      setActionError(
+        err instanceof ApiError
+          ? err.detail
+          : "Kunne ikke hente vagtplan-eksempel som CSV. Prøv igen om et øjeblik."
+      );
+    } finally {
+      setIsExportingPreview(false);
+    }
+  }
+
   const blockingCount = periodData?.blocking_count ?? 0;
   const canExport = periodData?.can_export_payroll ?? false;
 
@@ -598,6 +649,19 @@ export function LoenkontrolOgEksportPage() {
               aria-hidden={true}
             />
             Opdatér
+          </button>
+
+          <button
+            type="button"
+            onClick={() => void handleExportSchedulePreviewCsv()}
+            disabled={isExportingPreview || isLoading}
+            title="Prototype-eksempel: Eksporterer alle butiksmedarbejderes udgivne vagter i perioden i salary.dk CSV-format uden at låse lønperioden"
+            className="inline-flex min-h-[48px] items-center gap-2 rounded-xl border border-brand-300 bg-brand-50 px-3.5 py-2.5 text-sm font-semibold text-brand-900 shadow-sm transition hover:bg-brand-100 disabled:opacity-60"
+          >
+            <FileSpreadsheet className="h-4 w-4" aria-hidden={true} />
+            {isExportingPreview
+              ? "Genererer eksempel…"
+              : "Eksportér vagtplan-eksempel (CSV)"}
           </button>
 
           <button
@@ -661,46 +725,69 @@ export function LoenkontrolOgEksportPage() {
           )}
         </div>
 
-        <div
-          className="flex flex-wrap items-center gap-1.5"
-          role="tablist"
-          aria-label="Filtrér tidsregistreringer"
-        >
-          {(
-            [
-              { id: "ALL", label: `Alle (${entries.length})` },
-              {
-                id: "ACTION_NEEDED",
-                label: `Kræver kontrol (${blockingEntriesInView.length})`,
-              },
-              {
-                id: "GODKENDT",
-                label: `Godkendt (${entries.filter((e) => e.status === "GODKENDT").length})`,
-              },
-              {
-                id: "AFVIST_RETUR",
-                label: `Returneret (${entries.filter((e) => e.status === "AFVIST_RETUR").length})`,
-              },
-            ] as const
-          ).map((tab) => {
-            const active = statusFilter === tab.id;
-            return (
-              <button
-                key={tab.id}
-                type="button"
-                role="tab"
-                aria-selected={active}
-                onClick={() => setStatusFilter(tab.id)}
-                className={`inline-flex min-h-[40px] items-center rounded-xl px-3 py-1.5 text-xs font-semibold transition ${
-                  active
-                    ? "bg-brand-800 text-white shadow-sm"
-                    : "border border-stone-200 bg-stone-50 text-stone-700 hover:bg-stone-100"
-                }`}
+        <div className="flex flex-wrap items-center gap-2">
+          {floorEmployees.length > 0 && (
+            <label className="inline-flex items-center gap-2 text-xs font-medium text-stone-600">
+              <span className="sr-only">Filtrér efter medarbejder</span>
+              <select
+                aria-label="Filtrér efter medarbejder"
+                value={selectedEmployeeId}
+                onChange={(e) => setSelectedEmployeeId(e.target.value)}
+                className="min-h-[40px] rounded-xl border border-stone-300 bg-white px-3 py-1.5 text-xs font-semibold text-stone-800"
               >
-                {tab.label}
-              </button>
-            );
-          })}
+                <option value="ALL">
+                  Alle medarbejdere ({floorEmployees.length})
+                </option>
+                {floorEmployees.map((emp) => (
+                  <option key={emp.id} value={emp.id}>
+                    {emp.full_name}
+                  </option>
+                ))}
+              </select>
+            </label>
+          )}
+
+          <div
+            className="flex flex-wrap items-center gap-1.5"
+            role="tablist"
+            aria-label="Filtrér tidsregistreringer"
+          >
+            {(
+              [
+                { id: "ALL", label: `Alle (${entries.length})` },
+                {
+                  id: "ACTION_NEEDED",
+                  label: `Kræver kontrol (${blockingEntriesInView.length})`,
+                },
+                {
+                  id: "GODKENDT",
+                  label: `Godkendt (${entries.filter((e) => e.status === "GODKENDT").length})`,
+                },
+                {
+                  id: "AFVIST_RETUR",
+                  label: `Returneret (${entries.filter((e) => e.status === "AFVIST_RETUR").length})`,
+                },
+              ] as const
+            ).map((tab) => {
+              const active = statusFilter === tab.id;
+              return (
+                <button
+                  key={tab.id}
+                  type="button"
+                  role="tab"
+                  aria-selected={active}
+                  onClick={() => setStatusFilter(tab.id)}
+                  className={`inline-flex min-h-[40px] items-center rounded-xl px-3 py-1.5 text-xs font-semibold transition ${
+                    active
+                      ? "bg-brand-800 text-white shadow-sm"
+                      : "border border-stone-200 bg-stone-50 text-stone-700 hover:bg-stone-100"
+                  }`}
+                >
+                  {tab.label}
+                </button>
+              );
+            })}
+          </div>
         </div>
       </section>
 

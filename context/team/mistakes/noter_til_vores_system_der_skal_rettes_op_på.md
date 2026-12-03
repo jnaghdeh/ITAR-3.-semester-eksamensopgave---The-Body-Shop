@@ -84,6 +84,6 @@ Ikke godt:
 
 [X] Der står under Vagtplanlægger, at vagtplanen for december er udgivet. Dog så er der kun vagter for den færste uge i december. Du skal lige udføre december måned ift. vagter.
 
-[] Chefen skal udelukkes fra lønkontrol og skal ikke inkluderes som en medarbejder der kan arbejde som udgangspunkt.
+[X] Chefen skal udelukkes fra lønkontrol og skal ikke inkluderes som en medarbejder der kan arbejde som udgangspunkt.
 
-[] i forhold til lønkontrol og eksport, så er det kun Freja og Jasmina der bliver inkluderet på CSV filen. Kan vi ikke ændre den, så under prototypen så bliver der eksporteret for vagtplanen i december, så vi kan se alle medarbjderne der har en fremtidig vagt. Det er bare så vi kan se et godt eksempel med CSV filen. Ikke en decideret rule der skal laves. Fordi rigtigt, så skal medarbejderne stemple ind, og så bliver den jo godkendt og tilføjet til filen.
+[X] i forhold til lønkontrol og eksport, så er det kun Freja og Jasmina der bliver inkluderet på CSV filen. Kan vi ikke ændre den, så under prototypen så bliver der eksporteret for vagtplanen i december, så vi kan se alle medarbjderne der har en fremtidig vagt. Det er bare så vi kan se et godt eksempel med CSV filen. Ikke en decideret rule der skal laves. Fordi rigtigt, så skal medarbejderne stemple ind, og så bliver den jo godkendt og tilføjet til filen.

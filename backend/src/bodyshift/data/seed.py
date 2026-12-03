@@ -627,7 +627,7 @@ def _seed_operational_demo_data(
         net_minutes: int,
         assigned_today: set[str],
         *,
-        fallback_candidates: tuple[str, ...] = ("anna",),
+        fallback_candidates: tuple[str, ...] = ("maja", "camilla", "jasmina", "emilie"),
     ) -> str:
         iso_year, iso_week, _ = day.isocalendar()
 
@@ -1014,21 +1014,35 @@ def _seed_operational_demo_data(
                     ),
                 )
 
-            # Seed one VAREOPFYLDNING shift for store manager Anna on an early weekday
-            if not stock_seeded and d >= today and "anna" not in assigned_today:
-                _record_assignment("anna", d, 240, assigned_today)
-                _insert_shift(
-                    f"shift:curr:{d.isoformat()}:stock",
-                    curr_schedule_id,
-                    "VAREOPFYLDNING",
-                    "anna",
-                    d,
-                    time(8, 0),
-                    time(12, 0),
-                    0,
-                    "Varelevering fra The Body Shop centrallager",
-                )
-                stock_seeded = True
+            # Seed one VAREOPFYLDNING shift for a keyholder floor worker (never Butikschef, T167)
+            if not stock_seeded and d >= today:
+                stock_cands = [
+                    slug
+                    for slug in keyholder_slugs
+                    if _can_assign(
+                        slug,
+                        d,
+                        240,
+                        assigned_today,
+                        enforce_ft_weekend_cadence=False,
+                        enforce_soft_cap=False,
+                    )
+                ]
+                if stock_cands:
+                    stock_emp = stock_cands[0]
+                    _record_assignment(stock_emp, d, 240, assigned_today)
+                    _insert_shift(
+                        f"shift:curr:{d.isoformat()}:stock",
+                        curr_schedule_id,
+                        "VAREOPFYLDNING",
+                        stock_emp,
+                        d,
+                        time(8, 0),
+                        time(12, 0),
+                        0,
+                        "Varelevering fra The Body Shop centrallager",
+                    )
+                    stock_seeded = True
 
     assert freja_swap_shift is not None
 

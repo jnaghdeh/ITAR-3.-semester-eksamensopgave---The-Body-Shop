@@ -3653,6 +3653,14 @@ paths:
           name: period
           required: true
           schema: { type: string, example: "2026-12" }
+        - in: query
+          name: source
+          required: false
+          description: Export source ('approved_entries' for FR-032 locked payroll export or 'schedule_preview' for non-locking prototype preview across published shifts)
+          schema:
+            type: string
+            enum: [approved_entries, schedule_preview]
+            default: approved_entries
       responses:
         '200':
           description: UTF-8 BOM semicolon-delimited CSV file generated in < 3 seconds

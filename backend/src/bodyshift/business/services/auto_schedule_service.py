@@ -458,7 +458,7 @@ class _SolverState:
 
         Returns the valid `RuleShiftInput` when 100% compliant, or `None` if any rule blocks.
         """
-        if not emp.is_active:
+        if not emp.is_active or emp.role == MANAGER_ROLE:
             return None
         if slot.requires_keyholder and not is_keyholder(emp.competencies):
             return None
@@ -1040,7 +1040,11 @@ class AutoScheduleService:
 
                 employees_list = uow.employees.list_all_with_competencies()
                 employees_by_id = {emp.id: emp for emp in employees_list}
-                active_employees = [emp for emp in employees_list if emp.is_active]
+                active_employees = [
+                    emp
+                    for emp in employees_list
+                    if emp.is_active and emp.role != MANAGER_ROLE
+                ]
 
                 shift_types_list = uow.store_settings.list_shift_types()
                 shift_types_by_id = {st.id: st for st in shift_types_list}

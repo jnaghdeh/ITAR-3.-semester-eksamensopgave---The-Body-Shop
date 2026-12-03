@@ -14,8 +14,9 @@ Enforces `FR-032`:
 
 from __future__ import annotations
 
+import calendar
 from collections import defaultdict
-from datetime import UTC
+from datetime import UTC, date, datetime, time, timedelta
 from decimal import Decimal
 from typing import Any
 from uuid import UUID
@@ -41,6 +42,11 @@ from bodyshift.data.repositories.time_entry_repo import PAY_PERIOD_PATTERN
 from bodyshift.data.uow import UnitOfWorkFactory
 
 MANAGER_ROLE = "BUTIKSCHEF"
+PAYROLL_SOURCE_APPROVED = "approved_entries"
+PAYROLL_SOURCE_SCHEDULE_PREVIEW = "schedule_preview"
+VALID_PAYROLL_SOURCES = frozenset(
+    {PAYROLL_SOURCE_APPROVED, PAYROLL_SOURCE_SCHEDULE_PREVIEW}
+)
 DEFAULT_EVENING_SUPPLEMENT_DKK = Decimal("29.00")
 DEFAULT_SATURDAY_SUPPLEMENT_DKK = Decimal("52.00")
 DEFAULT_SUNDAY_HOLIDAY_SUPPLEMENT_DKK = Decimal("58.00")
@@ -106,23 +112,155 @@ class PayrollService:
         self,
         manager: AuthenticatedUser,
         pay_period: str,
+        *,
+        source: str = PAYROLL_SOURCE_APPROVED,
     ) -> PayrollExportData:
-        """Export or re-download the frozen `salary.dk` CSV snapshot for `pay_period`."""
+        """Export or re-download `salary.dk` CSV for `pay_period`.
+
+        - `source="approved_entries"` (default, `FR-032`): enforces `409 PAYROLL_EXPORT_BLOCKED`
+          when open/unapproved store-employee entries remain, excludes `BUTIKSCHEF` (`T167`), and
+          persists/returns the immutable frozen `payroll_exports` snapshot.
+        - `source="schedule_preview"` (`T168` prototype helper): builds a non-locking `salary.dk`
+          CSV example from all `BUTIKSMEDARBEJDER` published shifts in `pay_period` (preferring
+          already-approved `time_entries` where present) without persisting or relaxing `FR-032`.
+        """
         if manager.role != MANAGER_ROLE:
             raise ForbiddenError()
 
         period = _validate_pay_period(pay_period)
+        cleaned_source = source.strip().lower()
+        if cleaned_source not in VALID_PAYROLL_SOURCES:
+            raise ValidationError(
+                "Ugyldig eksportkilde. Brug enten 'approved_entries' eller 'schedule_preview'."
+            )
 
         try:
             with self._uow_factory() as uow:
-                existing = uow.time_entries.get_payroll_export(period)
-                if existing is not None:
-                    return _record_to_export_data(existing, was_already_exported=True)
+                if cleaned_source == PAYROLL_SOURCE_APPROVED:
+                    existing = uow.time_entries.get_payroll_export(period)
+                    if existing is not None:
+                        return _record_to_export_data(existing, was_already_exported=True)
 
                 employees = uow.employees.list_all_with_competencies()
                 employees_by_id = {emp.id: emp for emp in employees}
+                manager_ids = {
+                    emp.id for emp in employees if emp.role == MANAGER_ROLE
+                }
 
-                blocking = uow.time_entries.list_blocking_entries_for_period(period)
+                settings_row = uow.store_settings.get_settings()
+                evening_rate = (
+                    settings_row.supplement_evening_dkk
+                    if settings_row is not None
+                    else DEFAULT_EVENING_SUPPLEMENT_DKK
+                )
+                saturday_rate = (
+                    settings_row.supplement_saturday_dkk
+                    if settings_row is not None
+                    else DEFAULT_SATURDAY_SUPPLEMENT_DKK
+                )
+                sunday_holiday_rate = (
+                    settings_row.supplement_sunday_holiday_dkk
+                    if settings_row is not None
+                    else DEFAULT_SUNDAY_HOLIDAY_SUPPLEMENT_DKK
+                )
+                effective_tz = (
+                    settings_row.timezone
+                    if settings_row is not None and settings_row.timezone
+                    else self._store_timezone
+                )
+
+                if cleaned_source == PAYROLL_SOURCE_SCHEDULE_PREVIEW:
+                    year_num, month_num = (int(part) for part in period.split("-"))
+                    last_day = calendar.monthrange(year_num, month_num)[1]
+                    tz_obj = ZoneInfo(effective_tz)
+                    month_start_utc = datetime.combine(
+                        date(year_num, month_num, 1), time.min, tzinfo=tz_obj
+                    ).astimezone(UTC)
+                    next_month_start_utc = datetime.combine(
+                        date(year_num, month_num, last_day) + timedelta(days=1),
+                        time.min,
+                        tzinfo=tz_obj,
+                    ).astimezone(UTC)
+
+                    entries = uow.time_entries.list_by_period(period)
+                    intervals_by_emp: dict[UUID, list[PayrollEntryInterval]] = defaultdict(list)
+                    approved_shift_ids: set[UUID] = set()
+                    for rec in entries:
+                        if rec.employee_id in manager_ids:
+                            continue
+                        if rec.status != "GODKENDT" or rec.clock_out_at is None:
+                            continue
+                        if rec.shift_id is not None:
+                            approved_shift_ids.add(rec.shift_id)
+                        intervals_by_emp[rec.employee_id].append(
+                            PayrollEntryInterval(
+                                clock_in_at=rec.clock_in_at,
+                                clock_out_at=rec.clock_out_at,
+                                break_minutes=rec.break_minutes,
+                            )
+                        )
+
+                    published_shifts = uow.schedules.list_shifts_in_window(
+                        month_start_utc,
+                        next_month_start_utc,
+                        schedule_status="UDGIVET",
+                    )
+                    for shift in published_shifts:
+                        if (
+                            shift.employee_id is None
+                            or shift.employee_id in manager_ids
+                            or shift.is_sick_reported
+                            or shift.id in approved_shift_ids
+                            or shift.local_date.strftime("%Y-%m") != period
+                        ):
+                            continue
+                        intervals_by_emp[shift.employee_id].append(
+                            PayrollEntryInterval(
+                                clock_in_at=shift.starts_at,
+                                clock_out_at=shift.ends_at,
+                                break_minutes=shift.break_minutes,
+                            )
+                        )
+
+                    csv_inputs: list[SalaryCsvEmployeeInput] = []
+                    for emp_id, emp_intervals in intervals_by_emp.items():
+                        emp = employees_by_id.get(emp_id)
+                        if emp is None or emp.role == MANAGER_ROLE:
+                            continue
+                        csv_inputs.append(
+                            SalaryCsvEmployeeInput(
+                                employee_id=emp.id,
+                                full_name=emp.full_name,
+                                email=emp.email,
+                                hourly_wage_dkk=emp.hourly_wage_dkk,
+                                entries=tuple(emp_intervals),
+                            )
+                        )
+
+                    csv_result = build_salary_csv(
+                        period,
+                        csv_inputs,
+                        supplement_evening_dkk=evening_rate,
+                        supplement_saturday_dkk=saturday_rate,
+                        supplement_sunday_holiday_dkk=sunday_holiday_rate,
+                        store_timezone=effective_tz,
+                    )
+                    return PayrollExportData(
+                        pay_period=period,
+                        filename=f"bodyshift-loengrundlag-{period}-vagtplan-eksempel.csv",
+                        csv_bytes=csv_result.csv_bytes,
+                        csv_sha256=csv_result.csv_sha256,
+                        employee_count=csv_result.employee_count,
+                        total_gross_dkk=csv_result.total_gross_dkk,
+                        exported_at=datetime.now(UTC),
+                        was_already_exported=False,
+                    )
+
+                blocking = [
+                    rec
+                    for rec in uow.time_entries.list_blocking_entries_for_period(period)
+                    if rec.employee_id not in manager_ids
+                ]
                 if blocking:
                     blocking_payload: list[dict[str, Any]] = []
                     for rec in blocking:
@@ -151,31 +289,11 @@ class PayrollService:
                         extra={"blocking_entries": blocking_payload},
                     )
 
-                settings_row = uow.store_settings.get_settings()
-                evening_rate = (
-                    settings_row.supplement_evening_dkk
-                    if settings_row is not None
-                    else DEFAULT_EVENING_SUPPLEMENT_DKK
-                )
-                saturday_rate = (
-                    settings_row.supplement_saturday_dkk
-                    if settings_row is not None
-                    else DEFAULT_SATURDAY_SUPPLEMENT_DKK
-                )
-                sunday_holiday_rate = (
-                    settings_row.supplement_sunday_holiday_dkk
-                    if settings_row is not None
-                    else DEFAULT_SUNDAY_HOLIDAY_SUPPLEMENT_DKK
-                )
-                effective_tz = (
-                    settings_row.timezone
-                    if settings_row is not None and settings_row.timezone
-                    else self._store_timezone
-                )
-
                 entries = uow.time_entries.list_by_period(period)
-                intervals_by_emp: dict[UUID, list[PayrollEntryInterval]] = defaultdict(list)
+                intervals_by_emp = defaultdict(list)
                 for rec in entries:
+                    if rec.employee_id in manager_ids:
+                        continue
                     if rec.status != "GODKENDT" or rec.clock_out_at is None:
                         continue
                     intervals_by_emp[rec.employee_id].append(
@@ -186,10 +304,10 @@ class PayrollService:
                         )
                     )
 
-                csv_inputs: list[SalaryCsvEmployeeInput] = []
+                csv_inputs = []
                 for emp_id, emp_intervals in intervals_by_emp.items():
                     emp = employees_by_id.get(emp_id)
-                    if emp is None:
+                    if emp is None or emp.role == MANAGER_ROLE:
                         continue
                     csv_inputs.append(
                         SalaryCsvEmployeeInput(

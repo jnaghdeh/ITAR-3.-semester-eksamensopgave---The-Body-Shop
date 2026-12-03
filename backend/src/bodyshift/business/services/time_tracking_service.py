@@ -598,10 +598,15 @@ class TimeTrackingService:
                 sunday_holiday_rate = DEFAULT_SUNDAY_HOLIDAY_SUPPLEMENT_DKK
                 effective_tz = self._store_timezone
 
+                manager_ids: set[UUID] = set()
                 if is_manager:
                     for emp in uow.employees.list_all_with_competencies():
                         employee_names_by_id[emp.id] = emp.full_name
                         employees_by_id[emp.id] = emp
+                        if emp.role == MANAGER_ROLE:
+                            manager_ids.add(emp.id)
+                    # Exclude Butikschef from store payroll control (T167)
+                    records = [rec for rec in records if rec.employee_id not in manager_ids]
                     settings_row = uow.store_settings.get_settings()
                     if settings_row is not None:
                         evening_rate = settings_row.supplement_evening_dkk
@@ -617,8 +622,10 @@ class TimeTrackingService:
                             shifts_by_id[rec.shift_id] = shift
 
                 if is_manager:
-                    blocking_count = len(
-                        uow.time_entries.list_blocking_entries_for_period(period)
+                    blocking_count = sum(
+                        1
+                        for rec in uow.time_entries.list_blocking_entries_for_period(period)
+                        if rec.employee_id not in manager_ids
                     )
                 else:
                     blocking_count = sum(
