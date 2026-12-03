@@ -566,6 +566,16 @@ description: "Actionable, dependency-ordered task list for BodyShift MVP impleme
 
 ---
 
+## Phase 29: Runde 6 Fejlrettelser — Mobil Web Push & Samme-dags 11-timers Hvile (`T170`–`T172`)
+
+**Purpose**: Resolve the 2 final findings in `context/team/mistakes/noter_til_vores_system_der_skal_rettes_op_på.md` (lines 91–93): fix end-to-end W3C Web Push delivery on smartphones, and allow non-overlapping same-day consecutive shifts (e.g. `10:00–14:30` + `14:30–19:00`) without triggering a false `0,0`h `REST_11H` block.
+
+- [ ] T170 [US-16] Diagnose and fix mobile PWA W3C Web Push delivery end-to-end (`backend/src/bodyshift/business/services/notification_service.py`, `backend/src/bodyshift/business/services/store_settings_service.py`, `backend/src/bodyshift/presentation/deps.py`, `backend/src/bodyshift/presentation/api/routes/notifications.py`, `specs/001-bodyshift-mvp/contracts/openapi.yaml`, `frontend/src/pages/IndstillingerPage.tsx`, `frontend/public/sw.js`): ensure `VAPID_SUBJECT` is a valid `mailto:` URI (required by Apple/Google push services), auto-unsubscribe & re-subscribe in `IndstillingerPage.tsx` when an existing `PushManager` subscription uses an outdated `applicationServerKey` (e.g. after DB reset), verify `vapid_credentials_provider` is wired on all notification dispatch paths, surface explicit Danish push error feedback, and add a *"Send test-notifikation"* button (`POST /api/v1/notifications/test-push`) so users can verify push delivery on their phone immediately
+- [ ] T171 [US-05] [US-10] Update `REST_11H` in `backend/src/bodyshift/business/rules/labour_law.py` (`check_rest_11h_for_shift`, `check_rest_11h_for_schedule`) so non-overlapping shifts on the **same local workday** (such as `10:00–14:30` followed immediately by `14:30–19:00`, or same-day split shifts) are treated as part of the same workday rather than triggering a false `0,0 timers hvile` `REST_11H` violation, while still enforcing `>= 11 hours` (`660` min) daily rest between the end of one workday's last shift and the start of the next workday's shift (and keeping `SHIFT_CONFLICT` for actual overlaps)
+- [ ] T172 [US-05] [US-10] [US-16] Add/update unit & integration tests covering `T170`–`T171` (`backend/tests/unit/rules/test_labour_law.py`, `backend/tests/integration/test_chat_announcements_notifications.py`, `backend/tests/contract/test_openapi_sync.py`, `frontend/tests/`), rebuild containers, and verify `ruff`, `pytest`, `npm test`, and `tsc --noEmit && vite build` all pass
+
+---
+
 ## Dependencies & Execution Order
 
 ### Phase & Wave Dependencies
