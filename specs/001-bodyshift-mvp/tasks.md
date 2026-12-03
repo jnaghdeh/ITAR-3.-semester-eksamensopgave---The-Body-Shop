@@ -517,6 +517,18 @@ description: "Actionable, dependency-ordered task list for BodyShift MVP impleme
 
 ---
 
+## Phase 25: Post-Patch Bugfixes & UX Polish (`T149`–`T153`)
+
+**Purpose**: Resolve all 2nd-round findings and screenshots from `context/team/mistakes/Noter til vores system der skal rettes op på.md` (`Batch 14`, `Batch 16`, `Batch 17`, and post-Batch 27 visual/chat/rule regressions).
+
+- [ ] T149 [US-16] Fix **Chat flicker/skeleton loop**, **unwanted whole-page bottom auto-scroll**, and **missing last-message preview** in `frontend/src/pages/VagtOgTeamChatPage.tsx` (and `backend/src/bodyshift/business/services/chat_service.py` / `chat_repo.py` if needed for `last_message` snippet) so switching threads in both light and dark mode renders smoothly without flickering, scrolls only inside the message pane, and displays the latest message snippet (e.g. *"Anna: …"*) in the thread list
+- [ ] T150 [US-02] [US-16] Fix **Dark Mode contrast & translucent-surface regressions** in `frontend/src/index.css` (plus affected components like `NotificationBell.tsx`, `MinVagtplanPage.tsx`, `ShiftCard.tsx`, `VagtOgTeamChatPage.tsx`, `IndstillingerPage.tsx`) so translucent Tailwind classes (`bg-white/*`, `bg-stone-50/*`, `bg-brand-50/*`, `bg-emerald-50/*`, `bg-amber-50/*`, `bg-sky-50/*`, `bg-red-50/*`, `bg-purple-*`) and action buttons (*Tjekliste & noter*, *Vagtchat*, *Meld syg*, *Notifikationsklokke* header/items) all have crisp dark surfaces and `>= 4.5:1` WCAG AA text contrast
+- [ ] T151 [US-10] [US-11] [US-13] Fix **Swaps & Open Shifts UX/eligibility** in `frontend/src/pages/VagtbyttePage.tsx` and `backend/src/bodyshift/business/services/swap_service.py`: (a) pre-validate/disable claiming an open shift for ineligible colleagues (e.g. `NYANSAT` *Sofie*) with the exact Danish rule/competency reason instead of letting them bid; (b) notify eligible colleagues when an employee posts an open shift (`LEDIG_VAGT`, `FR-018`); (c) make rejected swap requests (`AFVIST_CHEF` / `AFVIST_KOLLEGA`) visually unmistakable with clear Danish status + manager note; and (d) clarify non-overridable double-booking vs. overridable manager approval in `VagtbyttePage.tsx`
+- [ ] T152 [US-03] [US-04] [US-05] Tighten **`SHIFT_TYPE_HOURS`** in `backend/src/bodyshift/business/rules/competencies.py` so *Åbnevagt* must start at or before store opening (`<= opens_at`, e.g. `10:00` on normal days, with `09:45` recommended default in `PlanlaeggerPage.tsx`) and *Lukkevagt* must end at or after store closing (`>= closes_at`); and in `frontend/src/pages/UtilgaengelighedPage.tsx` show a **"Gå til godkendelse"** button linking to `/fravaer` (instead of *Redigér* / *Træk tilbage*) when a *Butikschef* views employee-submitted pending registrations
+- [ ] T153 [US-05] [US-10] [US-16] Update and add backend & frontend tests in `backend/tests/integration/test_batch27_post_verification.py`, `backend/tests/unit/rules/test_competencies.py`, and `frontend/tests/` covering `T149`–`T152`, rebuild containers, and verify `ruff`, `pytest`, `npm test`, and `tsc --noEmit && vite build` all pass
+
+---
+
 ## Dependencies & Execution Order
 
 ### Phase & Wave Dependencies

@@ -35,17 +35,17 @@ Ikke godt:
 []Batch 17:
  - Freja kan sætte en ledig vagt op, og kan klikke på vagtchat, dog kan det være svært for andre at se da de ingen notifikationer får, og manuelt skal gå ind og tjekke.
 
-- Efter første omgang af fejl er blevet patched. Under notifikationsklokken, så ser farverne meget mærkelige ud, fordi baggrundsfarven nu er sort i stedet for hvid (hvilket er fedt)! Men farven ser næsten grå ud, og man kan eks. ikke læse "notifikationsindstillinger & fritidsro". Det er ikke kun notifikationsklokken, der laver skøre farver. Det er også under min vagtplan, der kan se helt fucked ud. Også under meld akut sygdom osv.
+[] Efter første omgang af fejl er blevet patched. Under notifikationsklokken, så ser farverne meget mærkelige ud, fordi baggrundsfarven nu er sort i stedet for hvid (hvilket er fedt)! Men farven ser næsten grå ud, og man kan eks. ikke læse "notifikationsindstillinger & fritidsro". Det er ikke kun notifikationsklokken, der laver skøre farver. Det er også under min vagtplan, der kan se helt fucked ud. Også under meld akut sygdom osv.
 - ![[Pasted image 20261203010843.png]]
 
-- Hvorfor kan jeg redigerer (som butikschef) i mine medarbejders utilgængeligheder. Det må vel være inde i utilgængeligheder, at jeg kan godkende/afvise deres utilgængeligheder. Eller evt. en knap der vil vidersende mig til fraværskalenderen. Så i stedet for der er en knap der hedder "Rediger" og "Træk Tilbage", så skal der bare være en knap der hedder "Gå til godkendelse" eller noget i den dur.
+[] Hvorfor kan jeg redigerer (som butikschef) i mine medarbejders utilgængeligheder. Det må vel være inde i utilgængeligheder, at jeg kan godkende/afvise deres utilgængeligheder. Eller evt. en knap der vil vidersende mig til fraværskalenderen. Så i stedet for der er en knap der hedder "Rediger" og "Træk Tilbage", så skal der bare være en knap der hedder "Gå til godkendelse" eller noget i den dur.
 
-- Hvorfor siger den dette: "Åbnevagt d. 02/01/2027 (12:00–16:30) passer ikke til butikkens åbningstid kl. 10:00 – en åbnevagt skal starte senest kl. 10:30 og dække åbningen."? En åbnevagt skal starte senest kl. 10:00, medmindre der er ændret i åbningstiderne. Man skal evt. som udgangspunkt møde kl. 9:45, så man lige kan gøre sig klar og tælle kasse.
+[] Hvorfor siger den dette: "Åbnevagt d. 02/01/2027 (12:00–16:30) passer ikke til butikkens åbningstid kl. 10:00 – en åbnevagt skal starte senest kl. 10:30 og dække åbningen."? En åbnevagt skal starte senest kl. 10:00, medmindre der er ændret i åbningstiderne. Man skal evt. som udgangspunkt møde kl. 9:45, så man lige kan gøre sig klar og tælle kasse.
 
-- Under chat, så flimrer skærmen fuldstændig og går helt amok, når man er under farvetemaet: Mørk![[Pasted image 20261203011751.png]]
+[] Under chat, så flimrer skærmen fuldstændig og går helt amok, når man er under farvetemaet: Mørk![[Pasted image 20261203011751.png]]
 
-- Når jeg vælger en chat, så begynder systemet automatisk, at scrolle ned til bunden i siden. 
+[] Når jeg vælger en chat, så begynder systemet automatisk, at scrolle ned til bunden i siden. 
 
-- Den fejler også i hvid tema nu.![[Pasted image 20261203012004.png]]
+[] Den fejler også i hvid tema nu.![[Pasted image 20261203012004.png]]
 
-- Der må gerne stå her, hvad der er blevet skrevet fra Anna.![[Pasted image 20261203012134.png]]
+[] Der må gerne stå her, hvad der er blevet skrevet fra Anna.![[Pasted image 20261203012134.png]]
