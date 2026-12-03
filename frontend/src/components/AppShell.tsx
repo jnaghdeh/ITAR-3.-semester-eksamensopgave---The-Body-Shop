@@ -133,7 +133,7 @@ function toastPresentation(variant: ToastItem["variant"]): {
 
 export function AppShell() {
   const { user, isManager, signOut } = useAuth();
-  const { toasts, dismissToast } = useNotifications();
+  const { toasts, dismissToast, unreadChatCount } = useNotifications();
   const location = useLocation();
   const navigate = useNavigate();
 
@@ -210,22 +210,39 @@ export function AppShell() {
     <ul className="space-y-1">
       {items.map((item) => {
         const Icon = item.icon;
+        const chatBadgeCount = item.to === "/chat" ? unreadChatCount : 0;
         return (
           <li key={item.to}>
             <NavLink
               to={item.to}
               onClick={onNavigate}
+              aria-label={
+                chatBadgeCount > 0
+                  ? `${item.label} (${chatBadgeCount} ulæste beskeder)`
+                  : undefined
+              }
               className={({ isActive }) =>
                 [
-                  "flex min-h-[44px] items-center gap-3 rounded-xl px-3 py-2 text-sm font-medium transition",
+                  "flex min-h-[44px] items-center gap-3 rounded-xl px-3 py-2 text-sm transition",
+                  chatBadgeCount > 0 ? "font-bold text-white" : "font-medium",
                   isActive
                     ? "bg-brand-800 text-white shadow-sm"
-                    : "text-brand-100 hover:bg-brand-800/60 hover:text-white",
+                    : chatBadgeCount > 0
+                      ? "bg-brand-800/40 text-white hover:bg-brand-800/70"
+                      : "text-brand-100 hover:bg-brand-800/60 hover:text-white",
                 ].join(" ")
               }
             >
               <Icon className="h-4 w-4 shrink-0" aria-hidden={true} />
               <span className="truncate">{item.label}</span>
+              {chatBadgeCount > 0 && (
+                <span
+                  aria-hidden={true}
+                  className="ml-auto inline-flex min-h-[20px] min-w-[20px] shrink-0 items-center justify-center rounded-full bg-red-600 px-1.5 text-[11px] font-bold leading-none text-white tabular-nums shadow-sm"
+                >
+                  {chatBadgeCount > 99 ? "99+" : chatBadgeCount}
+                </span>
+              )}
             </NavLink>
           </li>
         );
@@ -359,20 +376,39 @@ export function AppShell() {
         <ul className="grid grid-cols-5">
           {MOBILE_BOTTOM_TABS.map((item) => {
             const Icon = item.icon;
+            const chatBadgeCount = item.to === "/chat" ? unreadChatCount : 0;
             return (
               <li key={item.to}>
                 <NavLink
                   to={item.to}
+                  aria-label={
+                    chatBadgeCount > 0
+                      ? `${item.label} (${chatBadgeCount} ulæste beskeder)`
+                      : undefined
+                  }
                   className={({ isActive }) =>
                     [
-                      "flex min-h-[58px] flex-col items-center justify-center gap-1 px-1 py-2 text-[11px] font-medium transition",
+                      "flex min-h-[58px] flex-col items-center justify-center gap-1 px-1 py-2 text-[11px] transition",
+                      chatBadgeCount > 0 ? "font-bold" : "font-medium",
                       isActive
                         ? "font-semibold text-brand-800"
-                        : "text-stone-600 hover:text-stone-900",
+                        : chatBadgeCount > 0
+                          ? "text-stone-900"
+                          : "text-stone-600 hover:text-stone-900",
                     ].join(" ")
                   }
                 >
-                  <Icon className="h-5 w-5" aria-hidden={true} />
+                  <span className="relative inline-flex">
+                    <Icon className="h-5 w-5" aria-hidden={true} />
+                    {chatBadgeCount > 0 && (
+                      <span
+                        aria-hidden={true}
+                        className="absolute -right-2.5 -top-1.5 inline-flex min-h-[16px] min-w-[16px] items-center justify-center rounded-full bg-red-600 px-1 text-[10px] font-bold leading-none text-white tabular-nums"
+                      >
+                        {chatBadgeCount > 99 ? "99+" : chatBadgeCount}
+                      </span>
+                    )}
+                  </span>
                   <span className="truncate">
                     {item.shortLabel ?? item.label}
                   </span>

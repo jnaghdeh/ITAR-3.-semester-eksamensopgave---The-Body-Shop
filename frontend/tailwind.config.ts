@@ -9,6 +9,7 @@ import type { Config } from "tailwindcss";
  * contrast (`>= 4.5:1` for text, `>= 3:1` for UI boundaries).
  */
 const config: Config = {
+  darkMode: "class",
   content: ["./index.html", "./src/**/*.{ts,tsx}"],
   theme: {
     extend: {

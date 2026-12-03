@@ -26,9 +26,13 @@ from bodyshift.business.rules.competencies import (
     KEYHOLDER_COMPETENCY,
     KEYHOLDER_WINDOW_MINUTES,
     RULE_KEYHOLDER_COVERAGE,
+    RULE_MIN_STAFFING_2,
     RULE_NYANSAT_SUPERVISION,
+    RULE_SHIFT_TYPE_HOURS,
     check_day_keyholder_coverage,
+    check_min_staffing_2_for_date,
     check_nyansat_supervision_for_date,
+    check_shift_type_hours,
     check_vareopfyldning_keyholder,
 )
 from bodyshift.business.rules.danish_holidays import get_effective_store_hours
@@ -79,9 +83,11 @@ __all__ = [
     "RULE_KEYHOLDER_COVERAGE",
     "RULE_MANDATORY_BREAK_6H",
     "RULE_MAX_48H_AVG",
+    "RULE_MIN_STAFFING_2",
     "RULE_NYANSAT_SUPERVISION",
     "RULE_REST_11H",
     "RULE_SHIFT_CONFLICT",
+    "RULE_SHIFT_TYPE_HOURS",
     "RULE_WEEKLY_DAY_OFF",
     "RuleEmployeeInput",
     "RuleShiftInput",
@@ -376,9 +382,16 @@ def evaluate_shift_assignment(
 
     warnings: list[ComplianceWarningData] = []
 
-    # 1. MANDATORY_BREAK_6H (applies even to unassigned shifts)
+    # 1. MANDATORY_BREAK_6H & SHIFT_TYPE_HOURS (apply even to unassigned shifts)
     warnings.extend(
         check_mandatory_break_6h(candidate, store_timezone=store_timezone)
+    )
+    warnings.extend(
+        check_shift_type_hours(
+            shift=candidate,
+            opening_hours=opening_hours,
+            store_timezone=store_timezone,
+        )
     )
 
     # 2–5 & 6a: Employee-specific labour-law rules + VAREOPFYLDNING keyholder rule
@@ -446,6 +459,15 @@ def evaluate_shift_assignment(
             )
         )
         warnings.extend(
+            check_min_staffing_2_for_date(
+                local_date=target_date,
+                shifts=effective_shifts,
+                opening_hours=opening_hours,
+                day_severity=day_keyholder_severity,
+                store_timezone=store_timezone,
+            )
+        )
+        warnings.extend(
             check_nyansat_supervision_for_date(
                 local_date=target_date,
                 shifts=effective_shifts,
@@ -492,6 +514,13 @@ def evaluate_schedule_compliance(
         if not shift.is_sick_reported:
             warnings.extend(
                 check_mandatory_break_6h(shift, store_timezone=store_timezone)
+            )
+            warnings.extend(
+                check_shift_type_hours(
+                    shift=shift,
+                    opening_hours=opening_hours,
+                    store_timezone=store_timezone,
+                )
             )
             warnings.extend(
                 check_vareopfyldning_keyholder(
@@ -559,6 +588,15 @@ def evaluate_schedule_compliance(
                 local_date=cursor,
                 shifts=schedule_shifts,
                 employees=employees,
+                opening_hours=opening_hours,
+                day_severity=day_keyholder_severity,
+                store_timezone=store_timezone,
+            )
+        )
+        warnings.extend(
+            check_min_staffing_2_for_date(
+                local_date=cursor,
+                shifts=schedule_shifts,
                 opening_hours=opening_hours,
                 day_severity=day_keyholder_severity,
                 store_timezone=store_timezone,

@@ -158,8 +158,10 @@ def _covered_local_dates(
     return days
 
 
-def _default_status_for_type(record_type: str) -> str:
-    return "REGISTRERET" if record_type == "UTILGAENGELIGHED" else "AFVENTER"
+def _default_status_for_type(record_type: str, *, is_manager: bool = False) -> str:
+    if record_type == "UTILGAENGELIGHED" and is_manager:
+        return "REGISTRERET"
+    return "AFVENTER"
 
 
 class PlanningService:
@@ -332,6 +334,13 @@ class PlanningService:
         is_manager = caller.role == "BUTIKSCHEF"
         target_employee_id = (employee_id or caller.id) if is_manager else caller.id
         now = datetime.now(UTC)
+        persisted_notifications: list[NotificationItem] = []
+
+        start_str = start_utc.astimezone(self._tz).strftime("%d/%m/%Y")
+        end_str = (
+            (end_utc - timedelta(microseconds=1)).astimezone(self._tz).strftime("%d/%m/%Y")
+        )
+        period_label = start_str if start_str == end_str else f"{start_str}–{end_str}"
 
         try:
             with self._uow_factory() as uow:
@@ -358,11 +367,46 @@ class PlanningService:
                     record_type=record_type,
                     starts_at=start_utc,
                     ends_at=end_utc,
-                    status=_default_status_for_type(record_type),
+                    status=_default_status_for_type(record_type, is_manager=is_manager),
                     note=clean_note,
                     recorded_by=caller.id,
                 )
-                return _to_unavailability(created)
+
+                if not is_manager:
+                    active_managers = [
+                        emp
+                        for emp in uow.employees.list_all_with_competencies()
+                        if emp.is_active and emp.role == "BUTIKSCHEF"
+                    ]
+                    if active_managers:
+                        is_vacation = record_type == "FERIEOENSKE"
+                        title_da = (
+                            f"Nyt ferieønske fra {caller.full_name}"
+                            if is_vacation
+                            else f"Ny utilgængelighed fra {caller.full_name}"
+                        )
+                        body_da = (
+                            f"{caller.full_name} har indsendt et ferieønske ({period_label}) "
+                            "og afventer din godkendelse i Fraværskalenderen."
+                            if is_vacation
+                            else f"{caller.full_name} har meldt utilgængelighed ({period_label}) "
+                            "og afventer din godkendelse i Fraværskalenderen."
+                        )
+                        persisted_notifications = self._notification_service.persist_in_uow(
+                            uow,
+                            [
+                                NotificationInput(
+                                    recipient_id=mgr.id,
+                                    category="CRITICAL_SHIFT",
+                                    title_da=title_da,
+                                    body_da=body_da,
+                                    link_path="/fravaer",
+                                )
+                                for mgr in active_managers
+                            ],
+                        )
+
+                result = _to_unavailability(created)
         except (ForbiddenError, NotFoundError, ValidationError):
             raise
         except CheckViolationError as exc:
@@ -373,6 +417,10 @@ class PlanningService:
             raise DatabaseUnavailableError() from exc
         except DataError as exc:
             raise BodyShiftError() from exc
+
+        if persisted_notifications:
+            self._notification_service.dispatch_notifications(persisted_notifications)
+        return result
 
     def update_unavailability(
         self,
@@ -450,7 +498,10 @@ class PlanningService:
                     and record_type != existing.record_type
                     and existing.status in ("REGISTRERET", "AFVENTER")
                 ):
-                    next_status = _default_status_for_type(record_type)
+                    next_status = _default_status_for_type(
+                        record_type,
+                        is_manager=is_manager,
+                    )
 
                 updated = uow.planning.update_unavailability(
                     record_id,
@@ -651,11 +702,16 @@ class PlanningService:
             with self._uow_factory() as uow:
                 existing = uow.planning.get_unavailability(record_id)
                 if existing is None:
-                    raise NotFoundError("Ferieønsket blev ikke fundet.")
-                if existing.record_type != "FERIEOENSKE":
+                    raise NotFoundError("Fraværsregistreringen blev ikke fundet.")
+                if existing.record_type not in VALID_RECORD_TYPES:
                     raise ValidationError(
-                        "Kun ferieønsker kan godkendes eller afvises i fraværskalenderen."
+                        "Kun ferieønsker og utilgængelighed kan godkendes eller afvises."
                     )
+
+                is_vacation = existing.record_type == "FERIEOENSKE"
+                noun_cap = "Ferieønske" if is_vacation else "Utilgængelighed"
+                noun_poss = "Dit ferieønske" if is_vacation else "Din utilgængelighed"
+                reason_noun = "godkendt ferie" if is_vacation else "godkendt utilgængelighed"
 
                 start_str = existing.starts_at.astimezone(self._tz).strftime("%d/%m/%Y")
                 end_str = (
@@ -689,7 +745,14 @@ class PlanningService:
                             )
                             for s in overlapping_shifts
                         ]
-                        raise VacationShiftConflictError(enriched)
+                        conflict_detail = (
+                            "Ferieønsket overlapper eksisterende vagter. "
+                            "Bekræft for at fjerne tildelingen på disse vagter."
+                            if is_vacation
+                            else "Utilgængeligheden overlapper eksisterende vagter. "
+                            "Bekræft for at fjerne tildelingen på disse vagter."
+                        )
+                        raise VacationShiftConflictError(enriched, detail=conflict_detail)
 
                     # Confirmed: unassign overlapping draft & published shifts cleanly
                     for shift in overlapping_shifts:
@@ -715,7 +778,7 @@ class PlanningService:
                                                 ),
                                                 body_da=(
                                                     "Vagtbyttet blev annulleret, fordi "
-                                                    "vagten blev frigivet pga. godkendt ferie."
+                                                    f"vagten blev frigivet pga. {reason_noun}."
                                                 ),
                                                 link_path="/vagtbytte",
                                             )
@@ -739,15 +802,16 @@ class PlanningService:
                             employee_id=None,
                         )
 
-                    updated = uow.planning.update_unavailability(
-                        existing.id,
-                        status="GODKENDT",
-                        note=cleaned_note if cleaned_note is not None else _UNSET,
-                        reviewed_by=manager.id,
-                        reviewed_at=now_utc,
-                    )
+                    update_kwargs: dict[str, Any] = {
+                        "status": "GODKENDT",
+                        "reviewed_by": manager.id,
+                        "reviewed_at": now_utc,
+                    }
+                    if cleaned_note is not None:
+                        update_kwargs["note"] = cleaned_note
+                    updated = uow.planning.update_unavailability(existing.id, **update_kwargs)
                     if updated is None:
-                        raise NotFoundError("Ferieønsket blev ikke fundet.")
+                        raise NotFoundError("Fraværsregistreringen blev ikke fundet.")
 
                     unassign_suffix = (
                         f" {len(overlapping_shifts)} overlappende vagt(er) er fjernet fra din plan."
@@ -762,9 +826,9 @@ class PlanningService:
                                 NotificationInput(
                                     recipient_id=existing.employee_id,
                                     category="CRITICAL_SHIFT",
-                                    title_da="Ferieønske godkendt",
+                                    title_da=f"{noun_cap} godkendt",
                                     body_da=(
-                                        f"Dit ferieønske ({period_label}) er godkendt af "
+                                        f"{noun_poss} ({period_label}) er godkendt af "
                                         f"{manager.full_name}.{unassign_suffix}{note_suffix}"
                                     ),
                                     link_path="/utilgaengelighed",
@@ -773,15 +837,16 @@ class PlanningService:
                         )
                     )
                 else:
-                    updated = uow.planning.update_unavailability(
-                        existing.id,
-                        status="AFVIST",
-                        note=cleaned_note if cleaned_note is not None else _UNSET,
-                        reviewed_by=manager.id,
-                        reviewed_at=now_utc,
-                    )
+                    reject_kwargs: dict[str, Any] = {
+                        "status": "AFVIST",
+                        "reviewed_by": manager.id,
+                        "reviewed_at": now_utc,
+                    }
+                    if cleaned_note is not None:
+                        reject_kwargs["note"] = cleaned_note
+                    updated = uow.planning.update_unavailability(existing.id, **reject_kwargs)
                     if updated is None:
-                        raise NotFoundError("Ferieønsket blev ikke fundet.")
+                        raise NotFoundError("Fraværsregistreringen blev ikke fundet.")
 
                     note_suffix = f" Begrundelse: {cleaned_note[:140]}" if cleaned_note else ""
                     created_notifications.extend(
@@ -791,9 +856,9 @@ class PlanningService:
                                 NotificationInput(
                                     recipient_id=existing.employee_id,
                                     category="CRITICAL_SHIFT",
-                                    title_da="Ferieønske afvist",
+                                    title_da=f"{noun_cap} afvist",
                                     body_da=(
-                                        f"Dit ferieønske ({period_label}) er desværre afvist "
+                                        f"{noun_poss} ({period_label}) er desværre afvist "
                                         f"af {manager.full_name}.{note_suffix}"
                                     ),
                                     link_path="/utilgaengelighed",

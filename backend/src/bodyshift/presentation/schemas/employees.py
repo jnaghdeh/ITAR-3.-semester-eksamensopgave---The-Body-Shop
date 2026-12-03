@@ -75,7 +75,7 @@ class EmployeeCreateRequest(BaseModel):
     role: RoleEnum
     contract_weekly_hours: float = Field(gt=0, le=48, allow_inf_nan=False)
     hourly_wage_dkk: float = Field(ge=0, le=MAX_HOURLY_WAGE_DKK, allow_inf_nan=False)
-    competencies: list[CompetencyEnum]
+    competencies: list[CompetencyEnum] = Field(min_length=1)
 
     @field_validator("full_name")
     @classmethod
@@ -90,7 +90,10 @@ class EmployeeCreateRequest(BaseModel):
     @field_validator("competencies")
     @classmethod
     def _unique_competencies(cls, value: list[CompetencyEnum]) -> list[CompetencyEnum]:
-        return _deduplicate_competencies(value)
+        unique = _deduplicate_competencies(value)
+        if not unique:
+            raise ValueError("Vælg mindst én kompetence for medarbejderen.")
+        return unique
 
 
 class EmployeeUpdateRequest(BaseModel):
@@ -127,6 +130,7 @@ class EmployeeUpdateRequest(BaseModel):
     )
     competencies: list[CompetencyEnum] | None = Field(
         default=None,
+        min_length=1,
         json_schema_extra={"x-non-nullable": True},
     )
 
@@ -146,7 +150,12 @@ class EmployeeUpdateRequest(BaseModel):
         cls,
         value: list[CompetencyEnum] | None,
     ) -> list[CompetencyEnum] | None:
-        return _deduplicate_competencies(value) if value is not None else None
+        if value is None:
+            return None
+        unique = _deduplicate_competencies(value)
+        if not unique:
+            raise ValueError("Vælg mindst én kompetence for medarbejderen.")
+        return unique
 
     @model_validator(mode="after")
     def _reject_explicit_null_fields(self) -> EmployeeUpdateRequest:
@@ -170,6 +179,15 @@ class EmployeeCreateResponse(BaseModel):
     temporary_password: str = Field(
         description="Displayed ONCE to Butikschef upon creation or reset (FR-001)."
     )
+
+
+class EmployeeDeleteResponse(BaseModel):
+    """Response payload for DELETE /api/v1/employees/{employee_id} (FR-003)."""
+
+    deleted_permanently: bool
+    email_released: bool
+    detail_da: str
+    employee: EmployeeManagerDetail | None = None
 
 
 class PasswordResetResponse(BaseModel):

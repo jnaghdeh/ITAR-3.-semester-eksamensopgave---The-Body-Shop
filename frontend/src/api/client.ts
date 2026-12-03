@@ -36,6 +36,7 @@ import type {
   EmployeeColleagueSummary,
   EmployeeCreateRequest,
   EmployeeCreateResponse,
+  EmployeeDeleteResponse,
   EmployeeManagerDetail,
   EmployeeUpdateRequest,
   HandoverNoteCreate,
@@ -582,6 +583,18 @@ export function deactivateEmployee(
   employeeId: string
 ): Promise<EmployeeManagerDetail> {
   return apiPost<EmployeeManagerDetail>(`/employees/${employeeId}/deactivate`);
+}
+
+export function reactivateEmployee(
+  employeeId: string
+): Promise<EmployeeManagerDetail> {
+  return apiPost<EmployeeManagerDetail>(`/employees/${employeeId}/reactivate`);
+}
+
+export function deleteOrArchiveEmployee(
+  employeeId: string
+): Promise<EmployeeDeleteResponse> {
+  return apiDelete<EmployeeDeleteResponse>(`/employees/${employeeId}`);
 }
 
 export function resetEmployeePassword(

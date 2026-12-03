@@ -238,6 +238,44 @@ class NotificationRepository:
 
         return run_db_operation(_exec)
 
+    def mark_chat_notifications_read(
+        self,
+        employee_id: UUID,
+        *,
+        thread_id: UUID | None = None,
+    ) -> int:
+        """Mark unread chat notifications as read when the employee views a thread (FR-026)."""
+
+        def _exec() -> int:
+            with self._conn.cursor() as cur:
+                if thread_id is not None:
+                    expected_link = f"/chat?threadId={thread_id}"
+                    cur.execute(
+                        """
+                        UPDATE notifications
+                        SET is_read = TRUE
+                        WHERE recipient_id = %s
+                          AND is_read = FALSE
+                          AND category IN ('DIRECT_CHAT', 'GROUP_CHAT')
+                          AND (link_path = %s OR link_path = '/chat' OR link_path IS NULL)
+                        """,
+                        (employee_id, expected_link),
+                    )
+                else:
+                    cur.execute(
+                        """
+                        UPDATE notifications
+                        SET is_read = TRUE
+                        WHERE recipient_id = %s
+                          AND is_read = FALSE
+                          AND category IN ('DIRECT_CHAT', 'GROUP_CHAT')
+                        """,
+                        (employee_id,),
+                    )
+                return int(cur.rowcount or 0)
+
+        return run_db_operation(_exec)
+
     def get_or_create_preferences(
         self,
         employee_id: UUID,

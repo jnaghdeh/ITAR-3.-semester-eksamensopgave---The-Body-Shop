@@ -138,6 +138,8 @@ components:
             - SHIFT_CONFLICT
             - KEYHOLDER_COVERAGE
             - NYANSAT_SUPERVISION
+            - MIN_STAFFING_2
+            - SHIFT_TYPE_HOURS
         severity:
           type: string
           enum: [BLOCKING, WARNING]
@@ -272,6 +274,7 @@ components:
           minimum: 0
         competencies:
           type: array
+          minItems: 1
           items:
             $ref: '#/components/schemas/CompetencyEnum'
 
@@ -295,6 +298,7 @@ components:
           minimum: 0
         competencies:
           type: array
+          minItems: 1
           items:
             $ref: '#/components/schemas/CompetencyEnum'
 
@@ -307,6 +311,20 @@ components:
         temporary_password:
           type: string
           description: Displayed ONCE to Butikschef upon creation or reset (FR-001).
+
+    EmployeeDeleteResponse:
+      type: object
+      required: [deleted_permanently, email_released, detail_da]
+      properties:
+        deleted_permanently:
+          type: boolean
+        email_released:
+          type: boolean
+        detail_da:
+          type: string
+        employee:
+          $ref: '#/components/schemas/EmployeeManagerDetail'
+          nullable: true
 
     PasswordResetResponse:
       type: object
@@ -861,6 +879,31 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/CoverageGapRead'
+
+    ScheduleAutoFillRequest:
+      type: object
+      properties:
+        strategy:
+          type: string
+          enum: [FILL_GAPS, REPLACE_DRAFT]
+          default: FILL_GAPS
+
+    ScheduleAutoFillResponse:
+      type: object
+      required: [schedule, created_shifts_count, reassigned_shifts_count, unresolved_issues_da, summary_da]
+      properties:
+        schedule:
+          $ref: '#/components/schemas/ScheduleDetail'
+        created_shifts_count:
+          type: integer
+        reassigned_shifts_count:
+          type: integer
+        unresolved_issues_da:
+          type: array
+          items:
+            type: string
+        summary_da:
+          type: string
 
     SchedulePublishRequest:
       type: object
@@ -1935,6 +1978,33 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ErrorResponse'
+    delete:
+      tags: [employees]
+      summary: Permanently delete an unused deactivated employee, or archive/release its email when history exists (Butikschef only, FR-003)
+      parameters:
+        - in: path
+          name: employee_id
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        '200':
+          description: Employee permanently deleted or archived with work email released for reuse
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/EmployeeDeleteResponse'
+        '401':
+          $ref: '#/components/responses/Unauthorized401'
+        '403':
+          $ref: '#/components/responses/Forbidden403'
+        '404':
+          $ref: '#/components/responses/NotFound404'
+        '409':
+          description: Employee must be deactivated first or is the sole active Butikschef
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
 
   /employees/{employee_id}/deactivate:
     post:
@@ -1960,6 +2030,35 @@ paths:
           $ref: '#/components/responses/NotFound404'
         '409':
           description: Cannot deactivate the sole remaining active Butikschef (FR-003)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+
+  /employees/{employee_id}/reactivate:
+    post:
+      tags: [employees]
+      summary: Reactivate a deactivated employee profile (Butikschef only, FR-003)
+      parameters:
+        - in: path
+          name: employee_id
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        '200':
+          description: Profile reactivated
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/EmployeeManagerDetail'
+        '401':
+          $ref: '#/components/responses/Unauthorized401'
+        '403':
+          $ref: '#/components/responses/Forbidden403'
+        '404':
+          $ref: '#/components/responses/NotFound404'
+        '409':
+          description: Profile is already active or its email has been reused
           content:
             application/json:
               schema:
@@ -2177,7 +2276,7 @@ paths:
   /unavailability/{record_id}/review:
     post:
       tags: [unavailability]
-      summary: Approve or reject vacation wish and lock approved dates in planner (Butikschef only, US-09 — Wave 2)
+      summary: Approve or reject unavailability/vacation request and lock approved dates in planner (Butikschef only, US-09, FR-017)
       parameters:
         - in: path
           name: record_id
@@ -2290,6 +2389,41 @@ paths:
           $ref: '#/components/responses/Forbidden403'
         '404':
           $ref: '#/components/responses/NotFound404'
+
+  /schedules/{schedule_id}/auto-fill:
+    post:
+      tags: [schedules]
+      summary: Automatically generate or fill compliant draft shifts respecting opening hours, holidays, min 2 staff, keyholders, absences & labour law (Butikschef only, FR-033)
+      parameters:
+        - in: path
+          name: schedule_id
+          required: true
+          schema: { type: string, format: uuid }
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ScheduleAutoFillRequest'
+      responses:
+        '200':
+          description: Draft schedule auto-filled with summary report
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ScheduleAutoFillResponse'
+        '401':
+          $ref: '#/components/responses/Unauthorized401'
+        '403':
+          $ref: '#/components/responses/Forbidden403'
+        '404':
+          $ref: '#/components/responses/NotFound404'
+        '409':
+          description: Cannot auto-fill an already published schedule
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
 
   /schedules/{schedule_id}/publish:
     post:

@@ -830,13 +830,16 @@ export function PlanlaeggerPage() {
         );
       } else {
         setComplianceExpanded(true);
-        const blockCount = report.warnings.filter(
+        const blocking = report.warnings.filter(
           (w) => w.severity === "BLOCKING"
-        ).length;
+        );
+        const firstMsg = (blocking[0] ?? report.warnings[0])?.message_da ?? "";
         setFeedbackBanner(
-          blockCount > 0
-            ? `Regelkontrol fandt ${blockCount} blokerende regelbrud, som skal løses eller godkendes før udgivelse.`
-            : `Regelkontrol fandt ${report.warnings.length} bemærkning(er) i vagtplanen.`
+          blocking.length > 0
+            ? blocking.length === 1
+              ? `Regelkontrol fandt 1 blokerende regelbrud: ${firstMsg}`
+              : `Regelkontrol fandt ${blocking.length} blokerende regelbrud – bl.a.: ${firstMsg}`
+            : `Regelkontrol fandt ${report.warnings.length} bemærkning(er): ${firstMsg}`
         );
       }
     } catch (err) {

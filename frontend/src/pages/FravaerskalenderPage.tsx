@@ -197,8 +197,26 @@ function getRecordMeta(rec: UnavailabilityRead): RecordBadgeMeta {
       Icon: Clock,
     };
   }
+  if (rec.status === "AFVENTER") {
+    return {
+      label: "Utilgængelig (afventer)",
+      badgeClass: "border-amber-300 bg-amber-50 text-amber-950",
+      cellClass: "bg-amber-300 text-amber-950",
+      shortCode: "U?",
+      Icon: Clock,
+    };
+  }
+  if (rec.status === "AFVIST") {
+    return {
+      label: "Afvist utilgængelighed",
+      badgeClass: "border-stone-300 bg-stone-100 text-stone-600",
+      cellClass: "bg-stone-300 text-stone-700",
+      shortCode: "×",
+      Icon: XCircle,
+    };
+  }
   return {
-    label: "Utilgængelig",
+    label: rec.status === "GODKENDT" ? "Godkendt utilgængelig" : "Utilgængelig",
     badgeClass: "border-sky-300 bg-sky-50 text-sky-950",
     cellClass: "bg-sky-400 text-white",
     shortCode: "U",
@@ -290,16 +308,13 @@ export function FravaerskalenderPage() {
 
   const sickReports = useMemo(() => calendar?.sick_reports ?? [], [calendar]);
 
-  const pendingVacations = useMemo(
-    () =>
-      unavailabilityRecords.filter(
-        (r) => r.record_type === "FERIEOENSKE" && r.status === "AFVENTER"
-      ),
+  const pendingReviews = useMemo(
+    () => unavailabilityRecords.filter((r) => r.status === "AFVENTER"),
     [unavailabilityRecords]
   );
 
   const filteredRecords = useMemo(() => {
-    if (filter === "PENDING_VACATION") return pendingVacations;
+    if (filter === "PENDING_VACATION") return pendingReviews;
     if (filter === "APPROVED_VACATION") {
       return unavailabilityRecords.filter(
         (r) => r.record_type === "FERIEOENSKE" && r.status === "GODKENDT"
@@ -312,7 +327,7 @@ export function FravaerskalenderPage() {
     }
     if (filter === "SICK") return [];
     return unavailabilityRecords;
-  }, [filter, pendingVacations, unavailabilityRecords]);
+  }, [filter, pendingReviews, unavailabilityRecords]);
 
   // Employees shown in timeline (all active employees + anyone with absence in month)
   const timelineEmployees = useMemo(() => {
@@ -343,8 +358,12 @@ export function FravaerskalenderPage() {
         confirm_unassign_conflicting_shifts: confirmUnassign,
       });
       setConflictModal(null);
+      const itemLabel =
+        record.record_type === "FERIEOENSKE"
+          ? "Ferieønsket"
+          : "Utilgængeligheden";
       setActionFeedback(
-        `Ferieønsket for ${record.employee_name ?? "medarbejder"} er godkendt, og datoerne er nu låst i vagtplanlæggeren.`
+        `${itemLabel} for ${record.employee_name ?? "medarbejder"} er godkendt, og tidsrummet er nu låst i vagtplanlæggeren.`
       );
       await loadData();
     } catch (err) {
@@ -362,7 +381,7 @@ export function FravaerskalenderPage() {
         setActionError(
           err instanceof ApiError
             ? err.detail
-            : "Kunne ikke godkende ferieønsket. Prøv igen."
+            : "Kunne ikke godkende anmodningen. Prøv igen."
         );
       }
     } finally {
@@ -382,17 +401,22 @@ export function FravaerskalenderPage() {
         decision: "AFVIS",
         note: rejectNote.trim() || null,
       });
+      const itemLabel =
+        rejectTarget.record_type === "FERIEOENSKE"
+          ? "Ferieønsket"
+          : "Utilgængeligheden";
+      const empName = rejectTarget.employee_name ?? "medarbejder";
       setRejectTarget(null);
       setRejectNote("");
       setActionFeedback(
-        `Ferieønsket for ${rejectTarget.employee_name ?? "medarbejder"} er afvist, og medarbejderen er notificeret.`
+        `${itemLabel} for ${empName} er afvist, og medarbejderen er notificeret.`
       );
       await loadData();
     } catch (err) {
       setRejectError(
         err instanceof ApiError
           ? err.detail
-          : "Kunne ikke afvise ferieønsket. Prøv igen."
+          : "Kunne ikke afvise anmodningen. Prøv igen."
       );
     } finally {
       setIsSubmittingReject(false);
@@ -479,7 +503,7 @@ export function FravaerskalenderPage() {
               },
               {
                 id: "PENDING_VACATION",
-                label: `Ferieønsker (${pendingVacations.length})`,
+                label: `Afventer godkendelse (${pendingReviews.length})`,
               },
               {
                 id: "APPROVED_VACATION",
@@ -753,7 +777,9 @@ export function FravaerskalenderPage() {
                   const isKeyholder = emp?.competencies.includes(
                     "AABNE_LUKKEANSVARLIG"
                   );
-                  const canReview = rec.record_type === "FERIEOENSKE";
+                  const canReview =
+                    rec.record_type === "FERIEOENSKE" ||
+                    rec.record_type === "UTILGAENGELIGHED";
 
                   return (
                     <article
@@ -885,7 +911,9 @@ export function FravaerskalenderPage() {
                   id="reject-vacation-title"
                   className="text-lg font-semibold text-brand-900"
                 >
-                  Afvis ferieønske
+                  {rejectTarget.record_type === "FERIEOENSKE"
+                    ? "Afvis ferieønske"
+                    : "Afvis utilgængelighed"}
                 </h2>
                 <p className="mt-0.5 text-xs text-stone-600">
                   {rejectTarget.employee_name ?? "Medarbejder"} ·{" "}

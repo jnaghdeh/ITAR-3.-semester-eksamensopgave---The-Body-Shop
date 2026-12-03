@@ -18,7 +18,7 @@
 @tailwind utilities;
 
 :root {
-  color-scheme: light;
+  color-scheme: light dark;
 
   /* #7 OKLCH — Perceptually uniform The Body Shop emerald scale (L C H) */
   --brand-50: 0.968 0.015 168;
@@ -235,4 +235,176 @@
   .origin-drawer-left {
     border: 2px solid CanvasText;
   }
+}
+
+/* ============================================================================
+ * Dark Mode (T144) — OKLCH warm charcoal surfaces with >= 4.5:1 WCAG AA contrast
+ * Applied to `:root` (`html.dark`) alongside `color-scheme: dark` per Modern Web Guidance.
+ * ============================================================================ */
+html.dark {
+  color-scheme: dark;
+  --dark-canvas: oklch(0.165 0.008 168);
+  --dark-surface: oklch(0.215 0.01 168);
+  --dark-surface-elevated: oklch(0.255 0.012 168);
+  --dark-border: oklch(0.32 0.012 168);
+  --dark-border-strong: oklch(0.4 0.014 168);
+  --dark-text-primary: oklch(0.955 0.006 168);
+  --dark-text-secondary: oklch(0.84 0.008 168);
+  --dark-text-muted: oklch(0.73 0.008 168);
+  --dark-brand-fg: oklch(0.845 0.085 168);
+}
+
+html.dark body {
+  background-color: var(--dark-canvas);
+  color: var(--dark-text-primary);
+}
+
+html.dark .bg-stone-50,
+html.dark .bg-stone-50\/50,
+html.dark .bg-stone-50\/60,
+html.dark .bg-stone-50\/70 {
+  background-color: var(--dark-canvas) !important;
+}
+
+html.dark .bg-white,
+html.dark .bg-white\/95,
+html.dark .bg-white\/90,
+html.dark .bg-white\/80 {
+  background-color: var(--dark-surface) !important;
+}
+
+html.dark .bg-stone-100,
+html.dark .hover\:bg-stone-50:hover,
+html.dark .hover\:bg-stone-50\/70:hover,
+html.dark .hover\:bg-stone-100:hover {
+  background-color: var(--dark-surface-elevated) !important;
+}
+
+html.dark .border-stone-100,
+html.dark .border-stone-200,
+html.dark .divide-stone-100 > :not([hidden]) ~ :not([hidden]),
+html.dark .divide-stone-200 > :not([hidden]) ~ :not([hidden]) {
+  border-color: var(--dark-border) !important;
+}
+
+html.dark .border-stone-300 {
+  border-color: var(--dark-border-strong) !important;
+}
+
+html.dark .text-stone-900,
+html.dark .text-stone-800 {
+  color: var(--dark-text-primary) !important;
+}
+
+html.dark .text-stone-700,
+html.dark .text-stone-600 {
+  color: var(--dark-text-secondary) !important;
+}
+
+html.dark .text-stone-500,
+html.dark .text-stone-400 {
+  color: var(--dark-text-muted) !important;
+}
+
+html.dark .text-brand-900,
+html.dark .text-brand-800,
+html.dark .text-brand-700 {
+  color: var(--dark-brand-fg) !important;
+}
+
+html.dark .bg-brand-50 {
+  background-color: oklch(0.26 0.04 168) !important;
+}
+
+html.dark .border-brand-200 {
+  border-color: oklch(0.38 0.055 168) !important;
+}
+
+html.dark .bg-emerald-50,
+html.dark .bg-emerald-50\/60 {
+  background-color: oklch(0.24 0.045 160) !important;
+}
+
+html.dark .border-emerald-200,
+html.dark .border-emerald-300 {
+  border-color: oklch(0.4 0.07 160) !important;
+}
+
+html.dark .text-emerald-950,
+html.dark .text-emerald-900,
+html.dark .text-emerald-800,
+html.dark .text-emerald-700 {
+  color: oklch(0.86 0.085 160) !important;
+}
+
+html.dark .bg-amber-50,
+html.dark .bg-amber-50\/70,
+html.dark .bg-amber-50\/80 {
+  background-color: oklch(0.26 0.045 78) !important;
+}
+
+html.dark .border-amber-200,
+html.dark .border-amber-300,
+html.dark .border-amber-400 {
+  border-color: oklch(0.45 0.08 78) !important;
+}
+
+html.dark .text-amber-950,
+html.dark .text-amber-900,
+html.dark .text-amber-800 {
+  color: oklch(0.9 0.095 82) !important;
+}
+
+html.dark .bg-sky-50 {
+  background-color: oklch(0.24 0.04 235) !important;
+}
+
+html.dark .border-sky-200,
+html.dark .border-sky-300 {
+  border-color: oklch(0.42 0.075 235) !important;
+}
+
+html.dark .text-sky-950,
+html.dark .text-sky-900,
+html.dark .text-sky-800,
+html.dark .text-sky-700 {
+  color: oklch(0.88 0.08 232) !important;
+}
+
+html.dark .bg-red-50,
+html.dark .bg-red-50\/70,
+html.dark .bg-red-50\/80,
+html.dark .bg-rose-50,
+html.dark .bg-rose-50\/40 {
+  background-color: oklch(0.25 0.055 24) !important;
+}
+
+html.dark .border-red-100,
+html.dark .border-red-200,
+html.dark .border-red-300,
+html.dark .border-rose-200,
+html.dark .border-rose-300 {
+  border-color: oklch(0.44 0.095 24) !important;
+}
+
+html.dark .text-red-950,
+html.dark .text-red-900,
+html.dark .text-red-800,
+html.dark .text-rose-950,
+html.dark .text-rose-900,
+html.dark .text-rose-800 {
+  color: oklch(0.88 0.09 24) !important;
+}
+
+html.dark input:not([type="checkbox"]):not([type="radio"]),
+html.dark select,
+html.dark textarea {
+  background-color: var(--dark-surface-elevated);
+  color: var(--dark-text-primary);
+  border-color: var(--dark-border-strong);
+}
+
+html.dark input::placeholder,
+html.dark textarea::placeholder {
+  color: var(--dark-text-muted);
 }

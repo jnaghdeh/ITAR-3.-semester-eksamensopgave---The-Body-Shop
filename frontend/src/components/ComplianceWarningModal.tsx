@@ -19,10 +19,12 @@ import {
   AlertTriangle,
   Ban,
   CalendarClock,
+  Clock,
   Coffee,
   KeyRound,
   ShieldAlert,
   Sprout,
+  Users,
   X,
 } from "lucide-react";
 import type {
@@ -56,6 +58,10 @@ export function getComplianceRuleMeta(
       return { labelDa: "Åbne-/lukkeansvarlig", Icon: KeyRound };
     case "NYANSAT_SUPERVISION":
       return { labelDa: "Tilsyn med nyansat", Icon: Sprout };
+    case "MIN_STAFFING_2":
+      return { labelDa: "Minimum 2 på arbejde", Icon: Users };
+    case "SHIFT_TYPE_HOURS":
+      return { labelDa: "Vagttype og åbningstid", Icon: Clock };
   }
 }
 

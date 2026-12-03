@@ -267,6 +267,42 @@ export class NotificationStore {
     }
   }
 
+  markChatThreadReadLocally(threadId?: string): void {
+    if (this.activeUserId === null) {
+      return;
+    }
+    const targetLink = threadId ? `/chat?threadId=${threadId}` : null;
+    let markedCount = 0;
+    const updated = this.state.notifications.map((item) => {
+      if (item.is_read) {
+        return item;
+      }
+      const isChatCategory =
+        item.category === "DIRECT_CHAT" || item.category === "GROUP_CHAT";
+      if (!isChatCategory) {
+        return item;
+      }
+      if (
+        targetLink &&
+        item.link_path &&
+        item.link_path !== targetLink &&
+        item.link_path !== "/chat"
+      ) {
+        return item;
+      }
+      markedCount += 1;
+      return { ...item, is_read: true };
+    });
+
+    if (markedCount > 0) {
+      this.setState({
+        ...this.state,
+        notifications: updated,
+        unreadCount: Math.max(0, this.state.unreadCount - markedCount),
+      });
+    }
+  }
+
   pushToast(toast: Omit<ToastItem, "id">): string {
     const id = `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
     const entry: ToastItem = { ...toast, id };
@@ -369,11 +405,13 @@ export class NotificationStore {
 export interface NotificationContextValue {
   notifications: NotificationRead[];
   unreadCount: number;
+  unreadChatCount: number;
   isLoading: boolean;
   wsStatus: WebSocketConnectionStatus;
   toasts: ToastItem[];
   refreshNotifications: () => Promise<void>;
   markAsRead: (notificationId: string) => Promise<void>;
+  markChatThreadReadLocally: (threadId?: string) => void;
   pushToast: (toast: Omit<ToastItem, "id">) => void;
   dismissToast: (toastId: string) => void;
   subscribeWsEvent: (subscriber: WsEventSubscriber) => () => void;
@@ -453,23 +491,30 @@ export function NotificationProvider({ children }: { children: ReactNode }) {
     onPasswordChangeRequired: handleWsPasswordChangeRequired,
   });
 
-  const value = useMemo<NotificationContextValue>(
-    () => ({
+  const value = useMemo<NotificationContextValue>(() => {
+    const unreadChatCount = snapshot.notifications.filter(
+      (n) =>
+        !n.is_read &&
+        (n.category === "DIRECT_CHAT" || n.category === "GROUP_CHAT")
+    ).length;
+    return {
       notifications: snapshot.notifications,
       unreadCount: snapshot.unreadCount,
+      unreadChatCount,
       isLoading: snapshot.isLoading,
       wsStatus,
       toasts: snapshot.toasts,
       refreshNotifications: () => store.refreshNotifications(),
       markAsRead: (id) => store.markAsRead(id),
+      markChatThreadReadLocally: (threadId?: string) =>
+        store.markChatThreadReadLocally(threadId),
       pushToast: (toast) => {
         store.pushToast(toast);
       },
       dismissToast: (id) => store.dismissToast(id),
       subscribeWsEvent,
-    }),
-    [snapshot, wsStatus, store, subscribeWsEvent]
-  );
+    };
+  }, [snapshot, wsStatus, store, subscribeWsEvent]);
 
   return (
     <NotificationContext.Provider value={value}>

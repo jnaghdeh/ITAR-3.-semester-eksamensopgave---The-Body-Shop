@@ -448,6 +448,12 @@ class ChatService:
                     # STORE_GROUP
                     uow.chat.mark_thread_read(thread.id, caller.id)
 
+                # Synchronise unread notification bell count immediately (FR-026, T145)
+                uow.notifications.mark_chat_notifications_read(
+                    caller.id,
+                    thread_id=thread.id,
+                )
+
                 records = uow.chat.list_messages(thread.id)
                 return [_to_message_item(rec) for rec in records]
         except (ConflictError, ForbiddenError, NotFoundError, ValidationError):

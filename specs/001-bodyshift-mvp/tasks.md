@@ -495,6 +495,28 @@ description: "Actionable, dependency-ordered task list for BodyShift MVP impleme
 
 ---
 
+## Phase 23: Post-Verification User Findings & UX Refinements (`T141`–`T145`)
+
+**Purpose**: Address all 5 concrete functional, compliance, and UX findings discovered during hands-on browser walkthrough (`context/team/mistakes/Noter til vores system der skal rettes op på.md`).
+
+- [X] T141 [US-01] Add deactivated-employee lifecycle recovery (`POST /api/v1/employees/{employee_id}/reactivate` and `DELETE /api/v1/employees/{employee_id}` returning `EmployeeDeleteResponse`, permanently deleting unused mistake profiles or anonymising/releasing the email when historical records exist per `FR-003`), require at least one competency (`min_length=1`) on employee create/update (`FR-001`), and expose *Genaktivér* / *Slet / frigiv e-mail* actions in `backend/src/bodyshift/business/services/employee_service.py`, `backend/src/bodyshift/data/repositories/employee_repo.py`, `backend/src/bodyshift/presentation/api/routes/employees.py`, `backend/src/bodyshift/presentation/schemas/employees.py`, and `frontend/src/pages/MedarbejderePage.tsx` (removing `/employees/{employee_id}` DELETE and `/employees/{employee_id}/reactivate` from `DEFERRED_WAVE2_WAVE3_OPERATIONS` in `test_openapi_sync.py`)
+- [X] T142 [US-03] [US-09] Update `PlanningService` (`backend/src/bodyshift/business/services/planning_service.py`) so employee-submitted `UTILGAENGELIGHED` starts as `AFVENTER` (alongside `FERIEOENSKE`), immediately notifies all active `BUTIKSCHEF` users linking to `/fravaer`, and allows `POST /api/v1/unavailability/{record_id}/review` + `frontend/src/pages/FravaerskalenderPage.tsx` to approve/reject **both** *Ferieønsker* and *Utilgængelighed* (`FR-008`, `FR-017`)
+- [X] T143 [US-04] [US-05] Extend the rule engine (`backend/src/bodyshift/business/rules/competencies.py`, `labour_law.py`, `engine.py`, `backend/src/bodyshift/business/exceptions.py`, `backend/src/bodyshift/presentation/schemas/common.py`) with `MIN_STAFFING_2` (at least 2 assigned non-sick employees simultaneously on duty across open store hours, `FR-011.8`), `SHIFT_TYPE_HOURS` (*Åbnevagt* must cover opening within `+30m`; *Lukkevagt* must cover closing within `-30m`, `FR-011.9`), and specific violated Danish rule text directly in `ComplianceConflictError.detail` + `frontend/src/components/ComplianceWarningModal.tsx` / `frontend/src/pages/PlanlaeggerPage.tsx`
+- [X] T144 [US-02] [US-16] Tailor `frontend/src/pages/IndstillingerPage.tsx` and global theme styling (`frontend/src/index.css`) so *Butiksmedarbejder* users only see personal settings (notifications, fritidsro, Web Push, and a persisted **Lyst / Mørkt farvetema** toggle) while *Butikkens åbningstider og vagttyper* is visible strictly to `BUTIKSCHEF` (`FR-006`)
+- [X] T145 [US-16] Add unread chat message indicators (bold label + red unread-count pill badge on *Vagt- og teamchat* in `frontend/src/components/AppShell.tsx`), automatically mark `DIRECT_CHAT` / `GROUP_CHAT` notifications as read when opening `/chat` or reading threads (`backend/src/bodyshift/business/services/chat_service.py`, `frontend/src/pages/VagtOgTeamChatPage.tsx`, `frontend/src/context/NotificationContext.tsx`) so the notification bell counter updates immediately, and add/update backend & frontend tests covering `T141`–`T145`
+
+---
+
+## Phase 24: Deterministic Auto-Scheduler (`FR-033`, `T146`–`T148`)
+
+**Purpose**: Provide *Butikschef* with a one-click **"Auto-udfyld kladde"** solver in *Vagtplanlægger* that builds/fills compliant draft shifts across open store days while respecting Danish holidays, min. 2 simultaneous staff, opening/closing keyholders, *Nyansat* supervision, approved absences, contract weekly hours, and all statutory labour-law rules.
+
+- [ ] T146 Implement deterministic draft auto-scheduler (`backend/src/bodyshift/business/services/auto_schedule_service.py`) generating/filling shifts on `KLADDE` schedules (open store hours via `danish_holidays.get_effective_store_hours`, min. 2 staff simultaneously, opening/closing *Åbne-/lukkeansvarlig* coverage, *Nyansat* + *Erfaren* overlap, `>= 30 min` breaks on `>= 6h` shifts, zero overlap with `GODKENDT`/`AFVENTER` unavailability or sickness, fair distribution toward `contract_weekly_hours`, and full verification through `evaluate_schedule_compliance`)
+- [ ] T147 Expose `POST /api/v1/schedules/{schedule_id}/auto-fill` (`BUTIKSCHEF` only, `ScheduleAutoFillRequest` & `ScheduleAutoFillResponse`) in `backend/src/bodyshift/presentation/api/routes/schedules.py`, `backend/src/bodyshift/presentation/schemas/schedules.py`, `backend/src/bodyshift/presentation/deps.py`, `backend/src/bodyshift/main.py`, and remove `("/schedules/{schedule_id}/auto-fill", "post")` from `DEFERRED_WAVE2_WAVE3_OPERATIONS` in `backend/tests/contract/test_openapi_sync.py`
+- [ ] T148 Wire **"Auto-udfyld kladde"** button and Danish summary/unresolved-issues report modal in `frontend/src/pages/PlanlaeggerPage.tsx`, `frontend/src/api/types.ts`, and `frontend/src/api/client.ts`, plus integration tests in `backend/tests/integration/test_auto_schedule.py` verifying valid draft generation, holiday skipping, keyholder/min-2 staffing, absence avoidance, and `403`/`409` guards
+
+---
+
 ## Dependencies & Execution Order
 
 ### Phase & Wave Dependencies

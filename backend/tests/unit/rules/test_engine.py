@@ -91,7 +91,7 @@ def test_kladde_vs_published_context_keyholder_severity_and_vareopfyldning_block
 
     candidate = _shift(erf.id, mon, (10, 0), (19, 0), break_minutes=30)
 
-    # Incremental KLADDE save -> day-level KEYHOLDER_COVERAGE is non-blocking WARNING
+    # Incremental KLADDE save -> day-level KEYHOLDER_COVERAGE & MIN_STAFFING_2 are WARNINGs
     kladde_warnings = evaluate_shift_assignment(
         candidate=candidate,
         existing_shifts=[],
@@ -99,11 +99,13 @@ def test_kladde_vs_published_context_keyholder_severity_and_vareopfyldning_block
         opening_hours=hours,
         context=CONTEXT_KLADDE_SHIFT_SAVE,
     )
-    assert len(kladde_warnings) == 2
-    assert all(w.rule_code == RULE_KEYHOLDER_COVERAGE for w in kladde_warnings)
+    kh_kladde = [w for w in kladde_warnings if w.rule_code == RULE_KEYHOLDER_COVERAGE]
+    min2_kladde = [w for w in kladde_warnings if w.rule_code == "MIN_STAFFING_2"]
+    assert len(kh_kladde) == 2
+    assert len(min2_kladde) == 1
     assert all(w.severity == "WARNING" for w in kladde_warnings)
 
-    # Published edit & swap approval -> day-level KEYHOLDER_COVERAGE is BLOCKING
+    # Published edit & swap approval -> day-level KEYHOLDER_COVERAGE & MIN_STAFFING_2 are BLOCKING
     for strict_ctx in (CONTEXT_PUBLISHED_SHIFT_EDIT, CONTEXT_SWAP_APPROVAL):
         strict_warnings = evaluate_shift_assignment(
             candidate=candidate,
@@ -112,7 +114,8 @@ def test_kladde_vs_published_context_keyholder_severity_and_vareopfyldning_block
             opening_hours=hours,
             context=strict_ctx,
         )
-        assert len(strict_warnings) == 2
+        assert len([w for w in strict_warnings if w.rule_code == RULE_KEYHOLDER_COVERAGE]) == 2
+        assert len([w for w in strict_warnings if w.rule_code == "MIN_STAFFING_2"]) == 1
         assert all(w.severity == "BLOCKING" for w in strict_warnings)
 
     # VAREOPFYLDNING by non-keyholder is ALWAYS BLOCKING, even in KLADDE!
@@ -215,10 +218,10 @@ def test_evaluate_schedule_compliance_clean_vs_violations_and_invalid_context() 
     hours = _default_opening_hours()
     mon = date(2026, 6, 15)
 
-    # 1. Clean 1-day schedule: Anna covers 10-19 (30m break), Sofie supervised 11-16 (0m break)
+    # 1. Clean 1-day schedule: Anna (10-19, 30m break) + Sofie supervised (10-19, 30m break)
     clean_shifts = [
         _shift(kh.id, mon, (10, 0), (19, 0), break_minutes=30),
-        _shift(ny.id, mon, (11, 0), (16, 0), break_minutes=0),
+        _shift(ny.id, mon, (10, 0), (19, 0), break_minutes=30),
     ]
     warnings, gaps = evaluate_schedule_compliance(
         start_date=mon,

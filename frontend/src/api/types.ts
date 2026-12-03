@@ -14,7 +14,9 @@ export type ComplianceRuleCode =
   | "MANDATORY_BREAK_6H"
   | "SHIFT_CONFLICT"
   | "KEYHOLDER_COVERAGE"
-  | "NYANSAT_SUPERVISION";
+  | "NYANSAT_SUPERVISION"
+  | "MIN_STAFFING_2"
+  | "SHIFT_TYPE_HOURS";
 
 export type ComplianceSeverity = "BLOCKING" | "WARNING";
 
@@ -89,6 +91,13 @@ export interface EmployeeCreateResponse {
 export interface PasswordResetResponse {
   employee_id: string;
   temporary_password: string;
+}
+
+export interface EmployeeDeleteResponse {
+  deleted_permanently: boolean;
+  email_released: boolean;
+  detail_da: string;
+  employee: EmployeeManagerDetail | null;
 }
 
 export type CurrentUser = EmployeeManagerDetail;

@@ -42,7 +42,7 @@ class CompetencyEnum(StrEnum):
 
 
 class RuleCodeEnum(StrEnum):
-    """Canonical rule identifiers from the 7-rule Danish compliance engine (FR-011)."""
+    """Canonical rule identifiers from the 9-rule Danish compliance engine (FR-011)."""
 
     REST_11H = "REST_11H"
     WEEKLY_DAY_OFF = "WEEKLY_DAY_OFF"
@@ -51,6 +51,8 @@ class RuleCodeEnum(StrEnum):
     SHIFT_CONFLICT = "SHIFT_CONFLICT"
     KEYHOLDER_COVERAGE = "KEYHOLDER_COVERAGE"
     NYANSAT_SUPERVISION = "NYANSAT_SUPERVISION"
+    MIN_STAFFING_2 = "MIN_STAFFING_2"
+    SHIFT_TYPE_HOURS = "SHIFT_TYPE_HOURS"
 
 
 class SeverityEnum(StrEnum):

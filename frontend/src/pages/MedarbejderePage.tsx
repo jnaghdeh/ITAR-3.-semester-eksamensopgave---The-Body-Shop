@@ -21,9 +21,11 @@ import {
   KeyRound,
   Pencil,
   RefreshCw,
+  RotateCcw,
   Search,
   ShieldCheck,
   Sprout,
+  Trash2,
   UserPlus,
   Users,
   X,
@@ -32,7 +34,9 @@ import {
   ApiError,
   createEmployee,
   deactivateEmployee,
+  deleteOrArchiveEmployee,
   fetchEmployees,
+  reactivateEmployee,
   resetEmployeePassword,
   updateEmployee,
 } from "../api/client";
@@ -209,6 +213,17 @@ export function MedarbejderePage() {
   const [deactivateError, setDeactivateError] = useState<string | null>(null);
   const [deactivateSubmitting, setDeactivateSubmitting] = useState(false);
 
+  const [deleteTarget, setDeleteTarget] =
+    useState<EmployeeManagerDetail | null>(null);
+  const [deleteError, setDeleteError] = useState<string | null>(null);
+  const [deleteSubmitting, setDeleteSubmitting] = useState(false);
+
+  const [reactivatingId, setReactivatingId] = useState<string | null>(null);
+  const [actionBanner, setActionBanner] = useState<{
+    kind: "success" | "error";
+    message: string;
+  } | null>(null);
+
   const loadStaff = useCallback(async (signal?: AbortSignal) => {
     setLoading(true);
     setLoadError(null);
@@ -241,7 +256,10 @@ export function MedarbejderePage() {
       if (event.key !== "Escape") {
         return;
       }
-      if (deactivateTarget && !deactivateSubmitting) {
+      if (deleteTarget && !deleteSubmitting) {
+        setDeleteTarget(null);
+        setDeleteError(null);
+      } else if (deactivateTarget && !deactivateSubmitting) {
         setDeactivateTarget(null);
         setDeactivateError(null);
       } else if (resetTarget && !resetSubmitting) {
@@ -257,6 +275,8 @@ export function MedarbejderePage() {
   }, [
     deactivateSubmitting,
     deactivateTarget,
+    deleteSubmitting,
+    deleteTarget,
     formModalOpen,
     formSubmitting,
     resetSubmitting,
@@ -366,6 +386,10 @@ export function MedarbejderePage() {
       setFormError("Grundtimeløn skal være 0 DKK eller højere.");
       return;
     }
+    if (formState.competencies.length === 0) {
+      setFormError("Vælg mindst én kompetence for medarbejderen.");
+      return;
+    }
 
     setFormSubmitting(true);
     try {
@@ -468,6 +492,64 @@ export function MedarbejderePage() {
     }
   };
 
+  const handleReactivate = async (employee: EmployeeManagerDetail) => {
+    setReactivatingId(employee.id);
+    setActionBanner(null);
+    try {
+      const reactivated = await reactivateEmployee(employee.id);
+      setEmployees((prev) =>
+        prev.map((emp) => (emp.id === reactivated.id ? reactivated : emp))
+      );
+      setActionBanner({
+        kind: "success",
+        message: `${reactivated.full_name} er genaktiveret og kan nu logge ind og planlægges på vagter igen.`,
+      });
+    } catch (err) {
+      setActionBanner({
+        kind: "error",
+        message:
+          err instanceof ApiError
+            ? err.detail
+            : "Kunne ikke genaktivere medarbejderen. Prøv igen.",
+      });
+    } finally {
+      setReactivatingId(null);
+    }
+  };
+
+  const handleConfirmDeleteOrArchive = async () => {
+    if (!deleteTarget) {
+      return;
+    }
+    setDeleteSubmitting(true);
+    setDeleteError(null);
+    setActionBanner(null);
+    try {
+      const result = await deleteOrArchiveEmployee(deleteTarget.id);
+      if (result.deleted_permanently) {
+        setEmployees((prev) => prev.filter((emp) => emp.id !== deleteTarget.id));
+      } else if (result.employee) {
+        const archivedProfile = result.employee;
+        setEmployees((prev) =>
+          prev.map((emp) => (emp.id === archivedProfile.id ? archivedProfile : emp))
+        );
+      }
+      setActionBanner({
+        kind: "success",
+        message: result.detail_da,
+      });
+      setDeleteTarget(null);
+    } catch (err) {
+      setDeleteError(
+        err instanceof ApiError
+          ? err.detail
+          : "Kunne ikke slette eller frigive e-mailadressen. Prøv igen."
+      );
+    } finally {
+      setDeleteSubmitting(false);
+    }
+  };
+
   return (
     <div className="space-y-6">
       {/* Header */}
@@ -491,6 +573,36 @@ export function MedarbejderePage() {
           Opret medarbejder
         </button>
       </div>
+
+      {/* Action feedback banner (reactivate / delete / email release) */}
+      {actionBanner && (
+        <div
+          role={actionBanner.kind === "error" ? "alert" : "status"}
+          className={[
+            "flex items-start justify-between gap-3 rounded-2xl border p-4 text-sm",
+            actionBanner.kind === "success"
+              ? "border-emerald-200 bg-emerald-50 text-emerald-900"
+              : "border-red-200 bg-red-50 text-red-900",
+          ].join(" ")}
+        >
+          <div className="flex items-start gap-2.5">
+            {actionBanner.kind === "success" ? (
+              <CheckCircle2 className="mt-0.5 h-5 w-5 shrink-0 text-emerald-700" aria-hidden={true} />
+            ) : (
+              <AlertCircle className="mt-0.5 h-5 w-5 shrink-0 text-red-700" aria-hidden={true} />
+            )}
+            <p>{actionBanner.message}</p>
+          </div>
+          <button
+            type="button"
+            onClick={() => setActionBanner(null)}
+            aria-label="Luk besked"
+            className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-lg hover:bg-black/5"
+          >
+            <X className="h-4 w-4" aria-hidden={true} />
+          </button>
+        </div>
+      )}
 
       {/* One-time temporary password banner (FR-001) */}
       {tempPasswordBanner && (
@@ -738,7 +850,7 @@ export function MedarbejderePage() {
                     <Pencil className="h-3.5 w-3.5" aria-hidden={true} />
                     Redigér
                   </button>
-                  {emp.is_active && (
+                  {emp.is_active ? (
                     <>
                       <button
                         type="button"
@@ -761,6 +873,29 @@ export function MedarbejderePage() {
                       >
                         <Ban className="h-3.5 w-3.5" aria-hidden={true} />
                         Deaktivér profil
+                      </button>
+                    </>
+                  ) : (
+                    <>
+                      <button
+                        type="button"
+                        disabled={reactivatingId === emp.id}
+                        onClick={() => void handleReactivate(emp)}
+                        className="inline-flex min-h-[44px] flex-1 items-center justify-center gap-1.5 rounded-xl border border-emerald-300 bg-emerald-50 px-3 py-2 text-xs font-semibold text-emerald-900 hover:bg-emerald-100 disabled:opacity-60"
+                      >
+                        <RotateCcw className="h-3.5 w-3.5" aria-hidden={true} />
+                        {reactivatingId === emp.id ? "Genaktiverer…" : "Genaktivér"}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setDeleteTarget(emp);
+                          setDeleteError(null);
+                        }}
+                        className="inline-flex min-h-[44px] w-full items-center justify-center gap-1.5 rounded-xl border border-red-200 bg-red-50 px-3 py-2 text-xs font-semibold text-red-800 hover:bg-red-100"
+                      >
+                        <Trash2 className="h-3.5 w-3.5" aria-hidden={true} />
+                        Slet / frigiv e-mail
                       </button>
                     </>
                   )}
@@ -831,7 +966,7 @@ export function MedarbejderePage() {
                             <Pencil className="h-3.5 w-3.5" aria-hidden={true} />
                             Redigér
                           </button>
-                          {emp.is_active && (
+                          {emp.is_active ? (
                             <>
                               <button
                                 type="button"
@@ -857,6 +992,31 @@ export function MedarbejderePage() {
                               >
                                 <Ban className="h-3.5 w-3.5" aria-hidden={true} />
                                 Deaktivér profil
+                              </button>
+                            </>
+                          ) : (
+                            <>
+                              <button
+                                type="button"
+                                disabled={reactivatingId === emp.id}
+                                onClick={() => void handleReactivate(emp)}
+                                className="inline-flex min-h-[40px] items-center gap-1.5 rounded-xl border border-emerald-300 bg-emerald-50 px-3 py-1.5 text-xs font-semibold text-emerald-900 transition hover:bg-emerald-100 disabled:opacity-60"
+                              >
+                                <RotateCcw className="h-3.5 w-3.5" aria-hidden={true} />
+                                {reactivatingId === emp.id
+                                  ? "Genaktiverer…"
+                                  : "Genaktivér"}
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setDeleteTarget(emp);
+                                  setDeleteError(null);
+                                }}
+                                className="inline-flex min-h-[40px] items-center gap-1.5 rounded-xl border border-red-200 bg-red-50 px-3 py-1.5 text-xs font-semibold text-red-800 transition hover:bg-red-100"
+                              >
+                                <Trash2 className="h-3.5 w-3.5" aria-hidden={true} />
+                                Slet / frigiv e-mail
                               </button>
                             </>
                           )}
@@ -1052,7 +1212,10 @@ export function MedarbejderePage() {
 
               <fieldset className="rounded-xl border border-stone-200 p-3.5">
                 <legend className="px-1 text-sm font-semibold text-stone-900">
-                  Kompetencer
+                  Kompetencer{" "}
+                  <span className="font-normal text-stone-500">
+                    (mindst én påkrævet)
+                  </span>
                 </legend>
                 <div className="mt-2 space-y-2.5">
                   {COMPETENCY_OPTIONS.map((option) => {
@@ -1277,6 +1440,94 @@ export function MedarbejderePage() {
                 className="min-h-[44px] rounded-xl bg-red-700 px-4 py-2 text-sm font-semibold text-white hover:bg-red-800 disabled:opacity-60"
               >
                 {deactivateSubmitting ? "Deaktiverer…" : "Deaktivér profil"}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Confirm Delete / Release Email Modal (FR-003) */}
+      {deleteTarget && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="delete-employee-modal-title"
+          className="fixed inset-0 z-50 flex items-center justify-center p-4"
+        >
+          <div
+            className="fixed inset-0 bg-stone-950/50"
+            onClick={() => {
+              if (!deleteSubmitting) {
+                setDeleteTarget(null);
+                setDeleteError(null);
+              }
+            }}
+          />
+          <div className="origin-modal relative w-full max-w-md rounded-2xl bg-white p-6 shadow-2xl">
+            <div className="flex items-start gap-3">
+              <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-red-100 text-red-800">
+                <Trash2 className="h-5 w-5" aria-hidden={true} />
+              </div>
+              <div>
+                <h3
+                  id="delete-employee-modal-title"
+                  className="text-base font-semibold text-stone-900"
+                >
+                  Slet profil eller frigiv e-mail for {deleteTarget.full_name}?
+                </h3>
+                <p className="mt-1 text-sm text-stone-600">
+                  Handlingen frigiver{" "}
+                  <span className="font-semibold text-stone-900">
+                    {deleteTarget.email}
+                  </span>{" "}
+                  til genbrug med det samme:
+                </p>
+                <ul className="mt-2 list-disc space-y-1 pl-5 text-xs text-stone-600">
+                  <li>
+                    Hvis profilen ikke har nogen historik (vagter, timer eller
+                    beskeder), slettes den permanent fra listen.
+                  </li>
+                  <li>
+                    Hvis profilen har historiske data, bevares historikken til
+                    løn- og arbejdstidsdokumentation, mens e-mailadressen
+                    frigives til genbrug.
+                  </li>
+                </ul>
+              </div>
+            </div>
+
+            {deleteError && (
+              <div
+                role="alert"
+                className="mt-4 flex items-start gap-2 rounded-xl border border-red-200 bg-red-50 px-3.5 py-3 text-sm text-red-900"
+              >
+                <AlertCircle
+                  className="mt-0.5 h-4 w-4 shrink-0"
+                  aria-hidden={true}
+                />
+                <span>{deleteError}</span>
+              </div>
+            )}
+
+            <div className="mt-5 flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
+              <button
+                type="button"
+                disabled={deleteSubmitting}
+                onClick={() => {
+                  setDeleteTarget(null);
+                  setDeleteError(null);
+                }}
+                className="min-h-[44px] rounded-xl border border-stone-300 bg-white px-4 py-2 text-sm font-medium text-stone-700 hover:bg-stone-50"
+              >
+                Annullér
+              </button>
+              <button
+                type="button"
+                disabled={deleteSubmitting}
+                onClick={() => void handleConfirmDeleteOrArchive()}
+                className="min-h-[44px] rounded-xl bg-red-700 px-4 py-2 text-sm font-semibold text-white hover:bg-red-800 disabled:opacity-60"
+              >
+                {deleteSubmitting ? "Behandler…" : "Slet / frigiv e-mail"}
               </button>
             </div>
           </div>

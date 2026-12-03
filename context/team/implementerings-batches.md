@@ -1,6 +1,6 @@
 # Implementeringsrækkefølge (Batches til `/speckit-implement`)
 
-Denne liste indeholder samtlige **140 tasks (`T001`–`T140`)** fra `specs/001-bodyshift-mvp/tasks.md` opdelt i **26 sammenhængende batches** i den præcise rækkefølge, de skal køres med `/speckit-implement`.
+Denne liste indeholder samtlige **148 tasks (`T001`–`T148`)** fra `specs/001-bodyshift-mvp/tasks.md` opdelt i **28 sammenhængende batches** i den præcise rækkefølge, de skal køres med `/speckit-implement`.
 
 Kør én batch ad gangen, gennemse diff'et, kør de relevante tests, og commit før næste batch startes.
 
@@ -86,7 +86,16 @@ Eks. `speckit-implement T039-T046 - Kør relevante tests til sidst og giv mig en
 
 ## Del 6: Wave 3 & Afslutning — Vagttjeklister, dokumentation & eksamen (Could Have)
 
-- [ ] **Batch 25 — `/speckit-implement T128-T133`**
+- [X] **Batch 25 — `/speckit-implement T128-T133`**
   - *Phase 21 (`US-17`):* Chef-redigering af tjeklisteskabeloner, vagttjeklister med afkrydsning og overleveringsnoter mellem vagter + tests.
-- [ ] **Batch 26 — `/speckit-implement T136-T140`**
+- [X] **Batch 26 — `/speckit-implement T136-T140`**
   - *Phase 22 (Polish & eksamensleverancer):* `README.md`, `CONTRIBUTE.md`, dansk UI/WCAG/performance-audit, fuld `quickstart.md` E2E-validering (inkl. genkørsel af `T134`–`T135`), opdatering af `docs/prompt-log.md` og afsluttende `/speckit-converge`-rapport (`docs/converge-report.md`).
+
+---
+
+## Del 7: Brugerfund & Auto-planlægger (Efterprøvning & Udvidelse)
+
+- [ ] **Batch 27 — `/speckit-implement T141-T145`**
+  - *Phase 23 (Alle 5 fund):* Genaktivér/slet/frigiv e-mail på deaktiverede medarbejdere + påkrævet kompetence, chef-notifikation & godkendelse af al utilgængelighed, regel om min. 2 på vagt + vagttype-tidsvindue + konkret regelårsag i fejltekster, personlige medarbejder-indstillinger inkl. Lyst/Mørkt tema, samt chat ulæst-badge og synk af notifikationsklokken + tests.
+- [ ] **Batch 28 — `/speckit-implement T146-T148`**
+  - *Phase 24 (`FR-033` Auto-planlægger):* Deterministisk auto-udfyldning af lovlig vagtplankladde (*"Auto-udfyld kladde"*-knap i *Vagtplanlægger*, `POST /api/v1/schedules/{schedule_id}/auto-fill` og integrationstests).

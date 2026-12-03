@@ -26,6 +26,7 @@ from bodyshift.presentation.schemas.employees import (
     EmployeeColleagueSummary,
     EmployeeCreateRequest,
     EmployeeCreateResponse,
+    EmployeeDeleteResponse,
     EmployeeManagerDetail,
     EmployeeUpdateRequest,
     PasswordResetResponse,
@@ -157,6 +158,38 @@ def update_employee(
     return _to_manager_dto(updated)
 
 
+@router.delete(
+    "/{employee_id}",
+    response_model=EmployeeDeleteResponse,
+    summary=(
+        "Permanently delete an unused deactivated employee, or archive/release its email "
+        "when history exists (Butikschef only, FR-003)"
+    ),
+    responses={
+        401: {"model": ErrorResponse, "description": "Unauthorized"},
+        403: {"model": ErrorResponse, "description": "Forbidden (requires Butikschef)"},
+        404: {"model": ErrorResponse, "description": "Employee not found"},
+        409: {
+            "model": ErrorResponse,
+            "description": "Employee must be deactivated first or is the sole active Butikschef",
+        },
+        422: {"model": ErrorResponse, "description": "Validation error"},
+    },
+)
+def delete_employee(
+    employee_id: UUID,
+    _manager: AuthenticatedUser = Depends(require_manager),
+    service: EmployeeService = Depends(get_employee_service),
+) -> EmployeeDeleteResponse:
+    result = service.delete_or_archive_employee(employee_id)
+    return EmployeeDeleteResponse(
+        deleted_permanently=result.deleted_permanently,
+        email_released=result.email_released,
+        detail_da=result.detail_da,
+        employee=_to_manager_dto(result.employee) if result.employee is not None else None,
+    )
+
+
 @router.post(
     "/{employee_id}/deactivate",
     response_model=EmployeeManagerDetail,
@@ -182,6 +215,30 @@ def deactivate_employee(
 ) -> EmployeeManagerDetail:
     deactivated = service.deactivate_employee(employee_id)
     return _to_manager_dto(deactivated)
+
+
+@router.post(
+    "/{employee_id}/reactivate",
+    response_model=EmployeeManagerDetail,
+    summary="Reactivate a deactivated employee profile (Butikschef only, FR-003)",
+    responses={
+        401: {"model": ErrorResponse, "description": "Unauthorized"},
+        403: {"model": ErrorResponse, "description": "Forbidden (requires Butikschef)"},
+        404: {"model": ErrorResponse, "description": "Employee not found"},
+        409: {
+            "model": ErrorResponse,
+            "description": "Profile is already active or its email has been reused",
+        },
+        422: {"model": ErrorResponse, "description": "Validation error"},
+    },
+)
+def reactivate_employee(
+    employee_id: UUID,
+    _manager: AuthenticatedUser = Depends(require_manager),
+    service: EmployeeService = Depends(get_employee_service),
+) -> EmployeeManagerDetail:
+    reactivated = service.reactivate_employee(employee_id)
+    return _to_manager_dto(reactivated)
 
 
 @router.post(

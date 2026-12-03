@@ -64,6 +64,43 @@ class ConflictError(BodyShiftError):
     default_detail = "Handlingen kunne ikke gennemføres på grund af en konflikt."
 
 
+def _format_compliance_detail(warnings: Sequence[Any]) -> str | None:
+    """Build a concrete Danish summary listing the violated compliance rule(s)."""
+    blocking_msgs: list[str] = []
+    all_msgs: list[str] = []
+    for item in warnings:
+        msg = (
+            item.get("message_da")
+            if isinstance(item, dict)
+            else getattr(item, "message_da", None)
+        )
+        if not isinstance(msg, str) or not msg.strip():
+            continue
+        cleaned = msg.strip()
+        all_msgs.append(cleaned)
+        severity = (
+            item.get("severity")
+            if isinstance(item, dict)
+            else getattr(item, "severity", None)
+        )
+        if severity == "BLOCKING":
+            blocking_msgs.append(cleaned)
+
+    chosen = blocking_msgs or all_msgs
+    if not chosen:
+        return None
+    if len(chosen) == 1:
+        return f"Blokeret pga. regelbrud: {chosen[0]}"
+    if len(chosen) <= 3:
+        joined = " | ".join(chosen)
+        return f"Blokeret pga. {len(chosen)} regelbrud: {joined}"
+    head = " | ".join(chosen[:2])
+    return (
+        f"Blokeret pga. {len(chosen)} regelbrud: {head} "
+        f"(+{len(chosen) - 2} flere – se detaljer)."
+    )
+
+
 class ComplianceViolationError(ConflictError):
     """Raised when one or more Danish labour-law or competency rules block an action (409)."""
 
@@ -78,7 +115,8 @@ class ComplianceViolationError(ConflictError):
         code: str | None = None,
     ) -> None:
         self.warnings = list(warnings)
-        super().__init__(detail=detail, code=code)
+        resolved_detail = detail or _format_compliance_detail(self.warnings)
+        super().__init__(detail=resolved_detail, code=code)
 
 
 class VacationShiftConflictError(ConflictError):

@@ -429,6 +429,131 @@ class EmployeeRepository:
 
         return run_db_operation(_exec)
 
+    def reactivate_employee(self, employee_id: UUID) -> EmployeeRecord | None:
+        """Reactivate a previously deactivated employee profile."""
+
+        def _exec() -> EmployeeRecord | None:
+            with self._conn.cursor() as cur:
+                cur.execute(
+                    """
+                    UPDATE employees
+                    SET is_active = TRUE,
+                        deactivated_at = NULL,
+                        updated_at = NOW()
+                    WHERE id = %s
+                    RETURNING id
+                    """,
+                    (employee_id,),
+                )
+                if cur.fetchone() is None:
+                    return None
+            return self.get_by_id(employee_id)
+
+        return run_db_operation(_exec)
+
+    def has_historical_references(self, employee_id: UUID) -> bool:
+        """Return True if any RESTRICT-constrained historical table references `employee_id`."""
+
+        def _exec() -> bool:
+            with self._conn.cursor() as cur:
+                cur.execute(
+                    """
+                    SELECT (
+                        EXISTS (SELECT 1 FROM shifts WHERE employee_id = %s)
+                        OR EXISTS (
+                            SELECT 1 FROM time_entries
+                            WHERE employee_id = %s OR approved_by = %s
+                        )
+                        OR EXISTS (
+                            SELECT 1 FROM time_entry_audit_logs WHERE actor_id = %s
+                        )
+                        OR EXISTS (
+                            SELECT 1 FROM compliance_overrides WHERE manager_id = %s
+                        )
+                        OR EXISTS (
+                            SELECT 1 FROM shift_change_confirmations WHERE employee_id = %s
+                        )
+                        OR EXISTS (
+                            SELECT 1 FROM swap_requests
+                            WHERE requester_id = %s
+                               OR target_employee_id = %s
+                               OR reviewed_by = %s
+                        )
+                        OR EXISTS (
+                            SELECT 1 FROM sick_reports
+                            WHERE employee_id = %s
+                               OR reviewed_by = %s
+                               OR released_by = %s
+                        )
+                        OR EXISTS (SELECT 1 FROM chat_messages WHERE sender_id = %s)
+                        OR EXISTS (SELECT 1 FROM announcements WHERE author_id = %s)
+                        OR EXISTS (
+                            SELECT 1 FROM announcement_read_receipts WHERE employee_id = %s
+                        )
+                        OR EXISTS (
+                            SELECT 1 FROM checklist_completions WHERE completed_by = %s
+                        )
+                        OR EXISTS (SELECT 1 FROM handover_notes WHERE author_id = %s)
+                        OR EXISTS (SELECT 1 FROM planning_periods WHERE created_by = %s)
+                        OR EXISTS (
+                            SELECT 1 FROM unavailability_records
+                            WHERE employee_id = %s
+                               OR recorded_by = %s
+                               OR reviewed_by = %s
+                        )
+                        OR EXISTS (SELECT 1 FROM schedules WHERE published_by = %s)
+                        OR EXISTS (SELECT 1 FROM shift_templates WHERE created_by = %s)
+                        OR EXISTS (SELECT 1 FROM payroll_exports WHERE exported_by = %s)
+                    ) AS has_refs
+                    """,
+                    (employee_id,) * 24,
+                )
+                row = cur.fetchone()
+                return bool(row["has_refs"]) if row is not None else False
+
+        return run_db_operation(_exec)
+
+    def delete_employee(self, employee_id: UUID) -> bool:
+        """Permanently delete an unused employee record with zero historical references."""
+
+        def _exec() -> bool:
+            with self._conn.cursor() as cur:
+                cur.execute(
+                    "DELETE FROM employees WHERE id = %s RETURNING id",
+                    (employee_id,),
+                )
+                return cur.fetchone() is not None
+
+        return run_db_operation(_exec)
+
+    def archive_and_release_email(
+        self,
+        employee_id: UUID,
+        archived_email: str,
+    ) -> EmployeeRecord | None:
+        """Replace a deactivated employee's email with an archived placeholder to free reuse."""
+
+        def _exec() -> EmployeeRecord | None:
+            with self._conn.cursor() as cur:
+                cur.execute(
+                    """
+                    UPDATE employees
+                    SET email = %s,
+                        is_active = FALSE,
+                        deactivated_at = COALESCE(deactivated_at, NOW()),
+                        calendar_token = NULL,
+                        updated_at = NOW()
+                    WHERE id = %s
+                    RETURNING id
+                    """,
+                    (archived_email, employee_id),
+                )
+                if cur.fetchone() is None:
+                    return None
+            return self.get_by_id(employee_id)
+
+        return run_db_operation(_exec)
+
     def get_by_calendar_token(self, calendar_token: str) -> EmployeeRecord | None:
         """Look up an active employee by their private `.ics` calendar token."""
         token = calendar_token.strip()

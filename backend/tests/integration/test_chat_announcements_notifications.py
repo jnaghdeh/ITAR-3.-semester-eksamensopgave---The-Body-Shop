@@ -124,9 +124,9 @@ def _create_published_day_with_shifts(
                 shift_type_id=st_ids["MELLEMVAGT"],
                 employee_id=mid_id,
                 local_date=day,
-                starts_at=datetime.combine(day, time(12, 0), tzinfo=CPH_TZ).astimezone(UTC),
-                ends_at=datetime.combine(day, time(17, 0), tzinfo=CPH_TZ).astimezone(UTC),
-                break_minutes=0,
+                starts_at=datetime.combine(day, time(10, 0), tzinfo=CPH_TZ).astimezone(UTC),
+                ends_at=datetime.combine(day, time(19, 0), tzinfo=CPH_TZ).astimezone(UTC),
+                break_minutes=30,
                 notes="Mellemvagt",
             )
             result["mid_shift_id"] = mid_shift.id
@@ -948,17 +948,40 @@ async def test_us16_direct_chat_privacy_403_and_notifications_rest_endpoints(
         assert dm_reopen.status_code == 200
         assert dm_reopen.json()["id"] == dm_thread_id
 
-        # 3. Freja posts in 1-to-1 thread -> Jasmina reads it & receives DIRECT_CHAT notification
+        # 3. Freja posts in 1-to-1 thread -> Jasmina receives unread DIRECT_CHAT notification,
+        #    and reading thread messages auto-marks it read (FR-026, T145)
         send_dm = await employee_client.post(
             f"/api/v1/chat/threads/{dm_thread_id}/messages",
             json={"body": "Hej Jasmina, vil du dele frokostpause på torsdag?"},
         )
         assert send_dm.status_code == 201, send_dm.text
 
+        # Before opening the thread, Jasmina sees an unread DIRECT_CHAT notification
+        j_notifs_before = await jasmina_client.get("/api/v1/notifications")
+        assert j_notifs_before.status_code == 200, j_notifs_before.text
+        dm_notif = next(
+            (n for n in j_notifs_before.json()["items"] if n["category"] == "DIRECT_CHAT"),
+            None,
+        )
+        assert dm_notif is not None
+        assert "Freja Lindholm" in dm_notif["title_da"]
+        assert dm_notif["link_path"] == f"/chat?threadId={dm_thread_id}"
+        assert dm_notif["is_read"] is False
+
+        # Reading the thread marks the matching DIRECT_CHAT notification as read automatically
         j_msgs = await jasmina_client.get(f"/api/v1/chat/threads/{dm_thread_id}/messages")
         assert j_msgs.status_code == 200
         assert len(j_msgs.json()) == 1
         assert j_msgs.json()[0]["sender_name"] == "Freja Lindholm"
+
+        j_notifs_after = await jasmina_client.get("/api/v1/notifications")
+        assert j_notifs_after.status_code == 200
+        dm_notif_after = next(
+            (n for n in j_notifs_after.json()["items"] if n["id"] == dm_notif["id"]),
+            None,
+        )
+        assert dm_notif_after is not None
+        assert dm_notif_after["is_read"] is True
 
         # 4. Third party (Sofie) is strictly blocked (403) from reading or posting & hidden in list
         assert (
@@ -973,19 +996,7 @@ async def test_us16_direct_chat_privacy_403_and_notifications_rest_endpoints(
         sofie_threads = (await sofie_client.get("/api/v1/chat/threads")).json()
         assert all(t["id"] != dm_thread_id for t in sofie_threads)
 
-        # 5. Jasmina sees DIRECT_CHAT notification via GET /notifications & marks it read
-        j_notifs_resp = await jasmina_client.get("/api/v1/notifications")
-        assert j_notifs_resp.status_code == 200, j_notifs_resp.text
-        j_notifs = j_notifs_resp.json()
-        dm_notif = next(
-            (n for n in j_notifs["items"] if n["category"] == "DIRECT_CHAT"),
-            None,
-        )
-        assert dm_notif is not None
-        assert "Freja Lindholm" in dm_notif["title_da"]
-        assert dm_notif["link_path"] == f"/chat?threadId={dm_thread_id}"
-        assert dm_notif["is_read"] is False
-
+        # 5. Notification ownership & read endpoint checks
         # Sofie cannot mark Jasmina's notification as read -> 403 FORBIDDEN_OWNERSHIP
         forbidden_mark = await sofie_client.post(
             f"/api/v1/notifications/{dm_notif['id']}/read"

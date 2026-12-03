@@ -116,7 +116,8 @@ async def test_us10_smart_colleague_filtering_keyholder_rest11h_nyansat_and_1to1
 
     # Day 1:
     # - Anna (keyholder): 10:00-19:00 (sole opening+closing keyholder)
-    # - Maja (ERFAREN): 15:00-23:00 (ends 23:00 -> violates 11h rest for Day 2 09:30 shift!)
+    # - Freja (ERFAREN): 10:00-15:00 (2nd staff for opening half, non-keyholder)
+    # - Maja (keyholder): 15:00-23:00 (ends 23:00 -> violates 11h rest for Day 2 09:30 shift!)
     anna_day1 = (
         await manager_client.post(
             f"/api/v1/schedules/{sched_id}/shifts",
@@ -133,6 +134,18 @@ async def test_us10_smart_colleague_filtering_keyholder_rest11h_nyansat_and_1to1
         await manager_client.post(
             f"/api/v1/schedules/{sched_id}/shifts",
             json={
+                "shift_type_id": shift_types["MELLEMVAGT"],
+                "employee_id": str(freja_id),
+                "starts_at": _cph_iso(day1, 10, 0),
+                "ends_at": _cph_iso(day1, 15, 0),
+                "break_minutes": 0,
+            },
+        )
+    ).status_code == 201
+    assert (
+        await manager_client.post(
+            f"/api/v1/schedules/{sched_id}/shifts",
+            json={
                 "shift_type_id": shift_types["LUKKEVAGT"],
                 "employee_id": str(maja_id),
                 "starts_at": _cph_iso(day1, 15, 0),
@@ -143,9 +156,9 @@ async def test_us10_smart_colleague_filtering_keyholder_rest11h_nyansat_and_1to1
     ).status_code == 201
 
     # Day 2:
-    # - Jasmina (keyholder): 09:30-14:30 (covers opening keyholder + supervises)
-    # - Anna (keyholder): 14:00-19:00 (covers closing keyholder)
-    # - Freja (ERFAREN): 10:00-15:00 (floor shift)
+    # - Jasmina (keyholder): 09:30-19:00 (covers opening+closing keyholder + supervises)
+    # - Anna (keyholder): 14:00-19:00 (covers closing alongside Jasmina)
+    # - Freja (ERFAREN): 10:00-15:00 (floor shift alongside Jasmina)
     jasmina_day2 = (
         await manager_client.post(
             f"/api/v1/schedules/{sched_id}/shifts",
@@ -153,8 +166,8 @@ async def test_us10_smart_colleague_filtering_keyholder_rest11h_nyansat_and_1to1
                 "shift_type_id": shift_types["AABNEVAGT"],
                 "employee_id": str(jasmina_id),
                 "starts_at": _cph_iso(day2, 9, 30),
-                "ends_at": _cph_iso(day2, 14, 30),
-                "break_minutes": 0,
+                "ends_at": _cph_iso(day2, 19, 0),
+                "break_minutes": 30,
             },
         )
     ).json()
@@ -276,6 +289,18 @@ async def test_us10_smart_colleague_filtering_keyholder_rest11h_nyansat_and_1to1
             },
         )
     ).status_code == 201
+    assert (
+        await manager_client.post(
+            f"/api/v1/schedules/{sched3['id']}/shifts",
+            json={
+                "shift_type_id": shift_types["LUKKEVAGT"],
+                "employee_id": str(jasmina_id),
+                "starts_at": _cph_iso(day3, 10, 0),
+                "ends_at": _cph_iso(day3, 19, 0),
+                "break_minutes": 30,
+            },
+        )
+    ).status_code == 201
     maja_day3 = (
         await manager_client.post(
             f"/api/v1/schedules/{sched3['id']}/shifts",
@@ -345,7 +370,7 @@ async def test_us10_open_shift_claim_409_colleague_response_cancel_and_schedule_
     ).json()
     sched_id = sched["id"]
 
-    # Anna covers full day as keyholder (10-19); Freja works 11-16
+    # Anna covers full day as sole keyholder (10-19); Freja (ERFAREN) works 10-19 alongside her
     anna_shift = (
         await manager_client.post(
             f"/api/v1/schedules/{sched_id}/shifts",
@@ -364,9 +389,9 @@ async def test_us10_open_shift_claim_409_colleague_response_cancel_and_schedule_
             json={
                 "shift_type_id": shift_types["MELLEMVAGT"],
                 "employee_id": str(freja_id),
-                "starts_at": _cph_iso(day, 11, 0),
-                "ends_at": _cph_iso(day, 16, 0),
-                "break_minutes": 0,
+                "starts_at": _cph_iso(day, 10, 0),
+                "ends_at": _cph_iso(day, 19, 0),
+                "break_minutes": 30,
             },
         )
     ).json()
@@ -561,9 +586,9 @@ async def test_us10_distinct_auto_expiry_colleague_vs_manager(
             json={
                 "shift_type_id": shift_types["MELLEMVAGT"],
                 "employee_id": str(freja_id),
-                "starts_at": _cph_iso(far_day, 11, 0),
-                "ends_at": _cph_iso(far_day, 16, 0),
-                "break_minutes": 0,
+                "starts_at": _cph_iso(far_day, 10, 0),
+                "ends_at": _cph_iso(far_day, 19, 0),
+                "break_minutes": 30,
             },
         )
     ).json()
@@ -592,6 +617,8 @@ async def test_us10_distinct_auto_expiry_colleague_vs_manager(
     near_end = near_start + timedelta(hours=4)
     near_local_day = near_start.astimezone(CPH).date()
 
+    # Ensure keyholder & 2-person coverage on near_local_day
+    maja_id_near = _lookup_employee_id(db_schema, DEMO_EMAILS["maja"])
     with db_schema.uow_factory() as uow:
         near_sched = uow.schedules.create_schedule(
             name="US10 Expiry Near",
@@ -599,20 +626,20 @@ async def test_us10_distinct_auto_expiry_colleague_vs_manager(
             end_date=near_local_day,
             status="UDGIVET",
         )
-        # Ensure keyholder & no supervision issues by placing Anna on overlapping shift
-        uow.schedules.create_shift(
-            schedule_id=near_sched.id,
-            shift_type_id=UUID(shift_types["AABNEVAGT"]),
-            employee_id=anna_id,
-            local_date=near_local_day,
-            starts_at=datetime.combine(
-                near_local_day, datetime.min.time(), tzinfo=CPH
-            ).replace(hour=0, minute=0).astimezone(UTC),
-            ends_at=datetime.combine(
-                near_local_day, datetime.min.time(), tzinfo=CPH
-            ).replace(hour=23, minute=55).astimezone(UTC),
-            break_minutes=30,
-        )
+        for helper_emp in (anna_id, maja_id_near):
+            uow.schedules.create_shift(
+                schedule_id=near_sched.id,
+                shift_type_id=UUID(shift_types["AABNEVAGT"]),
+                employee_id=helper_emp,
+                local_date=near_local_day,
+                starts_at=datetime.combine(
+                    near_local_day, datetime.min.time(), tzinfo=CPH
+                ).replace(hour=0, minute=0).astimezone(UTC),
+                ends_at=datetime.combine(
+                    near_local_day, datetime.min.time(), tzinfo=CPH
+                ).replace(hour=23, minute=55).astimezone(UTC),
+                break_minutes=30,
+            )
         near_shift = uow.schedules.create_shift(
             schedule_id=near_sched.id,
             shift_type_id=UUID(shift_types["MELLEMVAGT"]),
@@ -759,9 +786,9 @@ async def test_us11_manager_approval_1to1_open_claim_competing_cancel_and_ics_to
             json={
                 "shift_type_id": shift_types["MELLEMVAGT"],
                 "employee_id": str(freja_id),
-                "starts_at": _cph_iso(day1, 11, 0),
-                "ends_at": _cph_iso(day1, 16, 0),
-                "break_minutes": 0,
+                "starts_at": _cph_iso(day1, 10, 0),
+                "ends_at": _cph_iso(day1, 19, 0),
+                "break_minutes": 30,
             },
         )
     ).json()
@@ -771,9 +798,9 @@ async def test_us11_manager_approval_1to1_open_claim_competing_cancel_and_ics_to
             json={
                 "shift_type_id": shift_types["MELLEMVAGT"],
                 "employee_id": str(maja_id),
-                "starts_at": _cph_iso(day2, 11, 0),
-                "ends_at": _cph_iso(day2, 16, 0),
-                "break_minutes": 0,
+                "starts_at": _cph_iso(day2, 10, 0),
+                "ends_at": _cph_iso(day2, 19, 0),
+                "break_minutes": 30,
             },
         )
     ).json()
@@ -1001,9 +1028,9 @@ async def test_us11_manager_reject_leaves_shift_intact_and_notifies_both(
             json={
                 "shift_type_id": shift_types["MELLEMVAGT"],
                 "employee_id": str(freja_id),
-                "starts_at": _cph_iso(day, 11, 0),
-                "ends_at": _cph_iso(day, 16, 0),
-                "break_minutes": 0,
+                "starts_at": _cph_iso(day, 10, 0),
+                "ends_at": _cph_iso(day, 19, 0),
+                "break_minutes": 30,
             },
         )
     ).json()
@@ -1094,7 +1121,8 @@ async def test_us11_manager_revalidation_blocks_interim_violation_and_logs_overr
     ).json()
     sched_id = sched["id"]
 
-    # Anna covers keyholder on both days; Freja works Day 2 09:30-14:30
+    # Anna + Jasmina cover keyholder & 2-person staffing on both days; Freja works Day 2 09:30-14:30
+    jasmina_id_reval = _lookup_employee_id(db_schema, DEMO_EMAILS["jasmina"])
     for d in (day1, day2):
         assert (
             await manager_client.post(
@@ -1102,6 +1130,18 @@ async def test_us11_manager_revalidation_blocks_interim_violation_and_logs_overr
                 json={
                     "shift_type_id": shift_types["AABNEVAGT"],
                     "employee_id": str(anna_id),
+                    "starts_at": _cph_iso(d, 10, 0),
+                    "ends_at": _cph_iso(d, 19, 0),
+                    "break_minutes": 30,
+                },
+            )
+        ).status_code == 201
+        assert (
+            await manager_client.post(
+                f"/api/v1/schedules/{sched_id}/shifts",
+                json={
+                    "shift_type_id": shift_types["LUKKEVAGT"],
+                    "employee_id": str(jasmina_id_reval),
                     "starts_at": _cph_iso(d, 10, 0),
                     "ends_at": _cph_iso(d, 19, 0),
                     "break_minutes": 30,
@@ -1481,8 +1521,8 @@ async def test_us12_manager_review_15min_grace_window_claim_lock_and_direct_regi
                 "shift_type_id": shift_types["MELLEMVAGT"],
                 "employee_id": str(freja_id),
                 "starts_at": _cph_iso(day, 10, 0),
-                "ends_at": _cph_iso(day, 15, 0),
-                "break_minutes": 0,
+                "ends_at": _cph_iso(day, 19, 0),
+                "break_minutes": 30,
             },
         )
     ).json()
@@ -1710,6 +1750,7 @@ async def test_us13_one_click_release_targeted_notifications_ineligible_block_an
 
     # prev_day:
     # - Anna (keyholder): 10:00-19:00
+    # - Freja (ERFAREN): 10:00-15:00 (2nd staff for opening half)
     # - Maja (keyholder): 15:00-23:30 -> violates 11h rest for `day` 10:00 shift (10h30m < 11h)
     assert (
         await manager_client.post(
@@ -1720,6 +1761,18 @@ async def test_us13_one_click_release_targeted_notifications_ineligible_block_an
                 "starts_at": _cph_iso(prev_day, 10, 0),
                 "ends_at": _cph_iso(prev_day, 19, 0),
                 "break_minutes": 30,
+            },
+        )
+    ).status_code == 201
+    assert (
+        await manager_client.post(
+            f"/api/v1/schedules/{sched_id}/shifts",
+            json={
+                "shift_type_id": shift_types["MELLEMVAGT"],
+                "employee_id": str(freja_id),
+                "starts_at": _cph_iso(prev_day, 10, 0),
+                "ends_at": _cph_iso(prev_day, 15, 0),
+                "break_minutes": 0,
             },
         )
     ).status_code == 201
@@ -1738,6 +1791,7 @@ async def test_us13_one_click_release_targeted_notifications_ineligible_block_an
 
     # day:
     # - Clara is the SOLE opening + closing keyholder (10:00-19:00).
+    # - Freja (ERFAREN, non-keyholder) works 10:00-19:00 so MIN_STAFFING_2 is met.
     # - Only Jasmina (free keyholder, compliant) is eligible!
     # - Maja (keyholder) violates REST_11H; Freja & Sofie lack AABNE_LUKKEANSVARLIG.
     clara_shift = (
@@ -1752,6 +1806,18 @@ async def test_us13_one_click_release_targeted_notifications_ineligible_block_an
             },
         )
     ).json()
+    assert (
+        await manager_client.post(
+            f"/api/v1/schedules/{sched_id}/shifts",
+            json={
+                "shift_type_id": shift_types["MELLEMVAGT"],
+                "employee_id": str(freja_id),
+                "starts_at": _cph_iso(day, 10, 0),
+                "ends_at": _cph_iso(day, 19, 0),
+                "break_minutes": 30,
+            },
+        )
+    ).status_code == 201
     assert (
         await manager_client.post(f"/api/v1/schedules/{sched_id}/publish")
     ).status_code == 200

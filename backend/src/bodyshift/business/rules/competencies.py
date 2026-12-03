@@ -34,6 +34,8 @@ from bodyshift.business.rules.labour_law import (
 
 RULE_KEYHOLDER_COVERAGE = "KEYHOLDER_COVERAGE"
 RULE_NYANSAT_SUPERVISION = "NYANSAT_SUPERVISION"
+RULE_MIN_STAFFING_2 = "MIN_STAFFING_2"
+RULE_SHIFT_TYPE_HOURS = "SHIFT_TYPE_HOURS"
 
 KEYHOLDER_COMPETENCY = "AABNE_LUKKEANSVARLIG"
 EXPERIENCED_COMPETENCY = "ERFAREN"
@@ -41,6 +43,8 @@ NEW_HIRE_COMPETENCY = "NYANSAT"
 SUPERVISOR_COMPETENCIES = frozenset({EXPERIENCED_COMPETENCY, KEYHOLDER_COMPETENCY})
 RESTOCKING_SHIFT_TYPE_CODE = "VAREOPFYLDNING"
 KEYHOLDER_WINDOW_MINUTES = 30
+MIN_STAFFING_COUNT = 2
+SHIFT_TYPE_WINDOW_MINUTES = 30
 
 
 def _to_utc(dt: datetime, tz: ZoneInfo) -> datetime:
@@ -311,3 +315,155 @@ def check_nyansat_supervision_for_date(
             )
 
     return warnings
+
+
+# ---------------------------------------------------------------------------
+# Rule 8: MIN_STAFFING_2 (FR-011.8)
+# ---------------------------------------------------------------------------
+
+
+def check_min_staffing_2_for_date(
+    *,
+    local_date: date,
+    shifts: Sequence[RuleShiftInput],
+    opening_hours: Sequence[StoreOpeningHour],
+    day_severity: str = "BLOCKING",
+    store_timezone: str = DEFAULT_STORE_TIMEZONE,
+) -> list[ComplianceWarningData]:
+    """Verify at least 2 distinct assigned non-sick employees are on duty across open hours."""
+    hours_by_weekday = {h.weekday: h for h in opening_hours}
+    effective = get_effective_store_hours(local_date, hours_by_weekday)
+    if effective is None:
+        return []
+
+    opens_at, closes_at = effective
+    tz = ZoneInfo(store_timezone)
+    open_start = datetime.combine(local_date, opens_at, tzinfo=tz).astimezone(UTC)
+    open_end = datetime.combine(local_date, closes_at, tzinfo=tz).astimezone(UTC)
+    if open_end <= open_start:
+        return []
+
+    active_spans: list[tuple[datetime, datetime, UUID]] = []
+    points: set[datetime] = {open_start, open_end}
+    for shift in shifts:
+        if shift.employee_id is None or shift.is_sick_reported:
+            continue
+        s_start = max(open_start, _to_utc(shift.starts_at, tz))
+        s_end = min(open_end, _to_utc(shift.ends_at, tz))
+        if s_end > s_start:
+            active_spans.append((s_start, s_end, shift.employee_id))
+            points.add(s_start)
+            points.add(s_end)
+
+    sorted_points = sorted(points)
+    understaffed: list[tuple[datetime, datetime]] = []
+    for seg_start, seg_end in zip(sorted_points, sorted_points[1:], strict=False):
+        if seg_end <= seg_start:
+            continue
+        staff_on_duty = {
+            emp_id
+            for s_start, s_end, emp_id in active_spans
+            if s_start <= seg_start and s_end >= seg_end
+        }
+        if len(staff_on_duty) < MIN_STAFFING_COUNT:
+            if understaffed and understaffed[-1][1] == seg_start:
+                understaffed[-1] = (understaffed[-1][0], seg_end)
+            else:
+                understaffed.append((seg_start, seg_end))
+
+    if not understaffed:
+        return []
+
+    date_str = _fmt_date_da(local_date)
+    return [
+        ComplianceWarningData(
+            rule_code=RULE_MIN_STAFFING_2,
+            severity=day_severity,
+            employee_id=None,
+            local_date=local_date,
+            message_da=(
+                f"Underbemanding d. {date_str} – der skal altid være mindst "
+                f"{MIN_STAFFING_COUNT} medarbejdere på arbejde samtidig i åbningstiden "
+                f"(underbemandet: {_format_gap_ranges(understaffed, tz)})."
+            ),
+            can_override=True,
+        )
+    ]
+
+
+# ---------------------------------------------------------------------------
+# Rule 9: SHIFT_TYPE_HOURS (FR-011.9)
+# ---------------------------------------------------------------------------
+
+
+def check_shift_type_hours(
+    *,
+    shift: RuleShiftInput,
+    opening_hours: Sequence[StoreOpeningHour],
+    store_timezone: str = DEFAULT_STORE_TIMEZONE,
+) -> list[ComplianceWarningData]:
+    """Ensure Åbnevagt covers store opening window and Lukkevagt covers closing window."""
+    if shift.is_sick_reported:
+        return []
+
+    code = (shift.shift_type_code or "").upper()
+    if code not in ("AABNEVAGT", "LUKKEVAGT"):
+        return []
+
+    tz = ZoneInfo(store_timezone)
+    local_day = resolve_shift_local_date(shift, tz)
+    hours_by_weekday = {h.weekday: h for h in opening_hours}
+    effective = get_effective_store_hours(local_day, hours_by_weekday)
+    if effective is None:
+        return []
+
+    opens_at, closes_at = effective
+    open_start = datetime.combine(local_day, opens_at, tzinfo=tz).astimezone(UTC)
+    open_end = datetime.combine(local_day, closes_at, tzinfo=tz).astimezone(UTC)
+    if open_end <= open_start:
+        return []
+
+    s_start = _to_utc(shift.starts_at, tz)
+    s_end = _to_utc(shift.ends_at, tz)
+    window_delta = timedelta(minutes=SHIFT_TYPE_WINDOW_MINUTES)
+    date_str = _fmt_date_da(local_day)
+
+    if code == "AABNEVAGT":
+        latest_start = open_start + window_delta
+        if s_start > latest_start or s_end <= open_start:
+            return [
+                ComplianceWarningData(
+                    rule_code=RULE_SHIFT_TYPE_HOURS,
+                    severity="BLOCKING",
+                    employee_id=shift.employee_id,
+                    local_date=local_day,
+                    message_da=(
+                        f"Åbnevagt d. {date_str} ({_fmt_hhmm(s_start, tz)}–{_fmt_hhmm(s_end, tz)}) "
+                        f"passer ikke til butikkens åbningstid kl. {_fmt_hhmm(open_start, tz)} – "
+                        f"en åbnevagt skal starte senest kl. {_fmt_hhmm(latest_start, tz)} og "
+                        f"dække åbningen."
+                    ),
+                    can_override=True,
+                )
+            ]
+    elif code == "LUKKEVAGT":
+        earliest_end = open_end - window_delta
+        if s_end < earliest_end or s_start >= open_end:
+            return [
+                ComplianceWarningData(
+                    rule_code=RULE_SHIFT_TYPE_HOURS,
+                    severity="BLOCKING",
+                    employee_id=shift.employee_id,
+                    local_date=local_day,
+                    message_da=(
+                        f"Lukkevagt d. {date_str} "
+                        f"({_fmt_hhmm(s_start, tz)}–{_fmt_hhmm(s_end, tz)}) "
+                        f"passer ikke til butikkens lukketid kl. {_fmt_hhmm(open_end, tz)} – "
+                        f"en lukkevagt skal slutte tidligst kl. {_fmt_hhmm(earliest_end, tz)} og "
+                        f"dække lukningen."
+                    ),
+                    can_override=True,
+                )
+            ]
+
+    return []

@@ -829,9 +829,10 @@ def check_shift_conflicts_for_shift(
         if not (rec_start < cand_end and rec_end > cand_start):
             continue
 
-        if rec.record_type == "UTILGAENGELIGHED" and rec.status == "REGISTRERET":
+        if rec.record_type == "UTILGAENGELIGHED" and rec.status in ("REGISTRERET", "GODKENDT"):
             rec_s = _format_da_time(rec.starts_at, tz)
             rec_e = _format_da_time(rec.ends_at, tz)
+            status_label = "godkendt" if rec.status == "GODKENDT" else "registreret"
             warnings.append(
                 ComplianceWarningData(
                     rule_code=RULE_SHIFT_CONFLICT,
@@ -839,8 +840,24 @@ def check_shift_conflicts_for_shift(
                     employee_id=emp_id,
                     local_date=cand_date,
                     message_da=(
-                        f"Konflikt med registreret utilgængelighed for {emp_name} "
+                        f"Konflikt med {status_label} utilgængelighed for {emp_name} "
                         f"d. {cand_date_str} ({rec_s}–{rec_e})."
+                    ),
+                    can_override=True,
+                )
+            )
+        elif rec.record_type == "UTILGAENGELIGHED" and rec.status == "AFVENTER":
+            rec_s = _format_da_time(rec.starts_at, tz)
+            rec_e = _format_da_time(rec.ends_at, tz)
+            warnings.append(
+                ComplianceWarningData(
+                    rule_code=RULE_SHIFT_CONFLICT,
+                    severity="WARNING",
+                    employee_id=emp_id,
+                    local_date=cand_date,
+                    message_da=(
+                        f"Bemærk: {emp_name} har en afventende utilgængelighed "
+                        f"({rec_s}–{rec_e}), der overlapper vagten d. {cand_date_str}."
                     ),
                     can_override=True,
                 )

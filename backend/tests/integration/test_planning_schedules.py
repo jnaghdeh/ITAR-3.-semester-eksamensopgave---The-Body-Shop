@@ -141,7 +141,7 @@ async def test_pre_deadline_unavailability_submission_edit_withdrawal_and_owners
     rec = create_unavail.json()
     assert rec["employee_id"] == str(freja_id)
     assert rec["recorded_by"] == str(freja_id)
-    assert rec["status"] == "REGISTRERET"
+    assert rec["status"] == "AFVENTER"
     assert rec["note"] == "CBS eksamen"
 
     # Freja submits a vacation wish -> status AFVENTER
@@ -557,7 +557,7 @@ async def test_us05_validate_endpoint_rbac_and_kladde_warning_vs_blocking_escala
     assert emp_val.json()["code"] == "FORBIDDEN_ROLE"
     assert (await manager_client.post(f"/api/v1/schedules/{uuid4()}/validate")).status_code == 404
 
-    # 1. Incremental KLADDE shift for Freja (non-keyholder) -> 201 with non-blocking WARNING
+    # 1. Incremental KLADDE shift for Freja (non-keyholder) -> 201 with non-blocking WARNINGs
     create_res = await manager_client.post(
         f"/api/v1/schedules/{schedule_id}/shifts",
         json={
@@ -570,11 +570,14 @@ async def test_us05_validate_endpoint_rbac_and_kladde_warning_vs_blocking_escala
     )
     assert create_res.status_code == 201
     shift = create_res.json()
-    assert len(shift["warnings"]) == 2
-    assert all(w["rule_code"] == "KEYHOLDER_COVERAGE" for w in shift["warnings"])
+    assert len(shift["warnings"]) == 3
+    assert {w["rule_code"] for w in shift["warnings"]} == {
+        "KEYHOLDER_COVERAGE",
+        "MIN_STAFFING_2",
+    }
     assert all(w["severity"] == "WARNING" for w in shift["warnings"])
 
-    # 2. Full schedule validation escalates missing keyholder to BLOCKING (is_valid=False)
+    # 2. Full schedule validation escalates missing keyholder & min staffing to BLOCKING
     val_fail = await manager_client.post(f"/api/v1/schedules/{schedule_id}/validate")
     assert val_fail.status_code == 200
     report_fail = val_fail.json()
@@ -586,12 +589,16 @@ async def test_us05_validate_endpoint_rbac_and_kladde_warning_vs_blocking_escala
         if w["rule_code"] == "KEYHOLDER_COVERAGE" and w["severity"] == "BLOCKING"
     ]
     assert len(kh_blocks) == 2
+    assert any(
+        w["rule_code"] == "MIN_STAFFING_2" and w["severity"] == "BLOCKING"
+        for w in report_fail["warnings"]
+    )
     assert [g["gap_type"] for g in report_fail["coverage_gaps"]] == [
         "MISSING_KEYHOLDER",
         "MISSING_KEYHOLDER",
     ]
 
-    # 3. Assign keyholder (Anna) -> shift saves cleanly & /validate returns is_valid=True
+    # 3. Assign keyholder (Anna) + 2nd colleague (Freja) -> /validate returns is_valid=True
     patch_res = await manager_client.patch(
         f"/api/v1/shifts/{shift['id']}",
         json={
@@ -603,7 +610,20 @@ async def test_us05_validate_endpoint_rbac_and_kladde_warning_vs_blocking_escala
         },
     )
     assert patch_res.status_code == 200
-    assert patch_res.json()["warnings"] == []
+    assert all(w["rule_code"] == "MIN_STAFFING_2" for w in patch_res.json()["warnings"])
+
+    second_shift = await manager_client.post(
+        f"/api/v1/schedules/{schedule_id}/shifts",
+        json={
+            "shift_type_id": shift_types["LUKKEVAGT"],
+            "employee_id": str(freja_id),
+            "starts_at": "2027-08-02T10:00:00+02:00",
+            "ends_at": "2027-08-02T19:00:00+02:00",
+            "break_minutes": 30,
+        },
+    )
+    assert second_shift.status_code == 201
+    assert second_shift.json()["warnings"] == []
 
     val_ok = await manager_client.post(f"/api/v1/schedules/{schedule_id}/validate")
     assert val_ok.status_code == 200
@@ -994,7 +1014,7 @@ async def test_us06_publish_blocks_unresolved_rules_and_override_publishes_ssot(
         assert period_after is not None and period_after.status == "PUBLISHED"
 
         overrides = uow.schedules.list_overrides_for_schedule(schedule_id)
-        assert len(overrides) == 2  # opening & closing KEYHOLDER_COVERAGE
+        assert len(overrides) == 3  # opening/closing KEYHOLDER_COVERAGE + MIN_STAFFING_2
         assert all(o.context_type == "SCHEDULE_PUBLISH" for o in overrides)
         assert all(o.justification == override_reason for o in overrides)
         assert all(o.manager_id == anna_id for o in overrides)
@@ -1040,7 +1060,8 @@ def test_us06_clean_publish_ws_broadcast_and_post_publish_edit_delete_swaps_tomb
     ).json()
     schedule_id = UUID(sched["id"])
 
-    # Clean coverage: Anna (keyholder) 10-19 + Freja 11-16
+    # Clean coverage: Anna (sole keyholder) 10-19 + Sofie 10-19 + Freja 11-16
+    sofie_id = _lookup_employee_id(db_schema, DEMO_EMAILS["sofie"])
     anna_shift = sync_client.post(
         f"/api/v1/schedules/{schedule_id}/shifts",
         cookies=mgr_cookies,
@@ -1054,6 +1075,19 @@ def test_us06_clean_publish_ws_broadcast_and_post_publish_edit_delete_swaps_tomb
     )
     assert anna_shift.status_code == 201
     anna_shift_id = UUID(anna_shift.json()["id"])
+
+    sofie_shift = sync_client.post(
+        f"/api/v1/schedules/{schedule_id}/shifts",
+        cookies=mgr_cookies,
+        json={
+            "shift_type_id": shift_types["LUKKEVAGT"],
+            "employee_id": str(sofie_id),
+            "starts_at": _cph_iso(target_day, 10, 0),
+            "ends_at": _cph_iso(target_day, 19, 0),
+            "break_minutes": 30,
+        },
+    )
+    assert sofie_shift.status_code == 201
 
     freja_shift = sync_client.post(
         f"/api/v1/schedules/{schedule_id}/shifts",
@@ -1193,13 +1227,26 @@ async def test_us06_short_notice_and_override_confirmations_accept_and_decline_o
     ).json()
     near_schedule_id = near_sched["id"]
 
-    # Anna covers keyholder 10:00-19:00; Freja has 11:00-16:00
+    # Anna (keyholder) 10:00-19:00 + Maja 10:00-19:00; Freja has 11:00-16:00
+    maja_id = _lookup_employee_id(db_schema, DEMO_EMAILS["maja"])
     assert (
         await manager_client.post(
             f"/api/v1/schedules/{near_schedule_id}/shifts",
             json={
                 "shift_type_id": shift_types["AABNEVAGT"],
                 "employee_id": str(anna_id),
+                "starts_at": _cph_iso(near_day, 10, 0),
+                "ends_at": _cph_iso(near_day, 19, 0),
+                "break_minutes": 30,
+            },
+        )
+    ).status_code == 201
+    assert (
+        await manager_client.post(
+            f"/api/v1/schedules/{near_schedule_id}/shifts",
+            json={
+                "shift_type_id": shift_types["LUKKEVAGT"],
+                "employee_id": str(maja_id),
                 "starts_at": _cph_iso(near_day, 10, 0),
                 "ends_at": _cph_iso(near_day, 19, 0),
                 "break_minutes": 30,
@@ -1328,6 +1375,18 @@ async def test_us06_short_notice_and_override_confirmations_accept_and_decline_o
             json={
                 "shift_type_id": shift_types["AABNEVAGT"],
                 "employee_id": str(anna_id),
+                "starts_at": _cph_iso(far_day, 10, 0),
+                "ends_at": _cph_iso(far_day, 19, 0),
+                "break_minutes": 30,
+            },
+        )
+    ).status_code == 201
+    assert (
+        await manager_client.post(
+            f"/api/v1/schedules/{far_schedule_id}/shifts",
+            json={
+                "shift_type_id": shift_types["LUKKEVAGT"],
+                "employee_id": str(maja_id),
                 "starts_at": _cph_iso(far_day, 10, 0),
                 "ends_at": _cph_iso(far_day, 19, 0),
                 "break_minutes": 30,
@@ -1476,8 +1535,8 @@ async def test_us07_my_shifts_coworkers_and_gdpr_safe_team_overview(
             json={
                 "shift_type_id": shift_types["MELLEMVAGT"],
                 "employee_id": str(jasmina_id),
-                "starts_at": _cph_iso(pub_day, 12, 0),
-                "ends_at": _cph_iso(pub_day, 18, 0),
+                "starts_at": _cph_iso(pub_day, 10, 0),
+                "ends_at": _cph_iso(pub_day, 19, 0),
                 "break_minutes": 30,
             },
         )
@@ -1578,12 +1637,25 @@ async def test_us07_ics_feed_sequence_tombstones_token_rotation_and_deactivation
             },
         )
     ).json()
+    maja_id_ics = _lookup_employee_id(db_schema, DEMO_EMAILS["maja"])
     assert (
         await manager_client.post(
             f"/api/v1/schedules/{sched['id']}/shifts",
             json={
                 "shift_type_id": shift_types["AABNEVAGT"],
                 "employee_id": str(anna_id),
+                "starts_at": _cph_iso(day, 10, 0),
+                "ends_at": _cph_iso(day, 19, 0),
+                "break_minutes": 30,
+            },
+        )
+    ).status_code == 201
+    assert (
+        await manager_client.post(
+            f"/api/v1/schedules/{sched['id']}/shifts",
+            json={
+                "shift_type_id": shift_types["LUKKEVAGT"],
+                "employee_id": str(maja_id_ics),
                 "starts_at": _cph_iso(day, 10, 0),
                 "ends_at": _cph_iso(day, 19, 0),
                 "break_minutes": 30,

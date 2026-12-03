@@ -1066,13 +1066,7 @@ class SwapService:
                 )
                 blocking = [w for w in warnings if w.severity == "BLOCKING"]
                 if blocking:
-                    raise ComplianceViolationError(
-                        blocking,
-                        detail=(
-                            "Vagtbyttet kan ikke oprettes, fordi en eller flere "
-                            "arbejdstids- eller kompetenceregler overtrædes."
-                        ),
-                    )
+                    raise ComplianceViolationError(blocking)
 
                 effective_chat_msg_id = initiated_from_chat_message_id
                 if before_insert_hook is not None:
@@ -1266,13 +1260,7 @@ class SwapService:
                     )
                     blocking = [w for w in warnings if w.severity == "BLOCKING"]
                     if blocking:
-                        raise ComplianceViolationError(
-                            blocking,
-                            detail=(
-                                "Bytteanmodningen kan ikke længere accepteres, fordi "
-                                "vagtplanen har ændret sig og regler nu overtrædes."
-                            ),
-                        )
+                        raise ComplianceViolationError(blocking)
 
                     new_expires_at = (
                         min(source_shift.starts_at, counter_shift.starts_at)
@@ -1686,21 +1674,9 @@ class SwapService:
                     if blocking:
                         # Double-booking (`can_override=False`) is strictly non-overridable
                         if any(not w.can_override for w in blocking):
-                            raise ComplianceViolationError(
-                                blocking,
-                                detail=(
-                                    "Vagtbyttet kan ikke godkendes pga. uoverstigelig "
-                                    "regelkonflikt (fx dobbeltbooking)."
-                                ),
-                            )
+                            raise ComplianceViolationError(blocking)
                         if override is None or not override.override_confirmed:
-                            raise ComplianceViolationError(
-                                blocking,
-                                detail=(
-                                    "Vagtbyttet overtræder arbejdstids- eller kompetenceregler "
-                                    "og kræver en begrundet nød-override for at blive godkendt."
-                                ),
-                            )
+                            raise ComplianceViolationError(blocking)
                         cleaned_justification = override.justification.strip()
                         if len(cleaned_justification) < MIN_OVERRIDE_JUSTIFICATION_LENGTH:
                             raise ValidationError(

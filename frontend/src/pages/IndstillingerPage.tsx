@@ -18,10 +18,14 @@ import {
   BellOff,
   CheckCircle2,
   Clock,
+  Monitor,
+  Moon,
+  Palette,
   RefreshCw,
   Save,
   Smartphone,
   Store,
+  Sun,
 } from "lucide-react";
 import {
   ApiError,
@@ -40,6 +44,11 @@ import type {
 } from "../api/types";
 import { ChecklistTemplateEditor } from "../components/ChecklistTemplateEditor";
 import { useAuth } from "../context/AuthContext";
+import {
+  getStoredThemePreference,
+  setThemePreference,
+  type ThemePreference,
+} from "../utils/theme";
 
 const WEEKDAY_LABELS_DA = [
   "Mandag",
@@ -95,6 +104,11 @@ function isWebPushSupported(): boolean {
 export function IndstillingerPage() {
   const { isManager } = useAuth();
 
+  // Personal Theme Preference (T144, US-02 / US-16)
+  const [themePref, setThemePref] = useState<ThemePreference>(() =>
+    getStoredThemePreference()
+  );
+
   // Personal Notification & Quiet-Mode Preferences (US-16, T103)
   const [notifPrefs, setNotifPrefs] =
     useState<NotificationPreferencesRead | null>(null);
@@ -137,49 +151,63 @@ export function IndstillingerPage() {
     );
   };
 
-  const loadAll = useCallback(async (signal?: AbortSignal) => {
-    setLoading(true);
-    setPrefsLoading(true);
-    setLoadError(null);
-    setPrefsError(null);
+  const loadAll = useCallback(
+    async (signal?: AbortSignal) => {
+      setLoading(isManager);
+      setPrefsLoading(true);
+      setLoadError(null);
+      setPrefsError(null);
 
-    const [prefsResult, storeResult] = await Promise.allSettled([
-      fetchNotificationPreferences(signal),
-      fetchStoreSettings(signal),
-    ]);
+      const prefsPromise = fetchNotificationPreferences(signal);
+      const storePromise = isManager ? fetchStoreSettings(signal) : null;
 
-    if (prefsResult.status === "fulfilled") {
-      setNotifPrefs(prefsResult.value);
-    } else if (
-      !(
-        prefsResult.reason instanceof DOMException &&
-        prefsResult.reason.name === "AbortError"
-      )
-    ) {
-      setPrefsError(
-        prefsResult.reason instanceof ApiError
-          ? prefsResult.reason.detail
-          : "Kunne ikke indlæse dine notifikationsindstillinger."
-      );
-    }
-    setPrefsLoading(false);
+      const [prefsResult, storeResult] = await Promise.allSettled([
+        prefsPromise,
+        storePromise ?? Promise.resolve(null),
+      ]);
 
-    if (storeResult.status === "fulfilled") {
-      hydrateForm(storeResult.value);
-    } else if (
-      !(
-        storeResult.reason instanceof DOMException &&
-        storeResult.reason.name === "AbortError"
-      )
-    ) {
-      setLoadError(
-        storeResult.reason instanceof ApiError
-          ? storeResult.reason.detail
-          : "Kunne ikke indlæse butiksindstillinger."
-      );
-    }
-    setLoading(false);
-  }, []);
+      if (prefsResult.status === "fulfilled") {
+        setNotifPrefs(prefsResult.value);
+      } else if (
+        !(
+          prefsResult.reason instanceof DOMException &&
+          prefsResult.reason.name === "AbortError"
+        )
+      ) {
+        setPrefsError(
+          prefsResult.reason instanceof ApiError
+            ? prefsResult.reason.detail
+            : "Kunne ikke indlæse dine notifikationsindstillinger."
+        );
+      }
+      setPrefsLoading(false);
+
+      if (isManager) {
+        if (storeResult.status === "fulfilled" && storeResult.value) {
+          hydrateForm(storeResult.value);
+        } else if (
+          storeResult.status === "rejected" &&
+          !(
+            storeResult.reason instanceof DOMException &&
+            storeResult.reason.name === "AbortError"
+          )
+        ) {
+          setLoadError(
+            storeResult.reason instanceof ApiError
+              ? storeResult.reason.detail
+              : "Kunne ikke indlæse butiksindstillinger."
+          );
+        }
+      }
+      setLoading(false);
+    },
+    [isManager]
+  );
+
+  const handleSelectTheme = (next: ThemePreference) => {
+    setThemePref(next);
+    setThemePreference(next);
+  };
 
   useEffect(() => {
     const controller = new AbortController();
@@ -386,7 +414,7 @@ export function IndstillingerPage() {
     }
   };
 
-  if (loading && prefsLoading) {
+  if (prefsLoading && (!isManager || loading)) {
     return (
       <div className="rounded-2xl border border-stone-200 bg-white p-10 text-center shadow-sm">
         <div className="mx-auto mb-3 h-7 w-7 animate-spin rounded-full border-2 border-brand-200 border-t-brand-800" />
@@ -397,6 +425,88 @@ export function IndstillingerPage() {
 
   return (
     <div className="space-y-6">
+      {/* Personal Appearance / Light & Dark Theme (T144, FR-006) */}
+      <section
+        aria-label="Udseende og farvetema"
+        className="rounded-2xl border border-stone-200 bg-white p-5 shadow-sm"
+      >
+        <div className="flex items-start gap-2.5">
+          <Palette
+            className="mt-0.5 h-5 w-5 shrink-0 text-brand-800"
+            aria-hidden={true}
+          />
+          <div>
+            <h2 className="text-base font-semibold text-stone-900">
+              Udseende og farvetema
+            </h2>
+            <p className="mt-0.5 text-xs text-stone-600 sm:text-sm">
+              Vælg mellem lyst tema, mørkt tema eller enhedens automatiske
+              farveindstilling. Valget gemmes lokalt i din browser.
+            </p>
+          </div>
+        </div>
+
+        <div
+          role="group"
+          aria-label="Vælg farvetema"
+          className="mt-4 grid grid-cols-1 gap-2.5 sm:grid-cols-3"
+        >
+          {(
+            [
+              {
+                id: "system",
+                label: "System",
+                desc: "Følger din enhed",
+                Icon: Monitor,
+              },
+              {
+                id: "light",
+                label: "Lyst tema",
+                desc: "Lys baggrund",
+                Icon: Sun,
+              },
+              {
+                id: "dark",
+                label: "Mørkt tema",
+                desc: "Skånsomt i mørke",
+                Icon: Moon,
+              },
+            ] as const
+          ).map(({ id, label, desc, Icon }) => {
+            const active = themePref === id;
+            return (
+              <button
+                key={id}
+                type="button"
+                aria-pressed={active}
+                onClick={() => handleSelectTheme(id)}
+                className={[
+                  "btn-tactile flex min-h-[56px] items-center gap-3 rounded-xl border px-4 py-3 text-left transition",
+                  active
+                    ? "border-brand-700 bg-brand-50 text-brand-900 ring-2 ring-brand-700/30"
+                    : "border-stone-200 bg-stone-50/70 text-stone-800 hover:bg-stone-100",
+                ].join(" ")}
+              >
+                <span
+                  className={[
+                    "inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-lg",
+                    active
+                      ? "bg-brand-900 text-white"
+                      : "bg-white text-stone-700 border border-stone-200",
+                  ].join(" ")}
+                >
+                  <Icon className="h-4 w-4" aria-hidden={true} />
+                </span>
+                <span className="min-w-0">
+                  <span className="block text-sm font-semibold">{label}</span>
+                  <span className="block text-xs text-stone-600">{desc}</span>
+                </span>
+              </button>
+            );
+          })}
+        </div>
+      </section>
+
       {/* Personal Notification & Quiet-Mode Preferences (US-16, FR-027, T103) */}
       <section
         aria-label="Notifikationer og fritidsro"
@@ -585,47 +695,51 @@ export function IndstillingerPage() {
         )}
       </section>
 
-      {/* Store Settings & Opening Hours */}
-      {loadError || !settings ? (
-        <div
-          role="alert"
-          className="rounded-2xl border border-red-200 bg-red-50 p-5 text-red-900"
-        >
-          <div className="flex items-start gap-3">
-            <AlertCircle
-              className="mt-0.5 h-5 w-5 shrink-0"
-              aria-hidden={true}
-            />
-            <div>
-              <p className="text-sm font-semibold">
-                Kunne ikke hente butiksindstillinger
-              </p>
-              <p className="mt-1 text-sm">{loadError}</p>
-              <button
-                type="button"
-                onClick={() => void loadAll()}
-                className="mt-3 inline-flex min-h-[44px] items-center gap-1.5 rounded-xl border border-red-300 bg-white px-3.5 py-2 text-sm font-medium text-red-900 hover:bg-red-100"
-              >
-                <RefreshCw className="h-4 w-4" aria-hidden={true} />
-                Prøv igen
-              </button>
-            </div>
-          </div>
-        </div>
-      ) : (
-        <>
-          <div>
-            <h2 className="text-xl font-semibold text-stone-900">
-              {isManager
-                ? "Butiksindstillinger og åbningstider"
-                : "Butikkens åbningstider og vagttyper"}
-            </h2>
-            <p className="mt-1 text-sm text-stone-600">
-              {isManager
-                ? "Åbningstider styrer automatisk bemandingshuller og nøglebærerkrav (første/sidste 30 min.) i vagtplanlæggeren."
-                : "Oversigt over butikkens aktuelle åbningstider og farvekodede vagttyper."}
+      {/* Store Settings & Opening Hours — strictly Butikschef only (FR-006, T144) */}
+      {isManager &&
+        (loading ? (
+          <div className="rounded-2xl border border-stone-200 bg-white p-8 text-center shadow-sm">
+            <div className="mx-auto mb-3 h-6 w-6 animate-spin rounded-full border-2 border-brand-200 border-t-brand-800" />
+            <p className="text-sm text-stone-600">
+              Indlæser butiksindstillinger…
             </p>
           </div>
+        ) : loadError || !settings ? (
+          <div
+            role="alert"
+            className="rounded-2xl border border-red-200 bg-red-50 p-5 text-red-900"
+          >
+            <div className="flex items-start gap-3">
+              <AlertCircle
+                className="mt-0.5 h-5 w-5 shrink-0"
+                aria-hidden={true}
+              />
+              <div>
+                <p className="text-sm font-semibold">
+                  Kunne ikke hente butiksindstillinger
+                </p>
+                <p className="mt-1 text-sm">{loadError}</p>
+                <button
+                  type="button"
+                  onClick={() => void loadAll()}
+                  className="mt-3 inline-flex min-h-[44px] items-center gap-1.5 rounded-xl border border-red-300 bg-white px-3.5 py-2 text-sm font-medium text-red-900 hover:bg-red-100"
+                >
+                  <RefreshCw className="h-4 w-4" aria-hidden={true} />
+                  Prøv igen
+                </button>
+              </div>
+            </div>
+          </div>
+        ) : (
+          <>
+            <div>
+              <h2 className="text-xl font-semibold text-stone-900">
+                Butiksindstillinger og åbningstider
+              </h2>
+              <p className="mt-1 text-sm text-stone-600">
+                Åbningstider styrer automatisk bemandingshuller, åbne-/lukkevagtstider og nøglebærerkrav (første/sidste 30 min.) i vagtplanlæggeren.
+              </p>
+            </div>
 
           {saveSuccess && (
             <div
@@ -877,7 +991,7 @@ export function IndstillingerPage() {
             <ChecklistTemplateEditor shiftTypes={settings.shift_types} />
           )}
         </>
-      )}
+      ))}
     </div>
   );
 }

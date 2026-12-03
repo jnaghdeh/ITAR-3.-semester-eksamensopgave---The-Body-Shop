@@ -192,6 +192,16 @@ class PasswordResetResult:
 
 
 @dataclass(frozen=True, slots=True)
+class EmployeeDeleteResult:
+    """Result of deleting or archiving/releasing email for a deactivated employee (FR-003)."""
+
+    deleted_permanently: bool
+    email_released: bool
+    detail_da: str
+    employee: EmployeeProfile | None = None
+
+
+@dataclass(frozen=True, slots=True)
 class PlanningPeriod:
     """Planning window and unavailability submission deadline (US-03)."""
 

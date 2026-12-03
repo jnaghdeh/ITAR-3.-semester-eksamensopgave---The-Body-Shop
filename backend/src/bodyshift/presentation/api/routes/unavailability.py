@@ -203,8 +203,8 @@ def delete_unavailability(
     "/{record_id}/review",
     response_model=UnavailabilityRead,
     summary=(
-        "Approve or reject vacation wish and lock approved dates in planner "
-        "(Butikschef only, US-09 — Wave 2)"
+        "Approve or reject vacation wish or unavailability registration and lock approved dates "
+        "in planner (Butikschef only, US-03 / US-09)"
     ),
     responses={
         401: {"model": ErrorResponse, "description": "Unauthorized"},

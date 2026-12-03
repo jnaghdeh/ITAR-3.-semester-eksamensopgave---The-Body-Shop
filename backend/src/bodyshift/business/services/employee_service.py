@@ -26,6 +26,7 @@ from bodyshift.business.exceptions import (
 from bodyshift.business.models import (
     ColleagueSummary,
     EmployeeCreatedResult,
+    EmployeeDeleteResult,
     EmployeeProfile,
     PasswordResetResult,
 )
@@ -148,6 +149,9 @@ def _validate_hourly_wage(wage: Decimal) -> Decimal:
     return quantized
 
 
+ARCHIVED_EMAIL_DOMAIN = "@archived.bodyshift.local"
+
+
 def _validate_competencies(competencies: Sequence[str]) -> tuple[str, ...]:
     unique: list[str] = []
     seen: set[str] = set()
@@ -158,6 +162,8 @@ def _validate_competencies(competencies: Sequence[str]) -> tuple[str, ...]:
         if cleaned not in seen:
             seen.add(cleaned)
             unique.append(cleaned)
+    if not unique:
+        raise ValidationError("Vælg mindst én kompetence for medarbejderen.")
     return tuple(sorted(unique))
 
 
@@ -419,3 +425,101 @@ class EmployeeService:
             self._session_revoker(employee_id)
 
         return profile
+
+    def reactivate_employee(self, employee_id: UUID) -> EmployeeProfile:
+        """Reactivate a deactivated employee profile so they can log in again (FR-003)."""
+        try:
+            with self._uow_factory() as uow:
+                existing = uow.employees.get_by_id(employee_id)
+                if existing is None:
+                    raise NotFoundError("Medarbejderen blev ikke fundet.")
+                if existing.is_active:
+                    raise ConflictError(
+                        "Medarbejderprofilen er allerede aktiv.",
+                        code="EMPLOYEE_ALREADY_ACTIVE",
+                    )
+                if existing.email.lower().endswith(ARCHIVED_EMAIL_DOMAIN):
+                    raise ConflictError(
+                        "Profilens e-mailadresse er frigivet og arkiveret. "
+                        "Opdatér profilen med en gyldig arbejds-e-mail under Redigér, "
+                        "før du genaktiverer.",
+                        code="EMPLOYEE_EMAIL_ARCHIVED",
+                    )
+                conflict = uow.employees.get_by_email(existing.email)
+                if conflict is not None and conflict.id != employee_id:
+                    raise ConflictError(
+                        "E-mailadressen bruges allerede af en anden medarbejderprofil.",
+                        code="DUPLICATE_EMAIL",
+                    )
+
+                reactivated = uow.employees.reactivate_employee(employee_id)
+                if reactivated is None:
+                    raise NotFoundError("Medarbejderen blev ikke fundet.")
+                return _to_employee_profile(reactivated)
+        except (ConflictError, NotFoundError):
+            raise
+        except UniqueViolationError as exc:
+            raise ConflictError(
+                "E-mailadressen bruges allerede af en anden medarbejderprofil.",
+                code="DUPLICATE_EMAIL",
+            ) from exc
+        except DataUnavailableError as exc:
+            raise DatabaseUnavailableError() from exc
+        except DataError as exc:
+            raise BodyShiftError() from exc
+
+    def delete_or_archive_employee(self, employee_id: UUID) -> EmployeeDeleteResult:
+        """Delete an unused deactivated profile, or archive & release its email (FR-003)."""
+        try:
+            with self._uow_factory() as uow:
+                existing = uow.employees.get_by_id(employee_id)
+                if existing is None:
+                    raise NotFoundError("Medarbejderen blev ikke fundet.")
+                if existing.is_active:
+                    raise ConflictError(
+                        "Deaktivér medarbejderen først, før profilen slettes "
+                        "eller e-mailadressen frigives.",
+                        code="EMPLOYEE_STILL_ACTIVE",
+                    )
+
+                if not uow.employees.has_historical_references(employee_id):
+                    deleted = uow.employees.delete_employee(employee_id)
+                    if not deleted:
+                        raise NotFoundError("Medarbejderen blev ikke fundet.")
+                    return EmployeeDeleteResult(
+                        deleted_permanently=True,
+                        email_released=True,
+                        detail_da=(
+                            "Medarbejderprofilen havde ingen historiske data og er slettet "
+                            "permanent. E-mailadressen er nu frigivet til genbrug."
+                        ),
+                        employee=None,
+                    )
+
+                archived_email = (
+                    existing.email
+                    if existing.email.lower().endswith(ARCHIVED_EMAIL_DOMAIN)
+                    else f"archived+{employee_id}{ARCHIVED_EMAIL_DOMAIN}"
+                )
+                archived = uow.employees.archive_and_release_email(
+                    employee_id,
+                    archived_email,
+                )
+                if archived is None:
+                    raise NotFoundError("Medarbejderen blev ikke fundet.")
+                return EmployeeDeleteResult(
+                    deleted_permanently=False,
+                    email_released=True,
+                    detail_da=(
+                        "Medarbejderen har historiske data (vagter, timer eller beskeder), "
+                        "som bevares. E-mailadressen er frigivet til genbrug, og profilen "
+                        "er arkiveret."
+                    ),
+                    employee=_to_employee_profile(archived),
+                )
+        except (ConflictError, NotFoundError):
+            raise
+        except DataUnavailableError as exc:
+            raise DatabaseUnavailableError() from exc
+        except DataError as exc:
+            raise BodyShiftError() from exc

@@ -145,7 +145,14 @@ function isChatMessageWsData(data: unknown): data is ChatMessageRead {
 
 export function VagtOgTeamChatPage() {
   const { user } = useAuth();
-  const { pushToast, subscribeWsEvent, wsStatus } = useNotifications();
+  const {
+    notifications,
+    markChatThreadReadLocally,
+    pushToast,
+    refreshNotifications,
+    subscribeWsEvent,
+    wsStatus,
+  } = useNotifications();
   const [searchParams, setSearchParams] = useSearchParams();
 
   const shiftIdParam = searchParams.get("shiftId");
@@ -245,6 +252,8 @@ export function VagtOgTeamChatPage() {
         if (activeThreadIdRef.current === threadId) {
           setMessages(list);
         }
+        markChatThreadReadLocally(threadId);
+        void refreshNotifications();
       } catch (err) {
         if (activeThreadIdRef.current === threadId) {
           setThreadErrorDa(
@@ -259,7 +268,7 @@ export function VagtOgTeamChatPage() {
         }
       }
     },
-    []
+    [markChatThreadReadLocally, refreshNotifications]
   );
 
   useEffect(() => {
@@ -348,6 +357,16 @@ export function VagtOgTeamChatPage() {
           setMessages((prev) =>
             prev.some((m) => m.id === incoming.id) ? prev : [...prev, incoming]
           );
+          if (incoming.sender_id !== user?.id) {
+            void fetchChatMessages(incoming.thread_id)
+              .then(() => {
+                markChatThreadReadLocally(incoming.thread_id);
+                void refreshNotifications();
+              })
+              .catch(() => {
+                // Best-effort sync while actively reading thread
+              });
+          }
         }
 
         // Bump thread to top or load newly created thread if unseen
@@ -371,7 +390,30 @@ export function VagtOgTeamChatPage() {
         void loadThreadsAndContext({ silent: true });
       }
     });
-  }, [subscribeWsEvent, loadThreadsAndContext]);
+  }, [
+    subscribeWsEvent,
+    loadThreadsAndContext,
+    markChatThreadReadLocally,
+    refreshNotifications,
+    user?.id,
+  ]);
+
+  const unreadByThreadId = useMemo(() => {
+    const counts = new Map<string, number>();
+    for (const notif of notifications) {
+      if (
+        notif.is_read ||
+        (notif.category !== "DIRECT_CHAT" && notif.category !== "GROUP_CHAT")
+      ) {
+        continue;
+      }
+      const match = notif.link_path?.match(/[?&]threadId=([^&]+)/);
+      if (match && match[1]) {
+        counts.set(match[1], (counts.get(match[1]) ?? 0) + 1);
+      }
+    }
+    return counts;
+  }, [notifications]);
 
   const activeThread = useMemo(
     () => threads.find((t) => t.id === selectedThreadId) ?? null,
@@ -839,6 +881,9 @@ export function VagtOgTeamChatPage() {
                 const isArchived = Boolean(
                   ctx && new Date(ctx.ends_at).getTime() <= nowMs
                 );
+                const threadUnreadCount = isSelected
+                  ? 0
+                  : (unreadByThreadId.get(thread.id) ?? 0);
 
                 return (
                   <li key={thread.id}>
@@ -849,11 +894,18 @@ export function VagtOgTeamChatPage() {
                         "flex min-h-[56px] w-full flex-col gap-1 rounded-xl border p-3 text-left transition",
                         isSelected
                           ? "border-brand-700 bg-brand-50/70 ring-1 ring-brand-700/30"
-                          : "border-stone-200 bg-white hover:bg-stone-50",
+                          : threadUnreadCount > 0
+                            ? "border-red-200 bg-red-50/30 hover:bg-red-50/60"
+                            : "border-stone-200 bg-white hover:bg-stone-50",
                       ].join(" ")}
                     >
                       <div className="flex items-center justify-between gap-2">
-                        <span className="inline-flex min-w-0 items-center gap-1.5 text-sm font-semibold text-stone-900">
+                        <span
+                          className={[
+                            "inline-flex min-w-0 items-center gap-1.5 text-sm text-stone-900",
+                            threadUnreadCount > 0 ? "font-bold" : "font-semibold",
+                          ].join(" ")}
+                        >
                           {thread.thread_type === "SHIFT" ? (
                             <Calendar
                               className="h-4 w-4 shrink-0 text-brand-700"
@@ -875,12 +927,22 @@ export function VagtOgTeamChatPage() {
                           </span>
                         </span>
 
-                        {thread.thread_type === "SHIFT" && isArchived && (
-                          <span className="inline-flex shrink-0 items-center gap-0.5 rounded-full bg-stone-200 px-2 py-0.5 text-[10px] font-semibold text-stone-700">
-                            <Archive className="h-2.5 w-2.5" aria-hidden={true} />
-                            Arkiv
-                          </span>
-                        )}
+                        <div className="flex shrink-0 items-center gap-1.5">
+                          {threadUnreadCount > 0 && (
+                            <span
+                              aria-label={`${threadUnreadCount} ulæste beskeder`}
+                              className="inline-flex min-h-[20px] min-w-[20px] items-center justify-center rounded-full bg-red-600 px-1.5 text-[11px] font-bold leading-none text-white tabular-nums"
+                            >
+                              {threadUnreadCount > 99 ? "99+" : threadUnreadCount}
+                            </span>
+                          )}
+                          {thread.thread_type === "SHIFT" && isArchived && (
+                            <span className="inline-flex shrink-0 items-center gap-0.5 rounded-full bg-stone-200 px-2 py-0.5 text-[10px] font-semibold text-stone-700">
+                              <Archive className="h-2.5 w-2.5" aria-hidden={true} />
+                              Arkiv
+                            </span>
+                          )}
+                        </div>
                       </div>
 
                       {ctx ? (
