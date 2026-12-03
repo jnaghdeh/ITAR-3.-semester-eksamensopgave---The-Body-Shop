@@ -1,6 +1,6 @@
 # Implementeringsrækkefølge (Batches til `/speckit-implement`)
 
-Denne liste indeholder samtlige **172 tasks (`T001`–`T172`)** fra `specs/001-bodyshift-mvp/tasks.md` opdelt i **33 sammenhængende batches** i den præcise rækkefølge, de skal køres med `/speckit-implement`.
+Denne liste indeholder samtlige **175 tasks (`T001`–`T175`)** fra `specs/001-bodyshift-mvp/tasks.md` opdelt i **34 sammenhængende batches** i den præcise rækkefølge, de skal køres med `/speckit-implement`.
 
 Kør én batch ad gangen, gennemse diff'et, kør de relevante tests, og commit før næste batch startes.
 
@@ -109,3 +109,5 @@ Eks. `speckit-implement T039-T046 - Kør relevante tests til sidst og giv mig en
   - *Phase 28 (Runde 5 fejlrettelser — Chef-ekskludering & fuld december CSV-prototype):* Ekskludér *Butikschef* fra lønkontrol/normtimer og som standard-gulvmedarbejder i vagtplanlægning/auto-planlægger; sørg for at prototypens december-eksport til `salary.dk` CSV viser alle 8 gulvmedarbejdere med vagter i december som et realistisk eksempel (uden at ændre `FR-032`-reglen) + tests.
 - [X] **Batch 33 — `/speckit-implement T170-T172`**
   - *Phase 29 (Runde 6 fejlrettelser — Mobil Web Push & 11-timers regel på samme dag):* Fejlfind og fiks mobil W3C Web Push-levering (VAPID `mailto:`-subject, stale subscription-fornyelse ved VAPID-nøgleskift, fejlvisning + *"Send test-notifikation"*-knap); justér `REST_11H` i `labour_law.py` så ikke-overlappende vagter samme dag (f.eks. `10:00–14:30` + `14:30–19:00`) ikke fejlagtigt blokeres som 0,0 timers hvile, mens 11-timers hvile mellem arbejdsdage bevares + tests.
+- [ ] **Batch 34 — `/speckit-implement T173-T175`**
+  - *Phase 30 (Runde 7 fejlrettelser — Sammenhængende vagter i Teamoversigt & Push-abonnement pr. bruger):* Slå tilstødende samme-dags vagter for samme medarbejder visuelt sammen til én linje i *Teamoversigt* (f.eks. `10:00–19:00`, mens DB-rækker bevares separat); bind/fjern Web Push-abonnement automatisk ved log ind / log ud / brugerskift (`DELETE /api/v1/notifications/push-subscriptions` + auto-rebind), så tidligere brugers chef-notifikationer aldrig pushes til ny bruger på samme enhed + tests.
