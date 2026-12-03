@@ -72,14 +72,18 @@ Ikke godt:
 ![[Skærmbillede 2026-12-03 kl. 11.57.38.png]]
 ![[Pasted image 20261203115936.png]]
 
-[] Fraværskalender skal ren og skær kun være en kalenderoversigt over fravær. Man skal ikke kunne godkende noget derinde. Alle godkendelser skal ske i utilgængelighed. Under utilgængeligheder, hvis der er en utilgængelighed der kræver ens opmærksomhed, så skal den også have en rød cirkel med x antal handlinger/opmærksomheder chefen nu skal kigge på.
+[X] Fraværskalender skal ren og skær kun være en kalenderoversigt over fravær. Man skal ikke kunne godkende noget derinde. Alle godkendelser skal ske i utilgængelighed. Under utilgængeligheder, hvis der er en utilgængelighed der kræver ens opmærksomhed, så skal den også have en rød cirkel med x antal handlinger/opmærksomheder chefen nu skal kigge på.
 
-[] inde i Lønkontrol og eksport, så skal "Normtimer og estimeret lønbudget" og registreringer der skal godkendes. De skal bytte plads. så "Normtimer og estimeret lønbudget" er nederst på siden.
+[X] inde i Lønkontrol og eksport, så skal "Normtimer og estimeret lønbudget" og registreringer der skal godkendes. De skal bytte plads. så "Normtimer og estimeret lønbudget" er nederst på siden.
 
-[] Når man har godkendt en sygemelding, så skal den automatisk sendes ud til de medarbejdere der kan tage vagten. Man skal ikke ind i "Ledige vagter og bytte", for så at frigive vagten. Vagten bliver frigivet med det samme, man har godkendt sygdommen.
+[X] Når man har godkendt en sygemelding, så skal den automatisk sendes ud til de medarbejdere der kan tage vagten. Man skal ikke ind i "Ledige vagter og bytte", for så at frigive vagten. Vagten bliver frigivet med det samme, man har godkendt sygdommen.
 
-[] Hvorfor er pop-up boksen grøn efter man har frigivet en vagt, når der står at ingen ledige kolleger kan tage vagten. Det er virkelig misledende. "Akut sygevagt frigivet Vagten er nu synlig som "Ledig grundet Sygdom". Ingen ledige kolleger opfylder alle vagtens kompetence- og arbejdstidsregler i øjeblikket." Boksen skal være rød i stedet for.
+[X] Hvorfor er pop-up boksen grøn efter man har frigivet en vagt, når der står at ingen ledige kolleger kan tage vagten. Det er virkelig misledende. "Akut sygevagt frigivet Vagten er nu synlig som "Ledig grundet Sygdom". Ingen ledige kolleger opfylder alle vagtens kompetence- og arbejdstidsregler i øjeblikket." Boksen skal være rød i stedet for.
 
-[] Inde under notifikationsklokken, der skal vi have en knap såsom: "Marker alt som læst". Det må også gerne være noget lignende. Men det er irriterende, at man skal trykke ind på hver enkelte notifikation hver gang man får en ny notifikation.
+[X] Inde under notifikationsklokken, der skal vi have en knap såsom: "Marker alt som læst". Det må også gerne være noget lignende. Men det er irriterende, at man skal trykke ind på hver enkelte notifikation hver gang man får en ny notifikation.
 
-[] Der står under Vagtplanlægger, at vagtplanen for december er udgivet. Dog så er der kun vagter for den færste uge i december. Du skal lige udføre december måned ift. vagter.
+[X] Der står under Vagtplanlægger, at vagtplanen for december er udgivet. Dog så er der kun vagter for den færste uge i december. Du skal lige udføre december måned ift. vagter.
+
+[] Chefen skal udelukkes fra lønkontrol og skal ikke inkluderes som en medarbejder der kan arbejde som udgangspunkt.
+
+[] i forhold til lønkontrol og eksport, så er det kun Freja og Jasmina der bliver inkluderet på CSV filen. Kan vi ikke ændre den, så under prototypen så bliver der eksporteret for vagtplanen i december, så vi kan se alle medarbjderne der har en fremtidig vagt. Det er bare så vi kan se et godt eksempel med CSV filen. Ikke en decideret rule der skal laves. Fordi rigtigt, så skal medarbejderne stemple ind, og så bliver den jo godkendt og tilføjet til filen.
