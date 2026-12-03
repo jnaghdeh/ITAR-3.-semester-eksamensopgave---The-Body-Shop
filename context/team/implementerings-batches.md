@@ -95,7 +95,7 @@ Eks. `speckit-implement T039-T046 - Kør relevante tests til sidst og giv mig en
 
 ## Del 7: Brugerfund & Auto-planlægger (Efterprøvning & Udvidelse)
 
-- [ ] **Batch 27 — `/speckit-implement T141-T145`**
+- [X] **Batch 27 — `/speckit-implement T141-T145`**
   - *Phase 23 (Alle 5 fund):* Genaktivér/slet/frigiv e-mail på deaktiverede medarbejdere + påkrævet kompetence, chef-notifikation & godkendelse af al utilgængelighed, regel om min. 2 på vagt + vagttype-tidsvindue + konkret regelårsag i fejltekster, personlige medarbejder-indstillinger inkl. Lyst/Mørkt tema, samt chat ulæst-badge og synk af notifikationsklokken + tests.
 - [ ] **Batch 28 — `/speckit-implement T146-T148`**
   - *Phase 24 (`FR-033` Auto-planlægger):* Deterministisk auto-udfyldning af lovlig vagtplankladde (*"Auto-udfyld kladde"*-knap i *Vagtplanlægger*, `POST /api/v1/schedules/{schedule_id}/auto-fill` og integrationstests).
