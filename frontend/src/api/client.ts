@@ -53,6 +53,8 @@ import type {
   PlanningPeriodCreate,
   PlanningPeriodRead,
   PushSubscriptionCreate,
+  ScheduleAutoFillRequest,
+  ScheduleAutoFillResponse,
   ScheduleCreate,
   ScheduleDetail,
   SchedulePublishRequest,
@@ -697,6 +699,16 @@ export function validateSchedule(
   scheduleId: string
 ): Promise<ScheduleValidateResponse> {
   return apiPost<ScheduleValidateResponse>(`/schedules/${scheduleId}/validate`);
+}
+
+export function autoFillSchedule(
+  scheduleId: string,
+  payload?: ScheduleAutoFillRequest
+): Promise<ScheduleAutoFillResponse> {
+  return apiPost<ScheduleAutoFillResponse>(
+    `/schedules/${scheduleId}/auto-fill`,
+    payload ?? {}
+  );
 }
 
 export function publishSchedule(

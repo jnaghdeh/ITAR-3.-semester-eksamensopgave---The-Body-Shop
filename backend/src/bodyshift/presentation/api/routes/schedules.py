@@ -21,8 +21,10 @@ from bodyshift.business.models import (
     ShiftDetail,
     UnavailabilityItem,
 )
+from bodyshift.business.services.auto_schedule_service import AutoScheduleService
 from bodyshift.business.services.schedule_service import ScheduleService
 from bodyshift.presentation.deps import (
+    get_auto_schedule_service,
     get_schedule_service,
     require_active_password,
     require_manager,
@@ -46,6 +48,8 @@ from bodyshift.presentation.schemas.schedules import (
     CoverageGapRead,
     CoverageGapTypeEnum,
     EmployeeNormSummary,
+    ScheduleAutoFillRequest,
+    ScheduleAutoFillResponse,
     ScheduleBudgetSummary,
     ScheduleCreate,
     ScheduleDetail,
@@ -286,6 +290,45 @@ def validate_schedule(
         is_valid=result.is_valid,
         warnings=[_to_warning_dto(w) for w in result.warnings],
         coverage_gaps=[_to_gap_dto(g) for g in result.coverage_gaps],
+    )
+
+
+@router.post(
+    "/{schedule_id}/auto-fill",
+    response_model=ScheduleAutoFillResponse,
+    summary=(
+        "Automatically generate or fill compliant draft shifts respecting opening hours, "
+        "holidays, min 2 staff, keyholders, absences & labour law (Butikschef only, FR-033)"
+    ),
+    responses={
+        401: {"model": ErrorResponse, "description": "Unauthorized"},
+        403: {"model": ErrorResponse, "description": "Forbidden (requires Butikschef)"},
+        404: {"model": ErrorResponse, "description": "Schedule not found"},
+        409: {
+            "model": ErrorResponse,
+            "description": "Cannot auto-fill an already published schedule",
+        },
+        422: {"model": ErrorResponse, "description": "Validation error"},
+    },
+)
+def auto_fill_schedule(
+    schedule_id: UUID,
+    payload: ScheduleAutoFillRequest | None = Body(default=None),
+    manager: AuthenticatedUser = Depends(require_manager),
+    service: AutoScheduleService = Depends(get_auto_schedule_service),
+) -> ScheduleAutoFillResponse:
+    strategy = payload.strategy if payload is not None else "FILL_GAPS"
+    result = service.auto_fill_draft(
+        manager,
+        schedule_id,
+        strategy=strategy,
+    )
+    return ScheduleAutoFillResponse(
+        schedule=_to_detail_dto(result.schedule),
+        created_shifts_count=result.created_shifts_count,
+        reassigned_shifts_count=result.reassigned_shifts_count,
+        unresolved_issues_da=list(result.unresolved_issues_da),
+        summary_da=result.summary_da,
     )
 
 

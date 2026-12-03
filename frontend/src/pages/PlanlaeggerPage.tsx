@@ -35,12 +35,14 @@ import {
   Settings,
   ShieldAlert,
   ShieldCheck,
+  Sparkles,
   Thermometer,
   Trash2,
   X,
 } from "lucide-react";
 import {
   ApiError,
+  autoFillSchedule,
   createSchedule,
   createShift,
   deleteShift,
@@ -62,6 +64,8 @@ import type {
   EmployeeManagerDetail,
   OverrideInput,
   PlanningPeriodRead,
+  ScheduleAutoFillResponse,
+  ScheduleAutoFillStrategy,
   ScheduleDetail,
   ScheduleSummary,
   ShiftRead,
@@ -320,6 +324,15 @@ export function PlanlaeggerPage() {
   const [publishOverrideError, setPublishOverrideError] = useState<
     string | null
   >(null);
+
+  // Deterministic Auto-Scheduler modal & report flow (FR-033, T148)
+  const [autoFillModalOpen, setAutoFillModalOpen] = useState(false);
+  const [autoFillStrategy, setAutoFillStrategy] =
+    useState<ScheduleAutoFillStrategy>("FILL_GAPS");
+  const [autoFilling, setAutoFilling] = useState(false);
+  const [autoFillError, setAutoFillError] = useState<string | null>(null);
+  const [autoFillResult, setAutoFillResult] =
+    useState<ScheduleAutoFillResponse | null>(null);
 
   const loadBootstrap = useCallback(async (signal?: AbortSignal) => {
     setLoading(true);
@@ -991,6 +1004,43 @@ export function PlanlaeggerPage() {
     [loadDetail]
   );
 
+  const handleOpenAutoFillModal = () => {
+    setAutoFillError(null);
+    setAutoFillResult(null);
+    setAutoFillStrategy("FILL_GAPS");
+    setAutoFillModalOpen(true);
+  };
+
+  const handleRunAutoFill = async () => {
+    if (!detail || detail.status !== "KLADDE") {
+      return;
+    }
+    setAutoFilling(true);
+    setAutoFillError(null);
+    try {
+      const response = await autoFillSchedule(detail.id, {
+        strategy: autoFillStrategy,
+      });
+      setDetail(response.schedule);
+      setDraftSaveWarnings([]);
+      setAutoFillResult(response);
+      setFeedbackBanner(response.summary_da);
+      if (response.unresolved_issues_da.length > 0) {
+        setComplianceExpanded(true);
+      } else {
+        setComplianceExpanded(false);
+      }
+    } catch (err) {
+      setAutoFillError(
+        err instanceof ApiError
+          ? err.detail
+          : "Kunne ikke køre auto-udfyldning af vagtplankladden. Prøv igen."
+      );
+    } finally {
+      setAutoFilling(false);
+    }
+  };
+
   const handlePublishSchedule = async () => {
     if (!detail || detail.status === "UDGIVET") {
       return;
@@ -1137,6 +1187,17 @@ export function PlanlaeggerPage() {
             >
               <Plus className="h-4 w-4" aria-hidden={true} />
               Tilføj vagt
+            </button>
+          )}
+          {detail && detail.status === "KLADDE" && (
+            <button
+              type="button"
+              disabled={autoFilling || publishing}
+              onClick={handleOpenAutoFillModal}
+              className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl border border-brand-700 bg-brand-50 px-3.5 py-2 text-xs font-semibold text-brand-900 shadow-sm hover:bg-brand-100 disabled:opacity-60"
+            >
+              <Sparkles className="h-4 w-4" aria-hidden={true} />
+              Auto-udfyld kladde
             </button>
           )}
           {detail && detail.status === "KLADDE" && (
@@ -2545,6 +2606,266 @@ export function PlanlaeggerPage() {
         }}
         onConfirmOverride={handleConfirmShiftOverride}
       />
+
+      {/* Deterministic Auto-Scheduler Modal & Danish Summary Report (FR-033, T148) */}
+      {autoFillModalOpen && detail && (
+        <div
+          className="fixed inset-0 z-50 flex items-end justify-center bg-stone-950/50 p-3 sm:items-center sm:p-4"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="autofill-modal-title"
+        >
+          <div className="origin-modal max-h-[90vh] w-full max-w-xl overflow-y-auto rounded-2xl border border-stone-200 bg-white p-5 shadow-xl">
+            <div className="flex items-start justify-between gap-3 border-b border-stone-200 pb-3">
+              <div className="flex items-start gap-2.5">
+                <div className="mt-0.5 flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-brand-100 text-brand-900">
+                  <Sparkles className="h-5 w-5" aria-hidden={true} />
+                </div>
+                <div>
+                  <h3
+                    id="autofill-modal-title"
+                    className="text-base font-semibold text-stone-900"
+                  >
+                    Auto-udfyld vagtplankladde
+                  </h3>
+                  <p className="mt-0.5 text-xs text-stone-600">
+                    {detail.name} ({formatShortDateDa(detail.start_date)}–
+                    {formatShortDateDa(detail.end_date)})
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                disabled={autoFilling}
+                onClick={() => setAutoFillModalOpen(false)}
+                aria-label="Luk auto-udfyldning"
+                className="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-xl text-stone-500 hover:bg-stone-100 hover:text-stone-900 disabled:opacity-50"
+              >
+                <X className="h-4 w-4" aria-hidden={true} />
+              </button>
+            </div>
+
+            {autoFillResult === null ? (
+              <div className="mt-4 space-y-4">
+                <p className="text-sm leading-relaxed text-stone-700">
+                  Auto-planlæggeren bygger en lovlig vagtplankladde for alle åbne
+                  butiksdage og tager automatisk hensyn til danske helligdage,
+                  mindst 2 på arbejde samtidig, åbne-/lukkeansvarlige,
+                  nyansat-supervision, 30 min. pauser ved ≥ 6 timer,
+                  utilgængelighed/ferie, 11-timers hvile, fridøgn, 48-timers
+                  reglen samt normtimer (fuldtid primært hverdage og ca. hver 3.
+                  weekend).
+                </p>
+
+                <fieldset className="space-y-2.5">
+                  <legend className="text-xs font-semibold uppercase tracking-wide text-stone-700">
+                    Vælg strategi
+                  </legend>
+
+                  <label
+                    className={`flex cursor-pointer items-start gap-3 rounded-xl border p-3.5 transition-colors ${
+                      autoFillStrategy === "FILL_GAPS"
+                        ? "border-brand-700 bg-brand-50/70"
+                        : "border-stone-200 bg-white hover:bg-stone-50"
+                    }`}
+                  >
+                    <input
+                      type="radio"
+                      name="autofill-strategy"
+                      value="FILL_GAPS"
+                      checked={autoFillStrategy === "FILL_GAPS"}
+                      onChange={() => setAutoFillStrategy("FILL_GAPS")}
+                      className="mt-1 h-4 w-4 accent-brand-800"
+                    />
+                    <div className="text-sm">
+                      <p className="font-semibold text-stone-900">
+                        Udfyld huller og utildelte vagter (anbefalet)
+                      </p>
+                      <p className="mt-0.5 text-xs text-stone-600">
+                        Bevarer eksisterende tildelte vagter i kladden, besætter
+                        utildelte vagter og tilføjer vagter, hvor der mangler
+                        bemanding eller nøglebærer.
+                      </p>
+                    </div>
+                  </label>
+
+                  <label
+                    className={`flex cursor-pointer items-start gap-3 rounded-xl border p-3.5 transition-colors ${
+                      autoFillStrategy === "REPLACE_DRAFT"
+                        ? "border-amber-500 bg-amber-50/70"
+                        : "border-stone-200 bg-white hover:bg-stone-50"
+                    }`}
+                  >
+                    <input
+                      type="radio"
+                      name="autofill-strategy"
+                      value="REPLACE_DRAFT"
+                      checked={autoFillStrategy === "REPLACE_DRAFT"}
+                      onChange={() => setAutoFillStrategy("REPLACE_DRAFT")}
+                      className="mt-1 h-4 w-4 accent-amber-700"
+                    />
+                    <div className="text-sm">
+                      <p className="font-semibold text-stone-900">
+                        Erstat hele kladden
+                      </p>
+                      <p className="mt-0.5 text-xs text-stone-600">
+                        Sletter alle eksisterende vagter i kladden og opbygger en
+                        komplet ny vagtplan fra bunden for hele perioden.
+                      </p>
+                    </div>
+                  </label>
+                </fieldset>
+
+                {autoFillStrategy === "REPLACE_DRAFT" &&
+                  detail.shifts.length > 0 && (
+                    <div
+                      role="status"
+                      className="flex items-start gap-2 rounded-xl border border-amber-300 bg-amber-50 px-3.5 py-2.5 text-xs text-amber-950"
+                    >
+                      <AlertTriangle
+                        className="mt-0.5 h-4 w-4 shrink-0 text-amber-700"
+                        aria-hidden={true}
+                      />
+                      <span>
+                        Kladden indeholder i øjeblikket{" "}
+                        <strong className="tabular-nums">
+                          {detail.shifts.length}
+                        </strong>{" "}
+                        {detail.shifts.length === 1 ? "vagt" : "vagter"}, som
+                        bliver slettet og erstattet. Ingen medarbejdere får
+                        notifikationer, mens planen er i kladde.
+                      </span>
+                    </div>
+                  )}
+
+                {autoFillError && (
+                  <div
+                    role="alert"
+                    className="flex items-start gap-2 rounded-xl border border-red-200 bg-red-50 px-3.5 py-2.5 text-xs font-medium text-red-900"
+                  >
+                    <AlertCircle
+                      className="mt-0.5 h-4 w-4 shrink-0"
+                      aria-hidden={true}
+                    />
+                    <span>{autoFillError}</span>
+                  </div>
+                )}
+
+                <div className="flex flex-col-reverse gap-2 border-t border-stone-200 pt-4 sm:flex-row sm:justify-end">
+                  <button
+                    type="button"
+                    disabled={autoFilling}
+                    onClick={() => setAutoFillModalOpen(false)}
+                    className="min-h-[44px] rounded-xl border border-stone-300 bg-white px-4 py-2 text-sm font-semibold text-stone-800 hover:bg-stone-50 disabled:opacity-60"
+                  >
+                    Annullér
+                  </button>
+                  <button
+                    type="button"
+                    disabled={autoFilling}
+                    onClick={() => void handleRunAutoFill()}
+                    className="inline-flex min-h-[44px] items-center justify-center gap-2 rounded-xl bg-brand-900 px-5 py-2 text-sm font-semibold text-white shadow-sm hover:bg-brand-800 disabled:opacity-60"
+                  >
+                    <Sparkles className="h-4 w-4" aria-hidden={true} />
+                    {autoFilling ? "Auto-udfylder…" : "Kør auto-udfyldning"}
+                  </button>
+                </div>
+              </div>
+            ) : (
+              <div className="mt-4 space-y-4">
+                <div
+                  className={`flex items-start gap-2.5 rounded-xl border p-3.5 text-sm ${
+                    autoFillResult.unresolved_issues_da.length === 0
+                      ? "border-emerald-200 bg-emerald-50 text-emerald-950"
+                      : "border-amber-300 bg-amber-50 text-amber-950"
+                  }`}
+                >
+                  {autoFillResult.unresolved_issues_da.length === 0 ? (
+                    <CheckCircle2
+                      className="mt-0.5 h-5 w-5 shrink-0 text-emerald-700"
+                      aria-hidden={true}
+                    />
+                  ) : (
+                    <AlertTriangle
+                      className="mt-0.5 h-5 w-5 shrink-0 text-amber-700"
+                      aria-hidden={true}
+                    />
+                  )}
+                  <div>
+                    <p className="font-semibold">
+                      {autoFillResult.unresolved_issues_da.length === 0
+                        ? "Auto-udfyldning fuldført uden regelbrud"
+                        : "Auto-udfyldning fuldført med uafklarede punkter"}
+                    </p>
+                    <p className="mt-1 text-xs leading-relaxed">
+                      {autoFillResult.summary_da}
+                    </p>
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-3 gap-2.5">
+                  <div className="rounded-xl border border-stone-200 bg-stone-50 p-3 text-center">
+                    <p className="text-lg font-bold tabular-nums text-stone-900">
+                      {autoFillResult.created_shifts_count}
+                    </p>
+                    <p className="mt-0.5 text-[11px] font-medium text-stone-600">
+                      Nye vagter oprettet
+                    </p>
+                  </div>
+                  <div className="rounded-xl border border-stone-200 bg-stone-50 p-3 text-center">
+                    <p className="text-lg font-bold tabular-nums text-stone-900">
+                      {autoFillResult.reassigned_shifts_count}
+                    </p>
+                    <p className="mt-0.5 text-[11px] font-medium text-stone-600">
+                      Utildelte besat
+                    </p>
+                  </div>
+                  <div className="rounded-xl border border-stone-200 bg-stone-50 p-3 text-center">
+                    <p
+                      className={`text-lg font-bold tabular-nums ${
+                        autoFillResult.unresolved_issues_da.length === 0
+                          ? "text-emerald-700"
+                          : "text-amber-800"
+                      }`}
+                    >
+                      {autoFillResult.unresolved_issues_da.length}
+                    </p>
+                    <p className="mt-0.5 text-[11px] font-medium text-stone-600">
+                      Uafklarede punkter
+                    </p>
+                  </div>
+                </div>
+
+                {autoFillResult.unresolved_issues_da.length > 0 && (
+                  <div className="space-y-2 rounded-xl border border-amber-200 bg-amber-50/70 p-3.5">
+                    <p className="text-xs font-semibold uppercase tracking-wide text-amber-900">
+                      Punkter der kræver manuel opfølgning før udgivelse
+                    </p>
+                    <ul className="max-h-52 space-y-1.5 overflow-y-auto text-xs leading-relaxed text-amber-950">
+                      {autoFillResult.unresolved_issues_da.map((issue, idx) => (
+                        <li key={idx} className="flex items-start gap-1.5">
+                          <span aria-hidden={true}>•</span>
+                          <span>{issue}</span>
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
+                )}
+
+                <div className="flex justify-end border-t border-stone-200 pt-4">
+                  <button
+                    type="button"
+                    onClick={() => setAutoFillModalOpen(false)}
+                    className="min-h-[44px] rounded-xl bg-brand-900 px-5 py-2 text-sm font-semibold text-white shadow-sm hover:bg-brand-800"
+                  >
+                    Se opdateret vagtplan
+                  </button>
+                </div>
+              </div>
+            )}
+          </div>
+        </div>
+      )}
 
       {/* Pre-Publish Compliance Conflict & Override Modal (T058, US-06) */}
       <ComplianceWarningModal

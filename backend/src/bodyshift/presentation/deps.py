@@ -22,6 +22,7 @@ from bodyshift.business.exceptions import (
 from bodyshift.business.models import AuthenticatedUser
 from bodyshift.business.services.announcement_service import AnnouncementService
 from bodyshift.business.services.auth_service import AuthService
+from bodyshift.business.services.auto_schedule_service import AutoScheduleService
 from bodyshift.business.services.chat_service import ChatService
 from bodyshift.business.services.checklist_service import ChecklistService
 from bodyshift.business.services.employee_service import EmployeeService
@@ -86,6 +87,11 @@ def get_planning_service(request: Request) -> PlanningService:
 def get_schedule_service(request: Request) -> ScheduleService:
     """Return ScheduleService wired in the composition root."""
     return request.app.state.schedule_service  # type: ignore[no-any-return]
+
+
+def get_auto_schedule_service(request: Request) -> AutoScheduleService:
+    """Return AutoScheduleService wired in the composition root."""
+    return request.app.state.auto_schedule_service  # type: ignore[no-any-return]
 
 
 def get_swap_service(request: Request) -> SwapService:

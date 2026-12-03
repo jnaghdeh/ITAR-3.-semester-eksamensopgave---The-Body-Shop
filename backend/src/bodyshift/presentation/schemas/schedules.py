@@ -8,6 +8,7 @@ from __future__ import annotations
 
 from datetime import date, datetime
 from enum import StrEnum
+from typing import Literal
 from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
@@ -208,6 +209,30 @@ class ScheduleValidateResponse(BaseModel):
     is_valid: bool
     warnings: list[ComplianceWarning]
     coverage_gaps: list[CoverageGapRead]
+
+
+class ScheduleAutoFillRequest(BaseModel):
+    """Optional request payload for POST /api/v1/schedules/{schedule_id}/auto-fill."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    strategy: Literal["FILL_GAPS", "REPLACE_DRAFT"] = Field(
+        default="FILL_GAPS",
+        description=(
+            "FILL_GAPS preserves existing assigned shifts and fills remaining gaps; "
+            "REPLACE_DRAFT clears and regenerates the entire draft schedule (FR-033)."
+        ),
+    )
+
+
+class ScheduleAutoFillResponse(BaseModel):
+    """Response payload for POST /api/v1/schedules/{schedule_id}/auto-fill (FR-033)."""
+
+    schedule: ScheduleDetail
+    created_shifts_count: int
+    reassigned_shifts_count: int
+    unresolved_issues_da: list[str]
+    summary_da: str
 
 
 class SchedulePublishRequest(BaseModel):

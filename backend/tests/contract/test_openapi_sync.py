@@ -22,13 +22,8 @@ from bodyshift.main import app
 
 HTTP_METHODS = frozenset({"get", "post", "put", "patch", "delete"})
 
-# Pending Post-Exam Extension Operations (Batch 28: T146-T148).
-# Removed automatically as Batch 28 (T147) is implemented.
-DEFERRED_WAVE2_WAVE3_OPERATIONS: frozenset[tuple[str, str]] = frozenset(
-    {
-        ("/schedules/{schedule_id}/auto-fill", "post"),
-    }
-)
+# All OpenAPI 3.0.3 contract operations (Wave 1–3 + FR-033 Auto-Scheduler) are implemented.
+DEFERRED_WAVE2_WAVE3_OPERATIONS: frozenset[tuple[str, str]] = frozenset()
 
 
 def _find_openapi_yaml_path() -> Path:

@@ -16,6 +16,7 @@ from fastapi import FastAPI
 
 from bodyshift.business.services.announcement_service import AnnouncementService
 from bodyshift.business.services.auth_service import AuthService
+from bodyshift.business.services.auto_schedule_service import AutoScheduleService
 from bodyshift.business.services.chat_service import ChatService
 from bodyshift.business.services.checklist_service import ChecklistService
 from bodyshift.business.services.employee_service import EmployeeService
@@ -112,6 +113,11 @@ def wire_application_services(
         store_timezone=settings.store_timezone,
     )
     app.state.schedule_service = schedule_service
+    app.state.auto_schedule_service = AutoScheduleService(
+        uow_factory,
+        schedule_service=schedule_service,
+        store_timezone=settings.store_timezone,
+    )
     app.state.template_service = TemplateService(
         uow_factory,
         schedule_service=schedule_service,

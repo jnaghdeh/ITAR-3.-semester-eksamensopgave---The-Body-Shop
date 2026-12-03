@@ -305,6 +305,20 @@ export interface ScheduleDetail extends ScheduleSummary {
   budget_summary?: ScheduleBudgetSummary | null;
 }
 
+export type ScheduleAutoFillStrategy = "FILL_GAPS" | "REPLACE_DRAFT";
+
+export interface ScheduleAutoFillRequest {
+  strategy?: ScheduleAutoFillStrategy;
+}
+
+export interface ScheduleAutoFillResponse {
+  schedule: ScheduleDetail;
+  created_shifts_count: number;
+  reassigned_shifts_count: number;
+  unresolved_issues_da: string[];
+  summary_da: string;
+}
+
 export type TemplateApplyMode = "merge" | "replace";
 
 export interface ShiftTemplateItemRead {

@@ -321,6 +321,17 @@ class ScheduleDetailData:
 
 
 @dataclass(frozen=True, slots=True)
+class ScheduleAutoFillResultData:
+    """Result of deterministic draft auto-scheduling (`FR-033`, T146)."""
+
+    schedule: ScheduleDetailData
+    created_shifts_count: int
+    reassigned_shifts_count: int
+    unresolved_issues_da: tuple[str, ...]
+    summary_da: str
+
+
+@dataclass(frozen=True, slots=True)
 class ShiftTemplateItemData:
     """Domain representation of one shift slot inside a 1/2/4-week shift template (US-08)."""
 
