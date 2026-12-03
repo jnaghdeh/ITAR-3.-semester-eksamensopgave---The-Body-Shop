@@ -493,18 +493,6 @@ class ChatShiftContextData:
 
 
 @dataclass(frozen=True, slots=True)
-class ChatThreadItem:
-    """Domain representation of an accessible chat thread (GDPR-safe members)."""
-
-    id: UUID
-    thread_type: str
-    title: str | None
-    shift_context: ChatShiftContextData | None
-    members: tuple[ColleagueSummary, ...]
-    created_at: datetime
-
-
-@dataclass(frozen=True, slots=True)
 class ChatMessageItem:
     """Domain representation of a persisted chat message."""
 
@@ -515,6 +503,19 @@ class ChatMessageItem:
     body: str
     message_kind: str
     created_at: datetime
+
+
+@dataclass(frozen=True, slots=True)
+class ChatThreadItem:
+    """Domain representation of an accessible chat thread (GDPR-safe members)."""
+
+    id: UUID
+    thread_type: str
+    title: str | None
+    shift_context: ChatShiftContextData | None
+    members: tuple[ColleagueSummary, ...]
+    created_at: datetime
+    last_message: ChatMessageItem | None = None
 
 
 @dataclass(frozen=True, slots=True)

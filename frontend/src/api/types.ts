@@ -531,6 +531,7 @@ export interface ChatThreadRead {
   shift_context: ChatShiftContext | null;
   members: EmployeeColleagueSummary[];
   created_at: string;
+  last_message?: ChatMessageRead | null;
 }
 
 export interface ChatMessageCreate {

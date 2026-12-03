@@ -283,8 +283,8 @@ export function PlanlaeggerPage() {
     date: toIsoDate(new Date()),
     shift_type_id: "",
     employee_id: "",
-    start_time: "10:00",
-    end_time: "16:00",
+    start_time: "09:45",
+    end_time: "15:45",
     break_minutes: "30",
     notes: "",
   });
@@ -607,17 +607,35 @@ export function PlanlaeggerPage() {
     }
   };
 
+  const defaultShiftTimesForType = (
+    shiftTypeCode?: string
+  ): { start_time: string; end_time: string; break_minutes: string } => {
+    switch (shiftTypeCode) {
+      case "AABNEVAGT":
+        return { start_time: "09:45", end_time: "15:45", break_minutes: "30" };
+      case "LUKKEVAGT":
+        return { start_time: "13:15", end_time: "19:15", break_minutes: "30" };
+      case "VAREOPFYLDNING":
+        return { start_time: "08:00", end_time: "12:00", break_minutes: "0" };
+      case "MELLEMVAGT":
+      default:
+        return { start_time: "11:00", end_time: "16:00", break_minutes: "0" };
+    }
+  };
+
   const openCreateShiftDrawer = (dateStr: string) => {
     setEditingShift(null);
     setConfirmDeleteShift(false);
     setShiftFormError(null);
+    const defaultType = shiftTypes[0];
+    const defaults = defaultShiftTimesForType(defaultType?.code);
     setShiftForm({
       date: dateStr,
-      shift_type_id: shiftTypes[0]?.id ?? "",
+      shift_type_id: defaultType?.id ?? "",
       employee_id: "",
-      start_time: "10:00",
-      end_time: "16:30",
-      break_minutes: "30",
+      start_time: defaults.start_time,
+      end_time: defaults.end_time,
+      break_minutes: defaults.break_minutes,
       notes: "",
     });
     setDrawerOpen(true);
@@ -2134,12 +2152,23 @@ export function PlanlaeggerPage() {
                   id="shift-type"
                   required
                   value={shiftForm.shift_type_id}
-                  onChange={(e) =>
-                    setShiftForm((prev) => ({
-                      ...prev,
-                      shift_type_id: e.target.value,
-                    }))
-                  }
+                  onChange={(e) => {
+                    const nextId = e.target.value;
+                    const chosen = shiftTypes.find((st) => st.id === nextId);
+                    setShiftForm((prev) => {
+                      if (editingShift) {
+                        return { ...prev, shift_type_id: nextId };
+                      }
+                      const defaults = defaultShiftTimesForType(chosen?.code);
+                      return {
+                        ...prev,
+                        shift_type_id: nextId,
+                        start_time: defaults.start_time,
+                        end_time: defaults.end_time,
+                        break_minutes: defaults.break_minutes,
+                      };
+                    });
+                  }}
                   className="mt-1 min-h-[44px] w-full rounded-xl border border-stone-300 bg-white px-3.5 text-sm text-stone-900"
                 >
                   {shiftTypes.map((st) => (
@@ -2148,6 +2177,28 @@ export function PlanlaeggerPage() {
                     </option>
                   ))}
                 </select>
+                {(() => {
+                  const chosen = shiftTypes.find(
+                    (st) => st.id === shiftForm.shift_type_id
+                  );
+                  if (chosen?.code === "AABNEVAGT") {
+                    return (
+                      <p className="mt-1 text-xs text-stone-500">
+                        Åbnevagt skal starte senest ved butikkens åbningstid
+                        (anbefalet mødetid kl. 09:45 til klargøring og kasse).
+                      </p>
+                    );
+                  }
+                  if (chosen?.code === "LUKKEVAGT") {
+                    return (
+                      <p className="mt-1 text-xs text-stone-500">
+                        Lukkevagt skal slutte tidligst ved butikkens lukketid
+                        (anbefalet sluttid 15 min. efter lukning).
+                      </p>
+                    );
+                  }
+                  return null;
+                })()}
               </div>
 
               <div>

@@ -139,6 +139,7 @@ class ChatService:
         employees: Mapping[UUID, EmployeeRecord],
         shift: ShiftRecord | None = None,
         shift_types: Mapping[UUID, ShiftTypeRecord] | None = None,
+        last_message: ChatMessageRecord | None = None,
     ) -> ChatThreadItem:
         member_summaries: list[ColleagueSummary] = []
         seen: set[UUID] = set()
@@ -164,6 +165,7 @@ class ChatService:
             shift_context=shift_ctx,
             members=tuple(member_summaries),
             created_at=thread.created_at,
+            last_message=_to_message_item(last_message) if last_message is not None else None,
         )
 
     def _chat_message_ws_payload(
@@ -298,7 +300,9 @@ class ChatService:
 
                 employees = {emp.id: emp for emp in uow.employees.list_all_with_competencies()}
                 shift_types = {st.id: st for st in uow.store_settings.list_shift_types()}
-                members_by_thread = uow.chat.list_members_for_threads([t.id for t in threads])
+                thread_ids = [t.id for t in threads]
+                members_by_thread = uow.chat.list_members_for_threads(thread_ids)
+                latest_by_thread = uow.chat.list_latest_messages_for_threads(thread_ids)
 
                 items: list[ChatThreadItem] = []
                 for thread in threads:
@@ -314,6 +318,7 @@ class ChatService:
                             employees=employees,
                             shift=shift,
                             shift_types=shift_types,
+                            last_message=latest_by_thread.get(thread.id),
                         )
                     )
                 return items
@@ -378,12 +383,14 @@ class ChatService:
                         member_ids=initial_members,
                     )
                     members = uow.chat.list_thread_members(thread.id)
+                    latest_by_thread = uow.chat.list_latest_messages_for_threads([thread.id])
                     return self._build_thread_item(
                         thread,
                         members_records=members,
                         employees=employees,
                         shift=shift,
                         shift_types=shift_types,
+                        last_message=latest_by_thread.get(thread.id),
                     )
 
                 # DIRECT_1_TO_1
@@ -402,10 +409,12 @@ class ChatService:
 
                 thread = uow.chat.get_or_create_direct_thread(caller.id, other_employee_id)
                 members = uow.chat.list_thread_members(thread.id)
+                latest_by_thread = uow.chat.list_latest_messages_for_threads([thread.id])
                 return self._build_thread_item(
                     thread,
                     members_records=members,
                     employees=employees,
+                    last_message=latest_by_thread.get(thread.id),
                 )
         except (ConflictError, ForbiddenError, NotFoundError, ValidationError):
             raise

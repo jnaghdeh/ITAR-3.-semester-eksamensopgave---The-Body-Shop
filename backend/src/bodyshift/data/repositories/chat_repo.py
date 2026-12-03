@@ -411,6 +411,42 @@ class ChatRepository:
 
         return run_db_operation(_exec)
 
+    def list_latest_messages_for_threads(
+        self,
+        thread_ids: Sequence[UUID],
+    ) -> dict[UUID, ChatMessageRecord]:
+        """Batch-load the single newest message per thread keyed by `thread_id`."""
+        unique_ids = list(dict.fromkeys(thread_ids))
+        if not unique_ids:
+            return {}
+
+        def _exec() -> dict[UUID, ChatMessageRecord]:
+            latest: dict[UUID, ChatMessageRecord] = {}
+            with self._conn.cursor() as cur:
+                cur.execute(
+                    """
+                    SELECT DISTINCT ON (cm.thread_id)
+                        cm.id,
+                        cm.thread_id,
+                        cm.sender_id,
+                        e.full_name AS sender_name,
+                        cm.body,
+                        cm.message_kind,
+                        cm.created_at
+                    FROM chat_messages cm
+                    JOIN employees e ON e.id = cm.sender_id
+                    WHERE cm.thread_id = ANY(%s)
+                    ORDER BY cm.thread_id ASC, cm.created_at DESC, cm.id DESC
+                    """,
+                    (unique_ids,),
+                )
+                for row in cur.fetchall():
+                    msg = _row_to_message(row)
+                    latest[msg.thread_id] = msg
+            return latest
+
+        return run_db_operation(_exec)
+
     def list_messages(
         self,
         thread_id: UUID,

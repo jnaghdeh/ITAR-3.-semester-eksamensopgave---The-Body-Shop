@@ -73,6 +73,11 @@ def _to_thread_dto(item: ChatThreadItem) -> ChatThreadRead:
             for member in item.members
         ],
         created_at=item.created_at,
+        last_message=(
+            _to_message_dto(item.last_message)
+            if item.last_message is not None
+            else None
+        ),
     )
 
 

@@ -25,8 +25,10 @@ from bodyshift.business.models import StoreOpeningHour
 from bodyshift.business.rules.competencies import (
     RULE_KEYHOLDER_COVERAGE,
     RULE_NYANSAT_SUPERVISION,
+    RULE_SHIFT_TYPE_HOURS,
     check_day_keyholder_coverage,
     check_nyansat_supervision_for_date,
+    check_shift_type_hours,
     check_vareopfyldning_keyholder,
 )
 from bodyshift.business.rules.labour_law import RuleEmployeeInput, RuleShiftInput
@@ -329,3 +331,81 @@ def test_nyansat_full_overlap_relay_multitag_and_sick_supervisor() -> None:
     )
     assert len(sick_sup_warn) == 1
     assert sick_sup_warn[0].rule_code == RULE_NYANSAT_SUPERVISION
+
+
+# =============================================================================
+# Rule 9: SHIFT_TYPE_HOURS (T152 strict boundaries)
+# =============================================================================
+
+
+def test_t152_shift_type_hours_enforces_strict_open_and_close_boundaries() -> None:
+    kh = _emp("Anna Jacobsen", ("AABNE_LUKKEANSVARLIG", "ERFAREN"))
+    hours = _default_opening_hours()
+    tuesday = date(2026, 6, 9)  # open 10:00-19:00
+    saturday = date(2026, 6, 13)  # open 10:00-16:30
+
+    # Valid Åbnevagt: 09:45-15:45 and 10:00-16:00 -> PASS
+    assert (
+        check_shift_type_hours(
+            shift=_shift(kh.id, tuesday, (9, 45), (15, 45), shift_type_code="AABNEVAGT"),
+            opening_hours=hours,
+        )
+        == []
+    )
+    assert (
+        check_shift_type_hours(
+            shift=_shift(kh.id, tuesday, (10, 0), (16, 0), shift_type_code="AABNEVAGT"),
+            opening_hours=hours,
+        )
+        == []
+    )
+
+    # Invalid Åbnevagt starting 10:01 or 10:15 (after 10:00 opening) -> FAIL
+    late_open = check_shift_type_hours(
+        shift=_shift(kh.id, tuesday, (10, 15), (16, 15), shift_type_code="AABNEVAGT"),
+        opening_hours=hours,
+    )
+    assert len(late_open) == 1
+    assert late_open[0].rule_code == RULE_SHIFT_TYPE_HOURS
+    assert late_open[0].severity == "BLOCKING"
+    assert "senest kl. 10:00" in late_open[0].message_da
+
+    # Valid Lukkevagt: 13:15-19:15 and 13:00-19:00 (weekday), 11:00-16:30 (Saturday) -> PASS
+    assert (
+        check_shift_type_hours(
+            shift=_shift(kh.id, tuesday, (13, 15), (19, 15), shift_type_code="LUKKEVAGT"),
+            opening_hours=hours,
+        )
+        == []
+    )
+    assert (
+        check_shift_type_hours(
+            shift=_shift(kh.id, tuesday, (13, 0), (19, 0), shift_type_code="LUKKEVAGT"),
+            opening_hours=hours,
+        )
+        == []
+    )
+    assert (
+        check_shift_type_hours(
+            shift=_shift(
+                kh.id,
+                saturday,
+                (11, 0),
+                (16, 30),
+                shift_type_code="LUKKEVAGT",
+                break_minutes=0,
+            ),
+            opening_hours=hours,
+        )
+        == []
+    )
+
+    # Invalid Lukkevagt ending 18:45 (before 19:00 closing) -> FAIL
+    early_close = check_shift_type_hours(
+        shift=_shift(kh.id, tuesday, (12, 45), (18, 45), shift_type_code="LUKKEVAGT"),
+        opening_hours=hours,
+    )
+    assert len(early_close) == 1
+    assert early_close[0].rule_code == RULE_SHIFT_TYPE_HOURS
+    assert early_close[0].severity == "BLOCKING"
+    assert "tidligst kl. 19:00" in early_close[0].message_da

@@ -60,6 +60,18 @@ class ChatShiftContext(BaseModel):
     open_status: ShiftOpenStatusEnum
 
 
+class ChatMessageRead(BaseModel):
+    """Response DTO for a persisted chat message."""
+
+    id: UUID
+    thread_id: UUID
+    sender_id: UUID
+    sender_name: str
+    body: str
+    message_kind: ChatMessageKindEnum
+    created_at: datetime
+
+
 class ChatThreadRead(BaseModel):
     """Response DTO representing an accessible chat thread."""
 
@@ -69,6 +81,7 @@ class ChatThreadRead(BaseModel):
     shift_context: ChatShiftContext | None = None
     members: list[EmployeeColleagueSummary] = Field(default_factory=list)
     created_at: datetime
+    last_message: ChatMessageRead | None = None
 
 
 class ChatMessageCreate(BaseModel):
@@ -87,15 +100,3 @@ class ChatMessageCreate(BaseModel):
         if len(cleaned) > 2000:
             raise ValueError("Beskeden må højst indeholde 2000 tegn.")
         return cleaned
-
-
-class ChatMessageRead(BaseModel):
-    """Response DTO for a persisted chat message."""
-
-    id: UUID
-    thread_id: UUID
-    sender_id: UUID
-    sender_name: str
-    body: str
-    message_kind: ChatMessageKindEnum
-    created_at: datetime

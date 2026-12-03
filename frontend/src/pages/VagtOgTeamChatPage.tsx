@@ -20,6 +20,7 @@ import {
   useMemo,
   useRef,
   useState,
+  type CSSProperties,
   type FormEvent,
 } from "react";
 import { Link, useSearchParams } from "react-router-dom";
@@ -127,6 +128,18 @@ function formatMessageTimeDa(iso: string): string {
   }
 }
 
+export function formatLastMessagePreview(
+  msg: ChatMessageRead,
+  currentUserId?: string
+): string {
+  const firstName =
+    currentUserId && msg.sender_id === currentUserId
+      ? "Dig"
+      : msg.sender_name.trim().split(/\s+/)[0] || msg.sender_name;
+  const compactBody = msg.body.replace(/\s+/g, " ").trim();
+  return `${firstName}: ${compactBody}`;
+}
+
 function isChatMessageWsData(data: unknown): data is ChatMessageRead {
   if (typeof data !== "object" || data === null) {
     return false;
@@ -187,7 +200,8 @@ export function VagtOgTeamChatPage() {
     Boolean(shiftIdParam || threadIdParam)
   );
 
-  const messagesEndRef = useRef<HTMLDivElement | null>(null);
+  const messagesContainerRef = useRef<HTMLDivElement | null>(null);
+  const messageLoadSeqRef = useRef(0);
   const activeThreadIdRef = useRef<string | null>(selectedThreadId);
   useEffect(() => {
     activeThreadIdRef.current = selectedThreadId;
@@ -243,19 +257,34 @@ export function VagtOgTeamChatPage() {
 
   const loadMessages = useCallback(
     async (threadId: string, opts?: { silent?: boolean }) => {
+      const seq = ++messageLoadSeqRef.current;
       if (!opts?.silent) {
         setIsLoadingMessages(true);
       }
       setThreadErrorDa(null);
       try {
         const list = await fetchChatMessages(threadId);
-        if (activeThreadIdRef.current === threadId) {
+        if (
+          activeThreadIdRef.current === threadId &&
+          messageLoadSeqRef.current === seq
+        ) {
           setMessages(list);
+          const newest = list.length > 0 ? list[list.length - 1] : null;
+          if (newest) {
+            setThreads((prev) =>
+              prev.map((t) =>
+                t.id === threadId ? { ...t, last_message: newest } : t
+              )
+            );
+          }
         }
         markChatThreadReadLocally(threadId);
         void refreshNotifications();
       } catch (err) {
-        if (activeThreadIdRef.current === threadId) {
+        if (
+          activeThreadIdRef.current === threadId &&
+          messageLoadSeqRef.current === seq
+        ) {
           setThreadErrorDa(
             err instanceof ApiError
               ? err.detail
@@ -263,7 +292,10 @@ export function VagtOgTeamChatPage() {
           );
         }
       } finally {
-        if (activeThreadIdRef.current === threadId) {
+        if (
+          activeThreadIdRef.current === threadId &&
+          messageLoadSeqRef.current === seq
+        ) {
           setIsLoadingMessages(false);
         }
       }
@@ -318,26 +350,31 @@ export function VagtOgTeamChatPage() {
 
   // Sync URL `threadId` query parameter when navigated externally
   useEffect(() => {
-    if (threadIdParam && threadIdParam !== selectedThreadId) {
+    if (threadIdParam && threadIdParam !== activeThreadIdRef.current) {
       setSelectedThreadId(threadIdParam);
       setMobileShowDetail(true);
     }
-  }, [threadIdParam, selectedThreadId]);
+  }, [threadIdParam]);
 
   // Fetch messages whenever active thread changes
   useEffect(() => {
     if (!selectedThreadId) {
       setMessages([]);
+      setIsLoadingMessages(false);
       return;
     }
     setTakeoverErrorDa(null);
     void loadMessages(selectedThreadId);
   }, [selectedThreadId, loadMessages]);
 
-  // Auto-scroll to latest message
+  // Scroll only the internal messages pane (never the outer browser page)
   useEffect(() => {
-    messagesEndRef.current?.scrollIntoView({ behavior: "smooth" });
-  }, [messages.length, selectedThreadId]);
+    const container = messagesContainerRef.current;
+    if (!container || isLoadingMessages) {
+      return;
+    }
+    container.scrollTop = container.scrollHeight;
+  }, [messages.length, selectedThreadId, isLoadingMessages]);
 
   // Real-time WebSocket subscription for live chat messages & shift/swap updates
   useEffect(() => {
@@ -369,18 +406,18 @@ export function VagtOgTeamChatPage() {
           }
         }
 
-        // Bump thread to top or load newly created thread if unseen
+        // Bump thread to top with updated last_message preview, or load newly created thread
         setThreads((prev) => {
           const idx = prev.findIndex((t) => t.id === incoming.thread_id);
           if (idx === -1) {
             void loadThreadsAndContext({ silent: true });
             return prev;
           }
-          if (idx === 0) {
-            return prev;
-          }
-          const target = prev[idx];
-          return [target, ...prev.slice(0, idx), ...prev.slice(idx + 1)];
+          const updatedThread: ChatThreadRead = {
+            ...prev[idx],
+            last_message: incoming,
+          };
+          return [updatedThread, ...prev.slice(0, idx), ...prev.slice(idx + 1)];
         });
       } else if (
         envelope.event === "shift.updated" ||
@@ -550,6 +587,17 @@ export function VagtOgTeamChatPage() {
       setMessages((prev) =>
         prev.some((m) => m.id === created.id) ? prev : [...prev, created]
       );
+      setThreads((prev) => {
+        const idx = prev.findIndex((t) => t.id === activeThread.id);
+        if (idx === -1) {
+          return prev;
+        }
+        const updatedThread: ChatThreadRead = {
+          ...prev[idx],
+          last_message: created,
+        };
+        return [updatedThread, ...prev.slice(0, idx), ...prev.slice(idx + 1)];
+      });
     } catch (err) {
       // Preserve unsaved draft on 503/network/409 errors per Constitution Principle V
       setThreadErrorDa(
@@ -946,35 +994,67 @@ export function VagtOgTeamChatPage() {
                       </div>
 
                       {ctx ? (
-                        <div className="flex flex-wrap items-center gap-1.5 text-xs text-stone-600">
-                          <span
-                            style={{
-                              backgroundColor: `${ctx.color_hex}1A`,
-                              color: ctx.color_hex,
-                            }}
-                            className="rounded-full px-2 py-0.5 text-[10px] font-semibold"
-                          >
-                            {ctx.shift_type_name_da}
-                          </span>
-                          <span>
-                            {formatShiftTimeDa(ctx.starts_at)}–
-                            {formatShiftTimeDa(ctx.ends_at)}
-                          </span>
-                          {ctx.open_status === "LEDIG_GRUNDET_SYGDOM" ? (
-                            <span className="rounded-full bg-red-100 px-2 py-0.5 text-[10px] font-semibold text-red-900">
-                              Ledig grundet Sygdom
+                        <div className="space-y-1">
+                          <div className="flex flex-wrap items-center gap-1.5 text-xs text-stone-600">
+                            <span
+                              style={
+                                {
+                                  backgroundColor: `${ctx.color_hex}1A`,
+                                  color: ctx.color_hex,
+                                  "--shift-color": ctx.color_hex,
+                                } as CSSProperties
+                              }
+                              className="shift-type-badge rounded-full px-2 py-0.5 text-[10px] font-semibold"
+                            >
+                              {ctx.shift_type_name_da}
                             </span>
-                          ) : ctx.open_status === "LEDIG_VAGT" ? (
-                            <span className="rounded-full bg-emerald-100 px-2 py-0.5 text-[10px] font-semibold text-emerald-900">
-                              Ledig vagt
+                            <span>
+                              {formatShiftTimeDa(ctx.starts_at)}–
+                              {formatShiftTimeDa(ctx.ends_at)}
                             </span>
-                          ) : null}
+                            {ctx.open_status === "LEDIG_GRUNDET_SYGDOM" ? (
+                              <span className="rounded-full bg-red-100 px-2 py-0.5 text-[10px] font-semibold text-red-900">
+                                Ledig grundet Sygdom
+                              </span>
+                            ) : ctx.open_status === "LEDIG_VAGT" ? (
+                              <span className="rounded-full bg-emerald-100 px-2 py-0.5 text-[10px] font-semibold text-emerald-900">
+                                Ledig vagt
+                              </span>
+                            ) : null}
+                          </div>
+                          {thread.last_message && (
+                            <p
+                              className={[
+                                "truncate text-xs",
+                                threadUnreadCount > 0
+                                  ? "font-medium text-stone-800"
+                                  : "text-stone-500",
+                              ].join(" ")}
+                            >
+                              {formatLastMessagePreview(
+                                thread.last_message,
+                                user?.id
+                              )}
+                            </p>
+                          )}
                         </div>
                       ) : (
-                        <p className="text-xs text-stone-500">
-                          {thread.thread_type === "STORE_GROUP"
-                            ? "Fælles butikschat"
-                            : "Direkte besked"}
+                        <p
+                          className={[
+                            "truncate text-xs",
+                            thread.last_message && threadUnreadCount > 0
+                              ? "font-medium text-stone-800"
+                              : "text-stone-500",
+                          ].join(" ")}
+                        >
+                          {thread.last_message
+                            ? formatLastMessagePreview(
+                                thread.last_message,
+                                user?.id
+                              )
+                            : thread.thread_type === "STORE_GROUP"
+                              ? "Fælles butikschat"
+                              : "Direkte besked"}
                         </p>
                       )}
                     </button>
@@ -989,7 +1069,7 @@ export function VagtOgTeamChatPage() {
         <section
           aria-label="Aktiv chattråd"
           className={[
-            "flex min-h-[520px] flex-col overflow-hidden rounded-2xl border border-stone-200 bg-white shadow-sm lg:col-span-8",
+            "flex h-[min(680px,calc(100vh-14rem))] min-h-[460px] flex-col overflow-hidden rounded-2xl border border-stone-200 bg-white shadow-sm lg:col-span-8",
             mobileShowDetail ? "flex" : "hidden lg:flex",
           ].join(" ")}
         >
@@ -1041,11 +1121,14 @@ export function VagtOgTeamChatPage() {
                         {/* Contextual Shift Header (Date, Time, Shift Type, Open Status) */}
                         <div className="flex flex-wrap items-center gap-2">
                           <span
-                            style={{
-                              backgroundColor: `${activeShiftCtx.color_hex}1A`,
-                              color: activeShiftCtx.color_hex,
-                            }}
-                            className="inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-xs font-semibold"
+                            style={
+                              {
+                                backgroundColor: `${activeShiftCtx.color_hex}1A`,
+                                color: activeShiftCtx.color_hex,
+                                "--shift-color": activeShiftCtx.color_hex,
+                              } as CSSProperties
+                            }
+                            className="shift-type-badge inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-xs font-semibold"
                           >
                             <Calendar className="h-3.5 w-3.5" aria-hidden={true} />
                             {activeShiftCtx.shift_type_name_da}
@@ -1262,6 +1345,7 @@ export function VagtOgTeamChatPage() {
 
               {/* Live Messages Feed */}
               <div
+                ref={messagesContainerRef}
                 aria-live="polite"
                 className="flex-1 space-y-3 overflow-y-auto bg-stone-50/40 p-4"
               >
@@ -1356,7 +1440,6 @@ export function VagtOgTeamChatPage() {
                     );
                   })
                 )}
-                <div ref={messagesEndRef} />
               </div>
 
               {/* Composer or Read-Only Archive Lock */}

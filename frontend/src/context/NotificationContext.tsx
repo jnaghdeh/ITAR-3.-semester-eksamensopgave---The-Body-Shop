@@ -491,6 +491,33 @@ export function NotificationProvider({ children }: { children: ReactNode }) {
     onPasswordChangeRequired: handleWsPasswordChangeRequired,
   });
 
+  const refreshNotifications = useCallback(
+    () => store.refreshNotifications(),
+    [store]
+  );
+
+  const markAsRead = useCallback(
+    (id: string) => store.markAsRead(id),
+    [store]
+  );
+
+  const markChatThreadReadLocally = useCallback(
+    (threadId?: string) => store.markChatThreadReadLocally(threadId),
+    [store]
+  );
+
+  const pushToast = useCallback(
+    (toast: Omit<ToastItem, "id">) => {
+      store.pushToast(toast);
+    },
+    [store]
+  );
+
+  const dismissToast = useCallback(
+    (id: string) => store.dismissToast(id),
+    [store]
+  );
+
   const value = useMemo<NotificationContextValue>(() => {
     const unreadChatCount = snapshot.notifications.filter(
       (n) =>
@@ -504,17 +531,23 @@ export function NotificationProvider({ children }: { children: ReactNode }) {
       isLoading: snapshot.isLoading,
       wsStatus,
       toasts: snapshot.toasts,
-      refreshNotifications: () => store.refreshNotifications(),
-      markAsRead: (id) => store.markAsRead(id),
-      markChatThreadReadLocally: (threadId?: string) =>
-        store.markChatThreadReadLocally(threadId),
-      pushToast: (toast) => {
-        store.pushToast(toast);
-      },
-      dismissToast: (id) => store.dismissToast(id),
+      refreshNotifications,
+      markAsRead,
+      markChatThreadReadLocally,
+      pushToast,
+      dismissToast,
       subscribeWsEvent,
     };
-  }, [snapshot, wsStatus, store, subscribeWsEvent]);
+  }, [
+    snapshot,
+    wsStatus,
+    refreshNotifications,
+    markAsRead,
+    markChatThreadReadLocally,
+    pushToast,
+    dismissToast,
+    subscribeWsEvent,
+  ]);
 
   return (
     <NotificationContext.Provider value={value}>

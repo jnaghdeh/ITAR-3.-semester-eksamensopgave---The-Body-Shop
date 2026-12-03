@@ -6,6 +6,7 @@
  * *Vareopfyldning*).
  */
 
+import type { CSSProperties } from "react";
 import { Link } from "react-router-dom";
 import {
   AlertTriangle,
@@ -133,8 +134,14 @@ export function ShiftCard({
     >
       <div className="flex flex-wrap items-center justify-between gap-1.5">
         <span
-          style={{ backgroundColor: `${shift.color_hex}1A`, color: shift.color_hex }}
-          className="inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-semibold"
+          style={
+            {
+              backgroundColor: `${shift.color_hex}1A`,
+              color: shift.color_hex,
+              "--shift-color": shift.color_hex,
+            } as CSSProperties
+          }
+          className="shift-type-badge inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-semibold"
         >
           <ShiftTypeIcon code={shift.shift_type_code} />
           {shift.shift_type_name_da}

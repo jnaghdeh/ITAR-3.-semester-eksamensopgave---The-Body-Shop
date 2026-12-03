@@ -11,8 +11,10 @@
  */
 
 import { useCallback, useEffect, useMemo, useState, type FormEvent } from "react";
+import { Link } from "react-router-dom";
 import {
   AlertCircle,
+  ArrowRight,
   CalendarClock,
   CalendarOff,
   CheckCircle2,
@@ -1074,7 +1076,27 @@ export function UtilgaengelighedPage() {
                       </div>
 
                       <div className="flex shrink-0 flex-wrap items-center gap-2">
-                        {locked ? (
+                        {isManager &&
+                        !recordedByManagerOnBehalf &&
+                        rec.employee_id !== user?.id ? (
+                          <Link
+                            to="/fravaer"
+                            className={[
+                              "inline-flex min-h-[44px] items-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-semibold transition",
+                              rec.status === "AFVENTER"
+                                ? "bg-brand-800 text-white shadow-sm hover:bg-brand-900"
+                                : "border border-brand-200 bg-brand-50 text-brand-900 hover:bg-brand-100",
+                            ].join(" ")}
+                          >
+                            {rec.status === "AFVENTER"
+                              ? "Gå til godkendelse"
+                              : "Se i fraværskalender"}
+                            <ArrowRight
+                              className="h-3.5 w-3.5"
+                              aria-hidden={true}
+                            />
+                          </Link>
+                        ) : locked ? (
                           <span className="inline-flex min-h-[40px] items-center gap-1.5 rounded-xl border border-amber-200 bg-amber-50 px-3 py-1.5 text-xs font-medium text-amber-900">
                             <Lock className="h-3.5 w-3.5" aria-hidden={true} />
                             Låst · Kontakt butikschef

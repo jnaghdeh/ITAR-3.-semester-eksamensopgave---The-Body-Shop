@@ -13,7 +13,14 @@
  * - Responsive down to 375px width with zero horizontal scrolling and `>= 44x44px` touch targets.
  */
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type CSSProperties,
+} from "react";
 import { Link } from "react-router-dom";
 import {
   AlertTriangle,
@@ -904,11 +911,14 @@ export function MinVagtplanPage() {
                   </div>
 
                   <span
-                    style={{
-                      backgroundColor: `${shift.color_hex}1A`,
-                      color: shift.color_hex,
-                    }}
-                    className="inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-semibold"
+                    style={
+                      {
+                        backgroundColor: `${shift.color_hex}1A`,
+                        color: shift.color_hex,
+                        "--shift-color": shift.color_hex,
+                      } as CSSProperties
+                    }
+                    className="shift-type-badge inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-semibold"
                   >
                     <ShiftTypeIcon code={shift.shift_type_code} />
                     {shift.shift_type_name_da}

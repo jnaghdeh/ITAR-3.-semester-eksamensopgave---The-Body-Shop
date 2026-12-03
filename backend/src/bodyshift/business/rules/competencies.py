@@ -44,7 +44,6 @@ SUPERVISOR_COMPETENCIES = frozenset({EXPERIENCED_COMPETENCY, KEYHOLDER_COMPETENC
 RESTOCKING_SHIFT_TYPE_CODE = "VAREOPFYLDNING"
 KEYHOLDER_WINDOW_MINUTES = 30
 MIN_STAFFING_COUNT = 2
-SHIFT_TYPE_WINDOW_MINUTES = 30
 
 
 def _to_utc(dt: datetime, tz: ZoneInfo) -> datetime:
@@ -425,45 +424,40 @@ def check_shift_type_hours(
 
     s_start = _to_utc(shift.starts_at, tz)
     s_end = _to_utc(shift.ends_at, tz)
-    window_delta = timedelta(minutes=SHIFT_TYPE_WINDOW_MINUTES)
     date_str = _fmt_date_da(local_day)
 
-    if code == "AABNEVAGT":
-        latest_start = open_start + window_delta
-        if s_start > latest_start or s_end <= open_start:
-            return [
-                ComplianceWarningData(
-                    rule_code=RULE_SHIFT_TYPE_HOURS,
-                    severity="BLOCKING",
-                    employee_id=shift.employee_id,
-                    local_date=local_day,
-                    message_da=(
-                        f"Åbnevagt d. {date_str} ({_fmt_hhmm(s_start, tz)}–{_fmt_hhmm(s_end, tz)}) "
-                        f"passer ikke til butikkens åbningstid kl. {_fmt_hhmm(open_start, tz)} – "
-                        f"en åbnevagt skal starte senest kl. {_fmt_hhmm(latest_start, tz)} og "
-                        f"dække åbningen."
-                    ),
-                    can_override=True,
-                )
-            ]
-    elif code == "LUKKEVAGT":
-        earliest_end = open_end - window_delta
-        if s_end < earliest_end or s_start >= open_end:
-            return [
-                ComplianceWarningData(
-                    rule_code=RULE_SHIFT_TYPE_HOURS,
-                    severity="BLOCKING",
-                    employee_id=shift.employee_id,
-                    local_date=local_day,
-                    message_da=(
-                        f"Lukkevagt d. {date_str} "
-                        f"({_fmt_hhmm(s_start, tz)}–{_fmt_hhmm(s_end, tz)}) "
-                        f"passer ikke til butikkens lukketid kl. {_fmt_hhmm(open_end, tz)} – "
-                        f"en lukkevagt skal slutte tidligst kl. {_fmt_hhmm(earliest_end, tz)} og "
-                        f"dække lukningen."
-                    ),
-                    can_override=True,
-                )
-            ]
+    if code == "AABNEVAGT" and (s_start > open_start or s_end <= open_start):
+        return [
+            ComplianceWarningData(
+                rule_code=RULE_SHIFT_TYPE_HOURS,
+                severity="BLOCKING",
+                employee_id=shift.employee_id,
+                local_date=local_day,
+                message_da=(
+                    f"Åbnevagt d. {date_str} ({_fmt_hhmm(s_start, tz)}–{_fmt_hhmm(s_end, tz)}) "
+                    f"passer ikke til butikkens åbningstid kl. {_fmt_hhmm(open_start, tz)} – "
+                    f"en åbnevagt skal starte senest kl. {_fmt_hhmm(open_start, tz)} "
+                    "(anbefalet mødetid kl. 09:45) og dække åbningen."
+                ),
+                can_override=True,
+            )
+        ]
+    if code == "LUKKEVAGT" and (s_end < open_end or s_start >= open_end):
+        return [
+            ComplianceWarningData(
+                rule_code=RULE_SHIFT_TYPE_HOURS,
+                severity="BLOCKING",
+                employee_id=shift.employee_id,
+                local_date=local_day,
+                message_da=(
+                    f"Lukkevagt d. {date_str} "
+                    f"({_fmt_hhmm(s_start, tz)}–{_fmt_hhmm(s_end, tz)}) "
+                    f"passer ikke til butikkens lukketid kl. {_fmt_hhmm(open_end, tz)} – "
+                    f"en lukkevagt skal slutte tidligst kl. {_fmt_hhmm(open_end, tz)} og "
+                    f"dække lukningen."
+                ),
+                can_override=True,
+            )
+        ]
 
     return []

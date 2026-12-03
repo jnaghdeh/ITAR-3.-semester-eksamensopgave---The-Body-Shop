@@ -44,6 +44,10 @@ from bodyshift.business.models import (
     StoreOpeningHour,
     SwapRequestItem,
 )
+from bodyshift.business.rules.competencies import (
+    RULE_KEYHOLDER_COVERAGE,
+    is_keyholder,
+)
 from bodyshift.business.rules.engine import (
     CONTEXT_SWAP_APPROVAL,
     RuleEmployeeInput,
@@ -404,6 +408,43 @@ class SwapService:
             )
             warnings = _dedupe_warnings([*warnings, *counter_warnings])
 
+        # Enforce shift-role keyholder competency on Åbnevagt / Lukkevagt swaps & open-shift claims
+        # even when another keyholder happens to overlap opening/closing (e.g. Vareopfyldning).
+        role_warnings: list[ComplianceWarningData] = []
+        for target_shift, target_emp_id in (
+            (new_source, candidate_employee_id),
+            (new_counter, source_shift.employee_id if new_counter is not None else None),
+        ):
+            if target_shift is None or target_emp_id is None:
+                continue
+            code = (target_shift.shift_type_code or "").upper()
+            if code not in ("AABNEVAGT", "LUKKEVAGT"):
+                continue
+            cand_emp = employees.get(target_emp_id)
+            if cand_emp is not None and not is_keyholder(cand_emp.competencies):
+                shift_label = "Åbnevagten" if code == "AABNEVAGT" else "Lukkevagten"
+                day_str = (
+                    target_shift.local_date.strftime("%d/%m/%Y")
+                    if target_shift.local_date is not None
+                    else target_shift.starts_at.astimezone(self._tz).strftime("%d/%m/%Y")
+                )
+                role_warnings.append(
+                    ComplianceWarningData(
+                        rule_code=RULE_KEYHOLDER_COVERAGE,
+                        severity="BLOCKING",
+                        employee_id=target_emp_id,
+                        local_date=target_shift.local_date,
+                        message_da=(
+                            f"{shift_label} d. {day_str} kræver kompetencen "
+                            f"Åbne-/lukkeansvarlig ({cand_emp.full_name} mangler denne kompetence)."
+                        ),
+                        can_override=True,
+                    )
+                )
+
+        if role_warnings:
+            warnings = _dedupe_warnings([*warnings, *role_warnings])
+
         return warnings
 
     def _load_compliance_context(
@@ -618,6 +659,7 @@ class SwapService:
                         code="SHIFT_SICK_REPORTED",
                     )
 
+                was_already_open = shift.open_status == "LEDIG_VAGT"
                 updated = uow.schedules.update_shift(
                     shift.id,
                     open_status="LEDIG_VAGT",
@@ -626,19 +668,71 @@ class SwapService:
                 if updated is None:
                     raise NotFoundError("Vagten blev ikke fundet.")
 
-                shift_types = {st.id: st for st in uow.store_settings.list_shift_types()}
-                employees = {emp.id: emp for emp in uow.employees.list_all_with_competencies()}
-                overlapping = uow.schedules.list_shifts_in_window(
-                    updated.starts_at,
-                    updated.ends_at,
-                    schedule_status="UDGIVET",
+                (
+                    shift_types,
+                    employees,
+                    opening_hours,
+                    surrounding_shifts,
+                    surrounding_rule_shifts,
+                    closed_rule_te,
+                    rule_unavail,
+                ) = self._load_compliance_context(
+                    uow,
+                    min_day=updated.local_date,
+                    max_day=updated.local_date,
                 )
                 detail = _enrich_shift(
                     updated,
                     shift_types_by_id=shift_types,
                     employees_by_id=employees,
-                    all_shifts=overlapping,
+                    all_shifts=surrounding_shifts,
                 )
+
+                # Notify all eligible, active colleagues when a shift is newly posted open (FR-018)
+                notifications_to_dispatch: list[NotificationItem] = []
+                if not was_already_open and self._notification_service is not None:
+                    date_str, time_range = self._format_shift_window_da(
+                        updated.starts_at,
+                        updated.ends_at,
+                        updated.local_date,
+                    )
+                    st_rec = shift_types.get(updated.shift_type_id)
+                    st_name_da = st_rec.name_da if st_rec is not None else "Vagt"
+                    notif_inputs: list[NotificationInput] = []
+                    for emp in employees.values():
+                        if not emp.is_active or emp.id == caller.id:
+                            continue
+                        warnings = self._evaluate_candidate_swap(
+                            source_shift=updated,
+                            candidate_employee_id=emp.id,
+                            counter_shift=None,
+                            shift_types=shift_types,
+                            employees=employees,
+                            opening_hours=opening_hours,
+                            surrounding_rule_shifts=surrounding_rule_shifts,
+                            closed_rule_time_entries=closed_rule_te,
+                            rule_unavailability=rule_unavail,
+                        )
+                        if any(w.severity == "BLOCKING" for w in warnings):
+                            continue
+                        notif_inputs.append(
+                            NotificationInput(
+                                recipient_id=emp.id,
+                                category="SWAP_AND_SICK",
+                                title_da=f"Ny ledig vagt ({date_str})",
+                                body_da=(
+                                    f"{caller.full_name} har opslået sin {st_name_da.lower()} "
+                                    f"d. {date_str} ({time_range}) under Ledige vagter. "
+                                    "Du opfylder alle regler og kan byde ind direkte i appen."
+                                ),
+                                link_path="/vagtbytte",
+                            )
+                        )
+                    if notif_inputs:
+                        notifications_to_dispatch.extend(
+                            self._notification_service.persist_in_uow(uow, notif_inputs)
+                        )
+
                 ws_payload = {
                     "shift_id": str(updated.id),
                     "schedule_id": str(updated.schedule_id),
@@ -653,6 +747,8 @@ class SwapService:
         except DataError as exc:
             raise BodyShiftError() from exc
 
+        if notifications_to_dispatch and self._notification_service is not None:
+            self._notification_service.dispatch_notifications(notifications_to_dispatch)
         self._emit_ws_event("shift.updated", None, ws_payload)
         return detail
 

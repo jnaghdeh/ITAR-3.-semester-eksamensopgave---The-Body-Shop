@@ -17,7 +17,14 @@
  * - Real-time auto-refresh via `/ws` (`swap.updated`, `shift.updated`, `schedule.published`).
  */
 
-import { useCallback, useEffect, useMemo, useState, type FormEvent } from "react";
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useState,
+  type CSSProperties,
+  type FormEvent,
+} from "react";
 import { Link } from "react-router-dom";
 import {
   AlertCircle,
@@ -536,7 +543,7 @@ export function LedigeVagterOgByttePage() {
         pushToast({
           titleDa: "Vagt opslået under Ledige vagter",
           bodyDa:
-            "Kvalificerede og ledige kolleger kan nu se vagten og byde ind på den.",
+            "Kvalificerede og ledige kolleger har fået besked og kan nu byde ind på vagten.",
           linkPath: null,
           variant: "success",
         });
@@ -824,8 +831,13 @@ export function LedigeVagterOgByttePage() {
             aria-hidden={true}
           />
           {hasNonOverridable
-            ? `Blokeret regelkonflikt (${blocking.length}) – kan ikke tilsidesættes`
-            : `Regel- eller kompetencebrud (${blocking.length}) – kræver nød-override`}
+            ? `Blokeret – dobbeltbooking kan ikke tilsidesættes (${blocking.length})`
+            : `Regel- eller kompetencebrud (${blocking.length}) – kan kun godkendes med nød-override`}
+        </p>
+        <p className="text-[11px] text-red-800">
+          {hasNonOverridable
+            ? "En medarbejder kan ikke være planlagt på to overlappende vagter samtidig. Denne anmodning kan kun afvises."
+            : "Som butikschef kan du tilsidesætte reglen med en skriftlig begrundelse, der logges permanent."}
         </p>
         <ul className="list-disc space-y-0.5 pl-5 text-red-900">
           {blocking.map((w, idx) => (
@@ -848,12 +860,19 @@ export function LedigeVagterOgByttePage() {
         <button
           type="button"
           disabled={isActing || hasNonOverridable}
+          title={
+            hasNonOverridable
+              ? "Dobbeltbooking kan ikke tilsidesættes – brug Afvis i stedet."
+              : undefined
+          }
           onClick={() => void handleManagerDecision(req, "GODKEND")}
           className={[
             "inline-flex min-h-[44px] flex-1 items-center justify-center gap-1.5 rounded-xl px-4 py-2 text-sm font-semibold text-white shadow-sm transition disabled:cursor-not-allowed disabled:opacity-50",
-            blocking.length > 0
-              ? "bg-amber-700 hover:bg-amber-800"
-              : "bg-emerald-700 hover:bg-emerald-800",
+            hasNonOverridable
+              ? "bg-stone-500"
+              : blocking.length > 0
+                ? "bg-amber-700 hover:bg-amber-800"
+                : "bg-emerald-700 hover:bg-emerald-800",
           ].join(" ")}
         >
           {blocking.length > 0 ? (
@@ -863,9 +882,11 @@ export function LedigeVagterOgByttePage() {
           )}
           {isActing
             ? "Behandler…"
-            : blocking.length > 0
-              ? "Gennemse & nød-override"
-              : "Godkend"}
+            : hasNonOverridable
+              ? "Kan ikke godkendes (dobbeltbooking)"
+              : blocking.length > 0
+                ? "Gennemse & nød-override"
+                : "Godkend"}
         </button>
 
         <button
@@ -1235,6 +1256,16 @@ export function LedigeVagterOgByttePage() {
               const isSickOpen = shift.open_status === "LEDIG_GRUNDET_SYGDOM";
               const isOwnShift = shift.employee?.id === user?.id;
               const isClaiming = claimingShiftId === shift.id;
+              const hasOwnPendingClaim = Boolean(
+                user &&
+                  swapRequests.some(
+                    (req) =>
+                      req.source_shift_id === shift.id &&
+                      req.requester_id === user.id &&
+                      (req.status === "AFVENTER_CHEF" ||
+                        req.status === "AFVENTER_KOLLEGA")
+                  )
+              );
 
               return (
                 <article
@@ -1272,11 +1303,14 @@ export function LedigeVagterOgByttePage() {
                       </span>
 
                       <span
-                        style={{
-                          backgroundColor: `${shift.color_hex}1A`,
-                          color: shift.color_hex,
-                        }}
-                        className="rounded-full px-2.5 py-0.5 text-xs font-semibold"
+                        style={
+                          {
+                            backgroundColor: `${shift.color_hex}1A`,
+                            color: shift.color_hex,
+                            "--shift-color": shift.color_hex,
+                          } as CSSProperties
+                        }
+                        className="shift-type-badge rounded-full px-2.5 py-0.5 text-xs font-semibold"
                       >
                         {shift.shift_type_name_da}
                       </span>
@@ -1310,7 +1344,38 @@ export function LedigeVagterOgByttePage() {
                     )}
                   </div>
 
-                  {is_eligible ? (
+                  {hasOwnPendingClaim ? (
+                    <div className="mt-3.5 flex flex-col gap-2 border-t border-stone-100 pt-3 sm:flex-row sm:items-center sm:justify-between">
+                      <p className="inline-flex items-center gap-1.5 text-xs font-semibold text-sky-900">
+                        <Clock
+                          className="h-4 w-4 shrink-0"
+                          aria-hidden={true}
+                        />
+                        Dit bud afventer butikschefens godkendelse
+                      </p>
+                      <div className="flex flex-wrap items-center gap-2">
+                        <Link
+                          to={`/chat?shiftId=${shift.id}`}
+                          className="inline-flex min-h-[44px] flex-1 items-center justify-center gap-1.5 rounded-xl border border-brand-200 bg-brand-50 px-3.5 py-2 text-sm font-semibold text-brand-900 transition hover:bg-brand-100 sm:flex-none"
+                        >
+                          <MessageSquare
+                            className="h-4 w-4"
+                            aria-hidden={true}
+                          />
+                          Vagtchat
+                        </Link>
+                        <button
+                          type="button"
+                          disabled
+                          aria-disabled="true"
+                          className="inline-flex min-h-[44px] shrink-0 cursor-not-allowed items-center justify-center gap-1.5 rounded-xl border border-sky-200 bg-sky-50 px-4 py-2 text-sm font-semibold text-sky-900 opacity-80"
+                        >
+                          <Clock className="h-4 w-4" aria-hidden={true} />
+                          Bud afsendt
+                        </button>
+                      </div>
+                    </div>
+                  ) : is_eligible ? (
                     <div className="mt-3.5 flex flex-col gap-2 border-t border-stone-100 pt-3 sm:flex-row sm:items-center sm:justify-between">
                       <p className="inline-flex items-center gap-1.5 text-xs font-medium text-emerald-800">
                         <CheckCircle2
@@ -1343,8 +1408,8 @@ export function LedigeVagterOgByttePage() {
                     </div>
                   ) : (
                     <div className="mt-3.5 space-y-2 border-t border-stone-100 pt-3">
-                      <div className="flex flex-col gap-2 sm:flex-row sm:items-start sm:justify-between">
-                        <div className="space-y-1 text-xs text-stone-700">
+                      <div className="flex flex-col gap-2.5 sm:flex-row sm:items-start sm:justify-between">
+                        <div className="min-w-0 flex-1 space-y-1 rounded-xl border border-amber-200 bg-amber-50/70 p-3 text-xs text-amber-950">
                           <p className="inline-flex items-center gap-1.5 font-semibold text-amber-900">
                             <AlertCircle
                               className="h-4 w-4 shrink-0"
@@ -1352,9 +1417,9 @@ export function LedigeVagterOgByttePage() {
                             />
                             {isOwnShift
                               ? "Din egen opslåede vagt"
-                              : "Du kan ikke overtage denne vagt direkte:"}
+                              : "Du opfylder ikke kravene for at overtage denne vagt:"}
                           </p>
-                          <ul className="list-disc space-y-0.5 pl-5 text-stone-600">
+                          <ul className="list-disc space-y-0.5 pl-5 text-amber-900">
                             {ineligible_reasons_da.map((reason, idx) => (
                               <li key={idx}>{reason}</li>
                             ))}
@@ -1375,6 +1440,8 @@ export function LedigeVagterOgByttePage() {
                           <button
                             type="button"
                             disabled
+                            aria-disabled="true"
+                            title={ineligible_reasons_da.join(" ")}
                             className="inline-flex min-h-[44px] shrink-0 cursor-not-allowed items-center justify-center gap-1.5 rounded-xl border border-stone-200 bg-stone-100 px-4 py-2 text-sm font-semibold text-stone-400"
                           >
                             Kan ikke overtages
@@ -1765,11 +1832,26 @@ export function LedigeVagterOgByttePage() {
               const isPending =
                 req.status === "AFVENTER_KOLLEGA" ||
                 req.status === "AFVENTER_CHEF";
+              const isRejected =
+                req.status === "AFVIST_CHEF" ||
+                req.status === "AFVIST_KOLLEGA";
+              const isApproved = req.status === "GODKENDT";
+              const reviewerName = req.reviewed_by
+                ? (colleaguesById.get(req.reviewed_by)?.full_name ??
+                  "Butikschefen")
+                : "Butikschefen";
 
               return (
                 <article
                   key={req.id}
-                  className="rounded-2xl border border-stone-200 bg-white p-4 shadow-sm"
+                  className={[
+                    "rounded-2xl border p-4 shadow-sm",
+                    isRejected
+                      ? "border-red-300 border-l-4 border-l-red-600 bg-red-50/40"
+                      : isApproved
+                        ? "border-emerald-200 border-l-4 border-l-emerald-600 bg-white"
+                        : "border-stone-200 bg-white",
+                  ].join(" ")}
                 >
                   <div className="flex flex-wrap items-start justify-between gap-2">
                     <div>
@@ -1791,6 +1873,38 @@ export function LedigeVagterOgByttePage() {
                       {labelDa}
                     </span>
                   </div>
+
+                  {isRejected && (
+                    <div
+                      role="status"
+                      className="mt-3 flex items-start gap-2.5 rounded-xl border border-red-300 bg-red-50 px-3 py-2.5 text-xs text-red-950"
+                    >
+                      <XCircle
+                        className="mt-0.5 h-4 w-4 shrink-0 text-red-700"
+                        aria-hidden={true}
+                      />
+                      <div className="min-w-0 space-y-0.5">
+                        <p className="font-bold text-red-950">
+                          {req.status === "AFVIST_CHEF"
+                            ? `Afvist af butikschefen (${reviewerName})`
+                            : `Afvist af kollega (${targetName})`}
+                        </p>
+                        <p className="text-red-900">
+                          {req.status === "AFVIST_CHEF"
+                            ? "Butikschefen har afvist dette vagtbytte. Den oprindelige vagtplan forbliver uændret."
+                            : `${targetName} har afvist din bytteanmodning. Din oprindelige vagt er uændret.`}
+                        </p>
+                        {(req.reviewed_at || req.colleague_responded_at) && (
+                          <p className="text-[11px] text-red-800">
+                            Besluttet:{" "}
+                            {formatDanishDateTime(
+                              req.reviewed_at ?? req.colleague_responded_at ?? ""
+                            )}
+                          </p>
+                        )}
+                      </div>
+                    </div>
+                  )}
 
                   <div className="mt-3 space-y-1 text-xs text-stone-700">
                     <p>
