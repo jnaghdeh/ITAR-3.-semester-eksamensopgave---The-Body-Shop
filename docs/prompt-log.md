@@ -145,6 +145,14 @@
 - **Key Prompt Summary**: Explicitly instructed the agent to weave all 19 team-authored UI principles (OKLCH tokens, tabular numbers, kerning/leading, `safe-area` insets, `>= 44×44 px` touch targets & bigger hit areas, IME-safe `Enter` to submit, origin-aware `< 300ms` interruptible transitions, staging of focus, Gestalt grouping, low-motion high-frequency actions, and clear milestone feedback) into the `T138` UI/WCAG polish before running full backend/frontend test suites and E2E resilience checks.
 - **Human Review & Outcome**: Verified `220/220` backend tests, `0` `ruff` errors, `15/15` frontend tests, clean `tsc --noEmit && vite build`, live `200` on `:8080`/`:8081`, exact row-count persistence across `down`/`up` and `pg_dump`/`pg_restore`, and verified live `HTTP 503 DATABASE_UNAVAILABLE` + automatic `200` recovery on `docker compose stop/start db`.
 
+### `P-16` — Think-Aloud Usability Test Iterations & Batch 35 Red-Thread Alignment (`T176`–`T182`)
+- **Date**: 2026-12-04
+- **Spec Kit Phase**: Post-verification Usability Refinement — Batch 35 (`T176`–`T182`)
+- **Model**: Gemini 4 Hydrogen (XHigh)
+- **Intent**: Translate empirical findings from the team's think-aloud usability test (`context/team/Brugertest/brugertest-resultater.md`) into cohesive UX, seed, and cross-artefact specification updates while keeping every architectural, GDPR, and labour-law guardrail intact.
+- **Key Prompt Summary**: Team reviewed test observations and clarified design decisions across two alignment rounds: rename menu items (*Fraværsanmodning*, *Vagtoversigt*, *Chat*, keeping *Timer*), default staff swaps to *Nyt bytte*, add ~1.5s animated calculation loading on *Auto-udfyld kladde*, slim *Min vagtplan* into compact elongated shift rows with today-only inline *Stempel ind* / *Stempel ud* / finished status and click-through to *Vagtoversigt*, expand *Vagtoversigt* with staff-first *"Kun mine vagter"* default and clickable `<dialog>` shift details (co-workers, checklist, shift chat, *Byt vagt*, *Meld syg*), simplify *Lønkontrol & eksport* (date-grouped chronological view starting on *Kræver kontrol*, skipping fully auto-approved days, collapsed `<details>` budget panel), and enrich December `time_entries` across all 8 floor staff in `seed.py`.
+- **Human Review & Outcome**: Updated specs, tasks, and batches (`T176`–`T182`), rebuilt Docker containers, and verified `242/242` backend `pytest` tests (`0` `ruff` errors), clean `tsc --noEmit && vite build`, and `55/55` frontend tests (`batch35.test.mjs`).
+
 ---
 
 ## 3. AI Architecture Decisions Evaluated by the Team (`T2 › 10`)
@@ -164,4 +172,4 @@
 
 ## 4. Completion Status
 
-All 26 implementation batches (`T001`–`T140`) across Wave 1A, Wave 1B, Wave 1C, Wave 2, Wave 3, and Phase 22 Polish & Deliverables are complete and verified. See [docs/converge-report.md](./converge-report.md) for the final Spec Kit convergence audit.
+All 35 implementation batches (`T001`–`T182`) across Wave 1A, Wave 1B, Wave 1C, Wave 2, Wave 3, Phase 22 Polish & Deliverables, and Post-Verification Batches 27–35 are complete and verified. See [docs/converge-report.md](./converge-report.md) for the Wave 1–3 Spec Kit convergence audit.

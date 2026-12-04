@@ -68,7 +68,7 @@ Bed testpersonen åbne startsiden og logge ind:
 > **Opgave til testpersonen:**
 > *"Du har lige fundet ud af, at du har en eksamen i næste måned [vælg en åben dato i næste måneds åbne planlægningsperiode]. Indmeld til chefen, at du ikke kan arbejde den dag."*
 
-- **Observatør-fokus:** Forstår brugeren forskellen på *Utilgængelighed* og *Ferieønske*? Er deadline tydelig? Giver status og knapper mening efter indsendelse?
+- **Observatør-fokus:** Forstår brugeren forskellen på *Utilgængelighed* og *Ferieønske* under *Fraværsanmodning* (tidl. *Utilgængelighed*)? Er deadline tydelig? Giver status og knapper mening efter indsendelse?
 
 ### Opgave A3: Bytte en vagt eller byde på en ledig vagt
 > **Opgave til testpersonen:**
@@ -80,7 +80,7 @@ Bed testpersonen åbne startsiden og logge ind:
 > **Opgave til testpersonen:**
 > *"Chefen har lagt en vigtig besked ud til butikken, og der er også kommet chatbeskeder. Find chefens officielle opslag, bekræft at du har læst det, og skriv derefter en direkte besked til Anna Jacobsen i chatten."*
 
-- **Observatør-fokus:** Kan brugeren skelne mellem *Opslagstavle* og *Vagt- og teamchat*? Opdages de røde notifikations-badges? Bliver læsekvittering (*Markér som læst* / *Leveret*/*Læst*) bemærket?
+- **Observatør-fokus:** Kan brugeren skelne mellem *Opslagstavle* og *Chat* (tidl. *Vagt- og teamchat*)? Opdages de røde notifikations-badges? Bliver læsekvittering (*Markér som læst* / *Leveret*/*Læst*) bemærket?
 
 ### Opgave A5: Stemple ind/ud og tjekke personlige timer
 > **Opgave til testpersonen:**
@@ -105,7 +105,7 @@ Bed testpersonen åbne startsiden og logge ind:
 > **Opgave til testpersonen:**
 > *"Du sidder hjemme og åbner systemet for at tjekke, om der er medarbejdere, der har meldt ferie, utilgængelighed eller sygdom, som kræver din godkendelse. Find det og tag stilling til det — og tjek bagefter hele teamets fravær samlet for måneden."*
 
-- **Observatør-fokus:** Finder chefen ud af, at godkendelser sker under *Utilgængelighed* (med rød badge), mens *Fraværskalender* kun er et samlet overblik? Giver den røde vs. grønne pop-up ved sygemelding mening?
+- **Observatør-fokus:** Finder chefen ud af, at godkendelser sker under *Fraværsanmodning* (tidl. *Utilgængelighed*, med rød badge), mens *Fraværskalender* kun er et samlet overblik? Giver den røde vs. grønne pop-up ved sygemelding mening?
 
 ### Opgave B2: Planlægge vagter, regeladvarsel & auto-planlægning
 > **Opgave til testpersonen:**
@@ -141,7 +141,7 @@ Udfyld én række pr. opgave under testen. Undgå at afbryde — notér tid, cit
 | Opgave | Fuldført? (Ja / Med besvær / Nej) | Tøven / forvirring (hvor & hvorfor?) | Direkte citat fra testperson | Alvorlighed (1 = Kosmetisk, 2 = Mindre, 3 = Kritisk) |
 | --- | --- | --- | --- | --- |
 | **A1** (Min vagtplan & `.ics`) | | | | |
-| **A2** (Utilgængelighed) | | | | |
+| **A2** (Fraværsanmodning) | | | | |
 | **A3** (Vagtbytte & vagtchat) | | | | |
 | **A4** (Opslag & chat) | | | | |
 | **A5** (Stempel & timer) | | | | |
@@ -170,5 +170,5 @@ Stil disse åbne spørgsmål, når alle opgaver er gennemført:
 
 ## 8. Efterbehandling (efter testen)
 
-1. Saml alle noter fra observationsskemaet og grupper dem (f.eks. i et Affinity Diagram eller direkte i `context/team/mistakes/noter_til_vores_system_der_skal_rettes_op_på.md`).
-2. Prioritér fund med **alvorlighed 3 (kritisk)** først, opret evt. en ny batch i `context/team/implementerings-batches.md` og `specs/001-bodyshift-mvp/tasks.md`, og kør `/speckit-implement` efterfulgt af en afsluttende `/speckit-converge`.
+1. Saml alle noter fra observationsskemaet og grupper dem (f.eks. i `context/team/Brugertest/brugertest-resultater.md` og `context/team/mistakes/noter_til_vores_system_der_skal_rettes_op_på.md`).
+2. Prioritér fund med **alvorlighed 3 (kritisk)** først, opret evt. en ny batch i `context/team/implementerings-batches.md` og `specs/001-bodyshift-mvp/tasks.md` (f.eks. **Batch 35: `T176`–`T182`** udarbejdet efter første tænke-højt-test), og kør `/speckit-implement` efterfulgt af en afsluttende verification.

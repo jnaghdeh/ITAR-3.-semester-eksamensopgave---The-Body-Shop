@@ -67,7 +67,7 @@ docker compose exec backend pytest tests/security/ -v       # 401 vs 403 RBAC ma
 ### Scenario A — Access Control, GDPR Privacy & Immediate Offboarding (`E1`: `US-01`, `US-02`)
 1. Sign in at `http://localhost:8080` as `anna@bodyshift.dk` (*Butikschef*) and create a new employee profile with *Nyansat* competency (`POST /api/v1/employees`). Verify a one-time temporary password is shown once and zero phone number fields exist.
 2. Open an incognito window, sign in as the new employee, and confirm the app requires choosing a new personal password before accessing store views (`FR-002`).
-3. Inspect `/api/v1/employees` and *Teamoversigt* as `freja@bodyshift.dk`: confirm colleagues' hourly wages and private contact details are absent (`0` leaks), and calling `POST /api/v1/employees` returns `403 Forbidden` (whereas calling without a cookie returns `401 Unauthorized`).
+3. Inspect `/api/v1/employees` and *Vagtoversigt* as `freja@bodyshift.dk`: confirm colleagues' hourly wages and private contact details are absent (`0` leaks), and calling `POST /api/v1/employees` returns `403 Forbidden` (whereas calling without a cookie returns `401 Unauthorized`).
 4. As Anna, click *Deaktivér profil* on the test employee while their incognito window has an open WebSocket connection and a `.ics` link: confirm the incognito session is terminated immediately (`401`), the `.ics` URL returns `404`, and historical shifts remain intact.
 
 ### Scenario B — Remote Draft Planning, Labour-Law Engine & Calendar Sync (`E2`: `US-03`–`US-09`)

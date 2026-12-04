@@ -91,6 +91,17 @@
     outline-offset: 2px;
   }
 
+  /* Native <dialog> scroll containment & backdrop (Modern Web Guidance) */
+  dialog:modal {
+    overscroll-behavior: contain;
+  }
+
+  dialog::backdrop {
+    background: rgb(12 10 9 / 0.55);
+    overflow: hidden;
+    overscroll-behavior: contain;
+  }
+
   /* #10 Interruptible, #13 Snappy transitions on interactive controls */
   button,
   a {

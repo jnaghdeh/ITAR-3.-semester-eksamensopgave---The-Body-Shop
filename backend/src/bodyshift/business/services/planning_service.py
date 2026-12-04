@@ -387,10 +387,10 @@ class PlanningService:
                         )
                         body_da = (
                             f"{caller.full_name} har indsendt et ferieønske ({period_label}) "
-                            "og afventer din godkendelse under Utilgængelighed."
+                            "og afventer din godkendelse under Fraværsanmodning."
                             if is_vacation
                             else f"{caller.full_name} har meldt utilgængelighed ({period_label}) "
-                            "og afventer din godkendelse under Utilgængelighed."
+                            "og afventer din godkendelse under Fraværsanmodning."
                         )
                         persisted_notifications = self._notification_service.persist_in_uow(
                             uow,

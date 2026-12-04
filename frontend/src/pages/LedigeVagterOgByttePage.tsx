@@ -25,7 +25,7 @@ import {
   type CSSProperties,
   type FormEvent,
 } from "react";
-import { Link } from "react-router-dom";
+import { Link, useSearchParams } from "react-router-dom";
 import {
   AlertCircle,
   AlertTriangle,
@@ -200,10 +200,21 @@ function swapStatusPresentation(status: SwapRequestStatus): {
 export function LedigeVagterOgByttePage() {
   const { user, isManager } = useAuth();
   const { pushToast, subscribeWsEvent } = useNotifications();
+  const [searchParams] = useSearchParams();
+  const requestedTab = searchParams.get("tab");
+  const requestedShiftId = searchParams.get("shiftId");
 
-  const [activeTab, setActiveTab] = useState<SwapTab>(
-    isManager ? "APPROVALS" : "OPEN"
-  );
+  const [activeTab, setActiveTab] = useState<SwapTab>(() => {
+    if (
+      requestedTab === "OPEN" ||
+      requestedTab === "NEW" ||
+      requestedTab === "REQUESTS" ||
+      (isManager && requestedTab === "APPROVALS")
+    ) {
+      return requestedTab;
+    }
+    return isManager ? "APPROVALS" : "NEW";
+  });
   const [openShifts, setOpenShifts] = useState<OpenShiftRead[]>([]);
   const [myShifts, setMyShifts] = useState<ShiftRead[]>([]);
   const [allPublishedShifts, setAllPublishedShifts] = useState<ShiftRead[]>([]);
@@ -394,15 +405,23 @@ export function LedigeVagterOgByttePage() {
     [myShifts, nowMs]
   );
 
-  // Auto-select first upcoming swappable shift
+  // Auto-select deep-linked or first upcoming swappable shift
   useEffect(() => {
+    if (
+      requestedShiftId &&
+      mySwappableShifts.some((s) => s.id === requestedShiftId)
+    ) {
+      setSelectedSourceShiftId(requestedShiftId);
+      setActiveTab("NEW");
+      return;
+    }
     if (
       mySwappableShifts.length > 0 &&
       !mySwappableShifts.some((s) => s.id === selectedSourceShiftId)
     ) {
       setSelectedSourceShiftId(mySwappableShifts[0].id);
     }
-  }, [mySwappableShifts, selectedSourceShiftId]);
+  }, [mySwappableShifts, selectedSourceShiftId, requestedShiftId]);
 
   const colleagueUpcomingShifts = useMemo(
     () =>
@@ -940,22 +959,6 @@ export function LedigeVagterOgByttePage() {
           <button
             type="button"
             role="tab"
-            aria-selected={activeTab === "OPEN"}
-            onClick={() => setActiveTab("OPEN")}
-            className={[
-              "flex min-h-[44px] items-center justify-center gap-1.5 rounded-lg px-2.5 py-2 text-xs font-semibold transition sm:px-4 sm:text-sm",
-              activeTab === "OPEN"
-                ? "bg-brand-800 text-white shadow-sm"
-                : "text-stone-600 hover:bg-stone-100 hover:text-stone-900",
-            ].join(" ")}
-          >
-            <Megaphone className="h-4 w-4 shrink-0" aria-hidden={true} />
-            <span className="truncate">Ledige ({openShifts.length})</span>
-          </button>
-
-          <button
-            type="button"
-            role="tab"
             aria-selected={activeTab === "NEW"}
             onClick={() => setActiveTab("NEW")}
             className={[
@@ -967,6 +970,22 @@ export function LedigeVagterOgByttePage() {
           >
             <ArrowLeftRight className="h-4 w-4 shrink-0" aria-hidden={true} />
             <span className="truncate">Nyt bytte</span>
+          </button>
+
+          <button
+            type="button"
+            role="tab"
+            aria-selected={activeTab === "OPEN"}
+            onClick={() => setActiveTab("OPEN")}
+            className={[
+              "flex min-h-[44px] items-center justify-center gap-1.5 rounded-lg px-2.5 py-2 text-xs font-semibold transition sm:px-4 sm:text-sm",
+              activeTab === "OPEN"
+                ? "bg-brand-800 text-white shadow-sm"
+                : "text-stone-600 hover:bg-stone-100 hover:text-stone-900",
+            ].join(" ")}
+          >
+            <Megaphone className="h-4 w-4 shrink-0" aria-hidden={true} />
+            <span className="truncate">Ledige ({openShifts.length})</span>
           </button>
 
           <button

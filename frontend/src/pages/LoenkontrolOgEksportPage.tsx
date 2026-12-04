@@ -14,6 +14,7 @@ import {
   useCallback,
   useEffect,
   useMemo,
+  useRef,
   useState,
   type ComponentType,
   type FormEvent,
@@ -23,6 +24,7 @@ import {
   AlertTriangle,
   Check,
   CheckCircle2,
+  ChevronDown,
   ChevronLeft,
   ChevronRight,
   Clock,
@@ -176,6 +178,25 @@ function formatDateDa(iso: string): string {
   }).format(date);
 }
 
+function getEntryLocalDateKey(iso: string): string {
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) return "ukendt";
+  const p = getCopenhagenParts(date);
+  return `${p.year}-${pad2(p.month)}-${pad2(p.day)}`;
+}
+
+function formatDateGroupHeaderDa(localDateKey: string): string {
+  const [y, m, d] = localDateKey.split("-").map(Number);
+  if (!y || !m || !d) return localDateKey;
+  const formatted = new Intl.DateTimeFormat("da-DK", {
+    weekday: "long",
+    day: "numeric",
+    month: "long",
+    year: "numeric",
+  }).format(new Date(y, m - 1, d));
+  return formatted.charAt(0).toUpperCase() + formatted.slice(1);
+}
+
 function formatTimeDa(iso: string): string {
   const date = new Date(iso);
   if (Number.isNaN(date.getTime())) return "--:--";
@@ -255,7 +276,8 @@ export function LoenkontrolOgEksportPage() {
   const currentMonthPeriod = useMemo(() => getCurrentCopenhagenPayPeriod(), []);
 
   const [selectedPeriod, setSelectedPeriod] = useState<string>(currentMonthPeriod);
-  const [statusFilter, setStatusFilter] = useState<StatusFilter>("ALL");
+  const [statusFilter, setStatusFilter] = useState<StatusFilter>("ACTION_NEEDED");
+  const hasManualFilterForPeriodRef = useRef(false);
   const [selectedEmployeeId, setSelectedEmployeeId] = useState<string>("ALL");
   const [floorEmployees, setFloorEmployees] = useState<EmployeeManagerDetail[]>(
     []
@@ -308,6 +330,9 @@ export function LoenkontrolOgEksportPage() {
         ]);
         if (signal?.aborted) return;
         setPeriodData(data);
+        if (!hasManualFilterForPeriodRef.current) {
+          setStatusFilter(data.blocking_count > 0 ? "ACTION_NEEDED" : "ALL");
+        }
         // Exclude Butikschef from Lønkontrol employee filter selector (T167)
         setFloorEmployees(
           employeesList.filter((emp) => emp.role !== "BUTIKSCHEF")
@@ -354,6 +379,7 @@ export function LoenkontrolOgEksportPage() {
   );
 
   useEffect(() => {
+    hasManualFilterForPeriodRef.current = false;
     const controller = new AbortController();
     setExportBlockingEntries([]);
     setActionError(null);
@@ -384,12 +410,31 @@ export function LoenkontrolOgEksportPage() {
       selectedEmployeeId === "ALL"
         ? entries
         : entries.filter((entry) => entry.employee_id === selectedEmployeeId);
-    if (statusFilter === "ALL") return byEmployee;
-    if (statusFilter === "ACTION_NEEDED") {
-      return byEmployee.filter((entry) => isBlockingEntry(entry));
-    }
-    return byEmployee.filter((entry) => entry.status === statusFilter);
+    const filtered =
+      statusFilter === "ALL"
+        ? byEmployee
+        : statusFilter === "ACTION_NEEDED"
+          ? byEmployee.filter((entry) => isBlockingEntry(entry))
+          : byEmployee.filter((entry) => entry.status === statusFilter);
+    return [...filtered].sort(
+      (a, b) => Date.parse(a.clock_in_at) - Date.parse(b.clock_in_at)
+    );
   }, [entries, selectedEmployeeId, statusFilter]);
+
+  const groupedEntriesByDate = useMemo(() => {
+    const groups = new Map<string, TimeEntryDetailWithSupplements[]>();
+    for (const entry of filteredEntries) {
+      const dateKey = getEntryLocalDateKey(entry.clock_in_at);
+      const list = groups.get(dateKey) ?? [];
+      list.push(entry);
+      groups.set(dateKey, list);
+    }
+    return Array.from(groups.entries()).map(([dateKey, items]) => ({
+      dateKey,
+      headingDa: formatDateGroupHeaderDa(dateKey),
+      items,
+    }));
+  }, [filteredEntries]);
 
   const totals = useMemo(() => {
     let totalNetHours = 0;
@@ -632,8 +677,7 @@ export function LoenkontrolOgEksportPage() {
             Lønkontrol &amp; salary.dk Eksport
           </h1>
           <p className="mt-1 text-sm text-stone-600">
-            Sammenlign planlagte og stemplede timer, kontrollér tillæg (+29 / +52
-            / +58 kr./t) og eksportér godkendt løngrundlag til salary.dk.
+            Godkend afvigelser efter dato, og eksportér løngrundlag til salary.dk.
           </p>
         </div>
 
@@ -754,11 +798,11 @@ export function LoenkontrolOgEksportPage() {
           >
             {(
               [
-                { id: "ALL", label: `Alle (${entries.length})` },
                 {
                   id: "ACTION_NEEDED",
                   label: `Kræver kontrol (${blockingEntriesInView.length})`,
                 },
+                { id: "ALL", label: `Alle (${entries.length})` },
                 {
                   id: "GODKENDT",
                   label: `Godkendt (${entries.filter((e) => e.status === "GODKENDT").length})`,
@@ -776,7 +820,10 @@ export function LoenkontrolOgEksportPage() {
                   type="button"
                   role="tab"
                   aria-selected={active}
-                  onClick={() => setStatusFilter(tab.id)}
+                  onClick={() => {
+                    hasManualFilterForPeriodRef.current = true;
+                    setStatusFilter(tab.id);
+                  }}
                   className={`inline-flex min-h-[40px] items-center rounded-xl px-3 py-1.5 text-xs font-semibold transition ${
                     active
                       ? "bg-brand-800 text-white shadow-sm"
@@ -893,60 +940,48 @@ export function LoenkontrolOgEksportPage() {
         </section>
       )}
 
-      {/* KPI Summary Cards */}
-      <section className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
-        <div className="rounded-2xl border border-stone-200 bg-white p-4 shadow-sm">
-          <p className="text-xs font-medium text-stone-500">Eksportstatus</p>
+      {/* Compact Summary Strip */}
+      <section className="grid grid-cols-2 gap-3 rounded-2xl border border-stone-200 bg-white px-4 py-3 shadow-sm lg:grid-cols-4">
+        <div>
+          <p className="text-[11px] font-medium text-stone-500">Eksportstatus</p>
           <p
-            className={`mt-1 text-lg font-bold ${
+            className={`mt-0.5 text-sm font-bold ${
               canExport ? "text-emerald-800" : "text-amber-800"
             }`}
           >
             {canExport
               ? "Klar til eksport"
-              : `${blockingCount} blokerende`}
-          </p>
-          <p className="mt-0.5 text-xs text-stone-500">
-            {totals.breakWarningsCount > 0
-              ? `${totals.breakWarningsCount} pause-advarsel (≥ 6t)`
-              : "Ingen pause-advarsler"}
+              : `${blockingCount} afventer kontrol`}
           </p>
         </div>
 
-        <div className="rounded-2xl border border-stone-200 bg-white p-4 shadow-sm">
-          <p className="text-xs font-medium text-stone-500">
+        <div>
+          <p className="text-[11px] font-medium text-stone-500">
             Samlede nettotimer
           </p>
-          <p className="mt-1 text-2xl font-bold tabular-nums text-brand-900">
-            {formatDkNumber(totals.totalNetHours)} t
-          </p>
-          <p className="mt-0.5 text-xs text-stone-500">
-            {entries.length} registrering{entries.length === 1 ? "" : "er"} i{" "}
-            <span className="tabular-nums">{selectedPeriod}</span>
+          <p className="mt-0.5 text-base font-bold tabular-nums text-brand-900">
+            {formatDkNumber(totals.totalNetHours)} t{" "}
+            <span className="text-xs font-normal text-stone-500">
+              ({entries.length} poster)
+            </span>
           </p>
         </div>
 
-        <div className="rounded-2xl border border-stone-200 bg-white p-4 shadow-sm">
-          <p className="text-xs font-medium text-stone-500">
-            Tillæg i alt (aften/weekend/helligdag)
+        <div>
+          <p className="text-[11px] font-medium text-stone-500">
+            Tillæg i alt
           </p>
-          <p className="mt-1 text-2xl font-bold tabular-nums text-brand-900">
+          <p className="mt-0.5 text-base font-bold tabular-nums text-brand-900">
             {formatDkCurrency(totals.totalSupplementsDkk)}
           </p>
-          <p className="mt-0.5 text-xs text-stone-500">
-            Beregnet på minuts-niveau (Europe/Copenhagen)
-          </p>
         </div>
 
-        <div className="rounded-2xl border border-stone-200 bg-white p-4 shadow-sm">
-          <p className="text-xs font-medium text-stone-500">
-            Samlet bruttoløn (DKK)
+        <div>
+          <p className="text-[11px] font-medium text-stone-500">
+            Samlet bruttoløn
           </p>
-          <p className="mt-1 text-2xl font-bold tabular-nums text-emerald-800">
+          <p className="mt-0.5 text-base font-bold tabular-nums text-emerald-800">
             {formatDkCurrency(totals.totalGrossDkk)}
-          </p>
-          <p className="mt-0.5 text-xs text-stone-500">
-            Inkl. grundtimeløn og tillæg
           </p>
         </div>
       </section>
@@ -975,7 +1010,7 @@ export function LoenkontrolOgEksportPage() {
           </p>
         </div>
       ) : filteredEntries.length === 0 ? (
-        <div className="rounded-2xl border border-dashed border-stone-300 bg-white p-10 text-center shadow-sm">
+        <div className="rounded-2xl border border-dashed border-stone-300 bg-white p-8 text-center shadow-sm">
           <FileSpreadsheet
             className="mx-auto h-9 w-9 text-stone-400"
             aria-hidden={true}
@@ -983,225 +1018,258 @@ export function LoenkontrolOgEksportPage() {
           <h2 className="mt-3 text-base font-semibold text-brand-900">
             {entries.length === 0
               ? "Ingen registrerede timer i den valgte lønperiode"
-              : "Ingen registreringer matcher det valgte filter"}
+              : statusFilter === "ACTION_NEEDED"
+                ? "Alt krævet kontrol er klaret"
+                : "Ingen registreringer matcher det valgte filter"}
           </h2>
           <p className="mt-1 text-sm text-stone-600">
             {entries.length === 0
               ? `Der er endnu ingen indstemplinger i ${formatPayPeriodLabelDa(selectedPeriod).toLowerCase()}.`
-              : "Skift filter for at se øvrige tidsregistreringer i perioden."}
+              : statusFilter === "ACTION_NEEDED"
+                ? 'Alle registreringer i perioden er godkendt. Skift til "Alle" for at se hele månedens vagter.'
+                : "Skift filter for at se øvrige tidsregistreringer i perioden."}
           </p>
+          {entries.length > 0 && statusFilter === "ACTION_NEEDED" && (
+            <button
+              type="button"
+              onClick={() => {
+                hasManualFilterForPeriodRef.current = true;
+                setStatusFilter("ALL");
+              }}
+              className="mt-4 inline-flex min-h-[44px] items-center justify-center rounded-xl border border-stone-300 bg-white px-4 py-2 text-xs font-semibold text-stone-800 hover:bg-stone-50"
+            >
+              Vis alle {entries.length} registreringer
+            </button>
+          )}
         </div>
       ) : (
         <section
           aria-label="Tidsregistreringer i lønperioden"
-          className="space-y-3"
+          className="space-y-5"
         >
-          {filteredEntries.map((entry) => {
-            const badge = getStatusBadgeMeta(entry);
-            const BadgeIcon = badge.Icon;
-            const canQuickApprove =
-              entry.clock_out_at !== null ||
-              entry.requested_clock_out_at !== null;
-            const isManagerApproved =
-              entry.status === "GODKENDT" &&
-              entry.approval_source === "MANAGER_APPROVED";
-            const sup = entry.supplements;
+          {groupedEntriesByDate.map((group) => (
+            <div key={group.dateKey} className="space-y-2.5">
+              <div className="flex items-center justify-between gap-2 border-b border-stone-200 pb-1.5">
+                <h2 className="text-sm font-bold text-brand-900">
+                  {group.headingDa}
+                </h2>
+                <span className="rounded-full bg-stone-100 px-2.5 py-0.5 text-[11px] font-semibold tabular-nums text-stone-700">
+                  {group.items.length}{" "}
+                  {group.items.length === 1 ? "vagt" : "vagter"}
+                </span>
+              </div>
 
-            return (
-              <article
-                key={entry.id}
-                className="rounded-2xl border border-stone-200 bg-white p-4 shadow-sm sm:p-5"
-              >
-                <div className="grid gap-4 lg:grid-cols-[minmax(0,1.25fr)_minmax(0,1fr)_auto] lg:items-start">
-                  {/* Column 1: Employee, status, planned vs clocked */}
-                  <div className="min-w-0 space-y-2">
-                    <div className="flex flex-wrap items-center gap-2">
-                      <h3 className="text-base font-semibold text-brand-900">
-                        {entry.employee_name ?? "Medarbejder"}
-                      </h3>
-                      <span className="text-xs font-medium capitalize text-stone-500">
-                        {formatDateDa(entry.clock_in_at)}
-                      </span>
-                      <span
-                        className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-xs font-semibold ${badge.badgeClass}`}
-                      >
-                        <BadgeIcon className="h-3.5 w-3.5" aria-hidden={true} />
-                        {badge.label}
-                      </span>
-                    </div>
+              <div className="space-y-2.5">
+                {group.items.map((entry) => {
+                  const badge = getStatusBadgeMeta(entry);
+                  const BadgeIcon = badge.Icon;
+                  const canQuickApprove =
+                    entry.clock_out_at !== null ||
+                    entry.requested_clock_out_at !== null;
+                  const isManagerApproved =
+                    entry.status === "GODKENDT" &&
+                    entry.approval_source === "MANAGER_APPROVED";
+                  const sup = entry.supplements;
 
-                    <div className="grid gap-2 text-xs sm:grid-cols-2">
-                      <div className="rounded-xl border border-stone-200 bg-stone-50/70 p-2.5">
-                        <p className="font-medium text-stone-500">
-                          Planlagt vagt
-                        </p>
-                        {entry.planned_starts_at && entry.planned_ends_at ? (
-                          <p className="mt-0.5 text-sm font-semibold tabular-nums text-stone-800">
-                            {formatTimeDa(entry.planned_starts_at)} –{" "}
-                            {formatTimeDa(entry.planned_ends_at)}{" "}
-                            <span className="text-xs font-normal text-stone-600">
-                              ({entry.planned_break_minutes ?? 0} min pause)
+                  return (
+                    <article
+                      key={entry.id}
+                      className="rounded-2xl border border-stone-200 bg-white p-3.5 shadow-sm sm:p-4"
+                    >
+                      <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
+                        {/* Left: Employee, status, planned vs clocked & alerts */}
+                        <div className="min-w-0 flex-1 space-y-2">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <h3 className="text-sm font-semibold text-brand-900 sm:text-base">
+                              {entry.employee_name ?? "Medarbejder"}
+                            </h3>
+                            <span
+                              className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[11px] font-semibold ${badge.badgeClass}`}
+                            >
+                              <BadgeIcon
+                                className="h-3 w-3"
+                                aria-hidden={true}
+                              />
+                              {badge.label}
                             </span>
-                          </p>
-                        ) : (
-                          <p className="mt-0.5 text-sm text-stone-500">
-                            Ikke planlagt (ad hoc)
-                          </p>
-                        )}
-                      </div>
+                            {sup && (
+                              <span className="text-xs font-semibold tabular-nums text-stone-700">
+                                · {formatDkNumber(sup.total_net_hours)} t ·{" "}
+                                {formatDkCurrency(sup.gross_pay_dkk)}
+                              </span>
+                            )}
+                          </div>
 
-                      <div className="rounded-xl border border-stone-200 bg-stone-50/70 p-2.5">
-                        <p className="font-medium text-stone-500">
-                          Stemplet tid
-                        </p>
-                        <p className="mt-0.5 text-sm font-semibold tabular-nums text-stone-900">
-                          {formatTimeDa(entry.clock_in_at)} –{" "}
-                          {entry.clock_out_at
-                            ? formatTimeDa(entry.clock_out_at)
-                            : "Mangler udstempling"}{" "}
-                          <span className="text-xs font-normal text-stone-600">
-                            ({entry.break_minutes} min pause)
-                          </span>
-                        </p>
-                      </div>
-                    </div>
+                          <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs tabular-nums text-stone-700">
+                            <span>
+                              <span className="text-stone-500">Planlagt: </span>
+                              {entry.planned_starts_at &&
+                              entry.planned_ends_at ? (
+                                <strong className="font-semibold text-stone-800">
+                                  {formatTimeDa(entry.planned_starts_at)}–
+                                  {formatTimeDa(entry.planned_ends_at)}
+                                </strong>
+                              ) : (
+                                "Ikke planlagt"
+                              )}
+                            </span>
+                            <span>
+                              <span className="text-stone-500">Stemplet: </span>
+                              <strong className="font-semibold text-stone-900">
+                                {formatTimeDa(entry.clock_in_at)}–
+                                {entry.clock_out_at
+                                  ? formatTimeDa(entry.clock_out_at)
+                                  : "Mangler udstempling"}
+                              </strong>{" "}
+                              <span className="text-stone-500">
+                                ({entry.break_minutes} min pause)
+                              </span>
+                            </span>
+                          </div>
 
-                    {entry.requested_clock_in_at &&
-                      entry.requested_clock_out_at && (
-                        <div className="rounded-xl border border-amber-200 bg-amber-50 p-3 text-xs text-amber-950">
-                          <p className="font-semibold">
-                            Medarbejderens ønskede rettelse:{" "}
-                            <span className="tabular-nums">
-                              {formatTimeDa(entry.requested_clock_in_at)} –{" "}
-                              {formatTimeDa(entry.requested_clock_out_at)}
-                            </span>{" "}
-                            ({entry.break_minutes} min pause)
-                          </p>
-                          {entry.deviation_comment && (
-                            <p className="mt-1 text-amber-900">
-                              Kommentar: “{entry.deviation_comment}”
+                          {entry.requested_clock_in_at &&
+                            entry.requested_clock_out_at && (
+                              <div className="rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-950">
+                                <span className="font-semibold">
+                                  Afvigelse:{" "}
+                                  <span className="tabular-nums">
+                                    {formatTimeDa(entry.requested_clock_in_at)}–
+                                    {formatTimeDa(entry.requested_clock_out_at)}
+                                  </span>
+                                </span>
+                                {entry.deviation_comment && (
+                                  <span className="text-amber-900">
+                                    {" "}
+                                    — “{entry.deviation_comment}”
+                                  </span>
+                                )}
+                              </div>
+                            )}
+
+                          {entry.break_warning_da && (
+                            <div className="flex items-start gap-2 rounded-xl border border-amber-300 bg-amber-50/80 p-2 text-xs text-amber-950">
+                              <AlertTriangle
+                                className="mt-0.5 h-3.5 w-3.5 shrink-0 text-amber-700"
+                                aria-hidden={true}
+                              />
+                              <p>{entry.break_warning_da}</p>
+                            </div>
+                          )}
+
+                          {entry.manager_note && (
+                            <p className="text-xs text-stone-600">
+                              <span className="font-semibold text-stone-700">
+                                Chefsnote:
+                              </span>{" "}
+                              {entry.manager_note}
                             </p>
                           )}
+
+                          {sup && (
+                            <details className="group text-xs">
+                              <summary className="inline-flex cursor-pointer list-none items-center gap-1 font-medium text-brand-800 hover:underline">
+                                <ChevronDown
+                                  className="h-3.5 w-3.5 transition-transform group-open:rotate-180"
+                                  aria-hidden={true}
+                                />
+                                <span>
+                                  Vis tillægsfordeling (tillæg:{" "}
+                                  {formatDkCurrency(sup.supplements_dkk)})
+                                </span>
+                              </summary>
+                              <dl className="mt-2 grid max-w-sm grid-cols-2 gap-x-4 gap-y-1 rounded-xl border border-stone-200 bg-stone-50 p-2.5 tabular-nums">
+                                <dt className="text-stone-600">Normaltimer:</dt>
+                                <dd className="text-right font-medium text-stone-900">
+                                  {formatDkNumber(sup.normal_hours)} t
+                                </dd>
+                                <dt className="text-stone-600">Aften (+29):</dt>
+                                <dd className="text-right font-medium text-stone-900">
+                                  {formatDkNumber(sup.evening_hours)} t
+                                </dd>
+                                <dt className="text-stone-600">Lørdag (+52):</dt>
+                                <dd className="text-right font-medium text-stone-900">
+                                  {formatDkNumber(sup.saturday_hours)} t
+                                </dd>
+                                <dt className="text-stone-600">
+                                  Søn/helligdag (+58):
+                                </dt>
+                                <dd className="text-right font-medium text-stone-900">
+                                  {formatDkNumber(sup.sunday_holiday_hours)} t
+                                </dd>
+                              </dl>
+                            </details>
+                          )}
                         </div>
-                      )}
 
-                    {entry.break_warning_da && (
-                      <div className="flex items-start gap-2 rounded-xl border border-amber-300 bg-amber-50/80 p-2.5 text-xs text-amber-950">
-                        <AlertTriangle
-                          className="mt-0.5 h-4 w-4 shrink-0 text-amber-700"
-                          aria-hidden={true}
-                        />
-                        <p>{entry.break_warning_da}</p>
+                        {/* Right: Manager Decision Controls */}
+                        <div className="flex flex-wrap items-center gap-2 lg:shrink-0">
+                          {canQuickApprove && !isManagerApproved && (
+                            <button
+                              type="button"
+                              onClick={() => void handleQuickApprove(entry)}
+                              disabled={approvingId === entry.id}
+                              className="inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-xl bg-emerald-700 px-3.5 py-2 text-xs font-semibold text-white shadow-sm transition hover:bg-emerald-800 disabled:opacity-60"
+                            >
+                              <Check className="h-4 w-4" aria-hidden={true} />
+                              {approvingId === entry.id
+                                ? "Godkender…"
+                                : "Godkend"}
+                            </button>
+                          )}
+
+                          <button
+                            type="button"
+                            onClick={() => openAdjustModal(entry)}
+                            className="inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-xl border border-stone-300 bg-white px-3.5 py-2 text-xs font-semibold text-stone-800 transition hover:bg-stone-50"
+                          >
+                            <Edit3 className="h-4 w-4" aria-hidden={true} />
+                            Justér &amp; godkend
+                          </button>
+
+                          <button
+                            type="button"
+                            onClick={() => openReturnModal(entry)}
+                            className="inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-xl border border-rose-200 bg-rose-50 px-3.5 py-2 text-xs font-semibold text-rose-900 transition hover:bg-rose-100"
+                          >
+                            <RotateCcw className="h-4 w-4" aria-hidden={true} />
+                            Returnér
+                          </button>
+
+                          {isManagerApproved && (
+                            <span className="inline-flex items-center gap-1 text-[11px] font-medium text-emerald-800">
+                              <Lock className="h-3 w-3" aria-hidden={true} />
+                              Låst
+                            </span>
+                          )}
+                        </div>
                       </div>
-                    )}
-
-                    {entry.manager_note && (
-                      <p className="text-xs text-stone-600">
-                        <span className="font-semibold text-stone-700">
-                          Chefsnote:
-                        </span>{" "}
-                        {entry.manager_note}
-                      </p>
-                    )}
-                  </div>
-
-                  {/* Column 2: Supplement & Gross Pay Breakdown */}
-                  <div className="rounded-xl border border-stone-200 bg-stone-50/60 p-3 text-xs">
-                    <p className="font-semibold text-brand-900">
-                      Timer &amp; tillægsfordeling
-                    </p>
-                    {sup ? (
-                      <dl className="mt-2 grid grid-cols-2 gap-x-3 gap-y-1 tabular-nums">
-                        <dt className="text-stone-600">Normaltimer:</dt>
-                        <dd className="text-right font-medium text-stone-900">
-                          {formatDkNumber(sup.normal_hours)} t
-                        </dd>
-                        <dt className="text-stone-600">Aften (+29):</dt>
-                        <dd className="text-right font-medium text-stone-900">
-                          {formatDkNumber(sup.evening_hours)} t
-                        </dd>
-                        <dt className="text-stone-600">Lørdag (+52):</dt>
-                        <dd className="text-right font-medium text-stone-900">
-                          {formatDkNumber(sup.saturday_hours)} t
-                        </dd>
-                        <dt className="text-stone-600">Søn/helligdag (+58):</dt>
-                        <dd className="text-right font-medium text-stone-900">
-                          {formatDkNumber(sup.sunday_holiday_hours)} t
-                        </dd>
-                        <dt className="border-t border-stone-200 pt-1 font-medium text-stone-700">
-                          Netto / Tillæg:
-                        </dt>
-                        <dd className="border-t border-stone-200 pt-1 text-right font-semibold text-stone-900">
-                          {formatDkNumber(sup.total_net_hours)} t ·{" "}
-                          {formatDkCurrency(sup.supplements_dkk)}
-                        </dd>
-                        <dt className="font-semibold text-brand-900">
-                          Bruttoløn:
-                        </dt>
-                        <dd className="text-right font-bold text-emerald-800">
-                          {formatDkCurrency(sup.gross_pay_dkk)}
-                        </dd>
-                      </dl>
-                    ) : (
-                      <p className="mt-2 text-stone-500">
-                        Beregnes når udstemplingstidspunkt er registreret.
-                      </p>
-                    )}
-                  </div>
-
-                  {/* Column 3: Manager Decision Controls */}
-                  <div className="flex flex-col gap-2 sm:flex-row lg:flex-col lg:min-w-[175px]">
-                    {canQuickApprove && !isManagerApproved && (
-                      <button
-                        type="button"
-                        onClick={() => void handleQuickApprove(entry)}
-                        disabled={approvingId === entry.id}
-                        className="inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-xl bg-emerald-700 px-3.5 py-2 text-xs font-semibold text-white shadow-sm transition hover:bg-emerald-800 disabled:opacity-60"
-                      >
-                        <Check className="h-4 w-4" aria-hidden={true} />
-                        {approvingId === entry.id ? "Godkender…" : "Godkend"}
-                      </button>
-                    )}
-
-                    <button
-                      type="button"
-                      onClick={() => openAdjustModal(entry)}
-                      className="inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-xl border border-stone-300 bg-white px-3.5 py-2 text-xs font-semibold text-stone-800 transition hover:bg-stone-50"
-                    >
-                      <Edit3 className="h-4 w-4" aria-hidden={true} />
-                      Justér &amp; godkend
-                    </button>
-
-                    <button
-                      type="button"
-                      onClick={() => openReturnModal(entry)}
-                      className="inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-xl border border-rose-200 bg-rose-50 px-3.5 py-2 text-xs font-semibold text-rose-900 transition hover:bg-rose-100"
-                    >
-                      <RotateCcw className="h-4 w-4" aria-hidden={true} />
-                      Returnér
-                    </button>
-
-                    {isManagerApproved && (
-                      <span className="inline-flex items-center justify-center gap-1 text-[11px] font-medium text-emerald-800">
-                        <Lock className="h-3 w-3" aria-hidden={true} />
-                        Låst for medarbejder
-                      </span>
-                    )}
-                  </div>
-                </div>
-              </article>
-            );
-          })}
+                    </article>
+                  );
+                })}
+              </div>
+            </div>
+          ))}
         </section>
       )}
 
-      {/* Normtimer & estimeret lønbudget nederst på siden (US-08 / T154 / T161) */}
+      {/* Normtimer & estimeret lønbudget nederst i sammenklappelig sektion (US-08 / T154 / T161 / T179) */}
       {budgetScheduleDetail?.budget_summary && (
-        <ScheduleBudgetPanel
-          budget={budgetScheduleDetail.budget_summary}
-          startDate={budgetScheduleDetail.start_date}
-          endDate={budgetScheduleDetail.end_date}
-        />
+        <details className="group rounded-2xl border border-stone-200 bg-white p-4 shadow-sm">
+          <summary className="flex cursor-pointer list-none items-center justify-between gap-2 text-sm font-semibold text-brand-900">
+            <span>Normtimer &amp; estimeret lønbudget (hele måneden)</span>
+            <ChevronDown
+              className="h-4 w-4 shrink-0 text-stone-500 transition-transform group-open:rotate-180"
+              aria-hidden={true}
+            />
+          </summary>
+          <div className="mt-4">
+            <ScheduleBudgetPanel
+              budget={budgetScheduleDetail.budget_summary}
+              startDate={budgetScheduleDetail.start_date}
+              endDate={budgetScheduleDetail.end_date}
+            />
+          </div>
+        </details>
       )}
 
       {/* Adjust & Approve Modal */}

@@ -30,22 +30,21 @@ import {
   CalendarPlus,
   Check,
   CheckCircle2,
+  ChevronRight,
   ClipboardCheck,
   Clock,
   Coffee,
   Copy,
   Download,
   Hourglass,
-  KeyRound,
   Lock,
-  MessageSquare,
+  LogIn,
+  LogOut,
   Moon,
   Package,
   RefreshCw,
   RotateCw,
   ShieldAlert,
-  ShieldCheck,
-  Sprout,
   Sun,
   Sunrise,
   Thermometer,
@@ -55,21 +54,24 @@ import {
 } from "lucide-react";
 import {
   ApiError,
+  clockInTimeEntry,
+  clockOutTimeEntry,
   createSickReport,
   fetchCalendarToken,
   fetchMyShifts,
   fetchShiftChangeConfirmations,
   fetchSickReports,
+  fetchTimeEntries,
   respondToShiftChangeConfirmation,
   rotateCalendarToken,
 } from "../api/client";
 import type {
   CalendarTokenResponse,
-  Competency,
   ShiftChangeConfirmationRead,
   ShiftChangeDecision,
   ShiftRead,
   SickReportRead,
+  TimeEntryDetailWithSupplements,
 } from "../api/types";
 import { formatShiftTimeDa } from "../components/ShiftCard";
 import { ShiftChecklistHandoverPanel } from "../components/ShiftChecklistHandoverPanel";
@@ -153,29 +155,21 @@ function ShiftTypeIcon({ code }: { code: string }) {
   }
 }
 
-function competencyMetaDa(comp: Competency): {
-  label: string;
-  Icon: typeof KeyRound;
-} {
-  switch (comp) {
-    case "AABNE_LUKKEANSVARLIG":
-      return { label: "Nøglebærer", Icon: KeyRound };
-    case "ERFAREN":
-      return { label: "Erfaren", Icon: ShieldCheck };
-    case "NYANSAT":
-      return { label: "Nyansat", Icon: Sprout };
-  }
-}
-
 export function MinVagtplanPage() {
   const { user } = useAuth();
-  const { pushToast, subscribeWsEvent } = useNotifications();
+  const { pushToast, subscribeWsEvent, refreshNavBadges } = useNotifications();
 
   const [shifts, setShifts] = useState<ShiftRead[]>([]);
   const [confirmations, setConfirmations] = useState<
     ShiftChangeConfirmationRead[]
   >([]);
   const [sickReports, setSickReports] = useState<SickReportRead[]>([]);
+  const [timeEntries, setTimeEntries] = useState<
+    TimeEntryDetailWithSupplements[]
+  >([]);
+  const [clockActionShiftId, setClockActionShiftId] = useState<string | null>(
+    null
+  );
   const [isLoading, setIsLoading] = useState(true);
   const [isRefreshing, setIsRefreshing] = useState(false);
   const [errorDa, setErrorDa] = useState<string | null>(null);
@@ -185,10 +179,11 @@ export function MinVagtplanPage() {
   const [noteByConfId, setNoteByConfId] = useState<Record<string, string>>({});
   const [submittingConfId, setSubmittingConfId] = useState<string | null>(null);
 
-  // Expanded checklist & handover-notes panel per shift (US-17, T132)
-  const [expandedChecklistShiftId, setExpandedChecklistShiftId] = useState<
-    string | null
-  >(null);
+  // Compact checklist & handover-notes dialog per shift (US-17, T132, T177)
+  const [checklistModalShift, setChecklistModalShift] =
+    useState<ShiftRead | null>(null);
+  const checklistDialogRef = useRef<HTMLDialogElement | null>(null);
+  const checklistPointerDownOutsideRef = useRef(false);
 
   // Acute sickness reporting modal state (US-12, FR-022)
   const [sickModalOpen, setSickModalOpen] = useState(false);
@@ -223,14 +218,17 @@ export function MinVagtplanPage() {
     setErrorDa(null);
 
     try {
-      const [myShifts, myConfs, mySickReports] = await Promise.all([
+      const todayPayPeriod = getTodayCopenhagenIso().slice(0, 7);
+      const [myShifts, myConfs, mySickReports, timeData] = await Promise.all([
         fetchMyShifts(),
         fetchShiftChangeConfirmations(),
         fetchSickReports(),
+        fetchTimeEntries(todayPayPeriod).catch(() => null),
       ]);
       setShifts(myShifts);
       setConfirmations(myConfs);
       setSickReports(mySickReports);
+      setTimeEntries(timeData?.entries ?? []);
     } catch (err) {
       if (err instanceof ApiError) {
         setErrorDa(err.detail);
@@ -260,7 +258,20 @@ export function MinVagtplanPage() {
     });
   }, [subscribeWsEvent, loadData]);
 
-  // Escape dismissal for open modals
+  // Native <dialog> open/close lifecycle for checklist modal
+  useEffect(() => {
+    const dialog = checklistDialogRef.current;
+    if (!dialog) return;
+    if (checklistModalShift) {
+      if (!dialog.open) {
+        dialog.showModal();
+      }
+    } else if (dialog.open) {
+      dialog.close();
+    }
+  }, [checklistModalShift]);
+
+  // Escape dismissal for custom overlay modals
   useEffect(() => {
     if (!calendarModalOpen && !sickModalOpen) {
       return;
@@ -415,6 +426,88 @@ export function MinVagtplanPage() {
   const nowMs = Date.now();
   const todayIso = getTodayCopenhagenIso();
   const tomorrowIso = addDaysIso(todayIso, 1);
+
+  const timeEntryByShiftId = useMemo(() => {
+    const map = new Map<string, TimeEntryDetailWithSupplements>();
+    for (const entry of timeEntries) {
+      if (!entry.shift_id) continue;
+      const existing = map.get(entry.shift_id);
+      // Prefer an active open entry if multiple exist
+      if (!existing || (entry.clock_out_at === null && existing.clock_out_at !== null)) {
+        map.set(entry.shift_id, entry);
+      }
+    }
+    return map;
+  }, [timeEntries]);
+
+  const activeOpenEntry = useMemo(
+    () => timeEntries.find((e) => e.clock_out_at === null) ?? null,
+    [timeEntries]
+  );
+
+  const handleClockInForShift = async (shift: ShiftRead) => {
+    setClockActionShiftId(shift.id);
+    try {
+      const created = await clockInTimeEntry({ shift_id: shift.id });
+      pushToast({
+        titleDa: "Stemplet ind",
+        bodyDa: `Du er nu stemplet ind på ${shift.shift_type_name_da.toLowerCase()} kl. ${formatShiftTimeDa(created.clock_in_at)}.`,
+        linkPath: null,
+        variant: "success",
+      });
+      await loadData({ silent: true });
+      await refreshNavBadges();
+    } catch (err) {
+      pushToast({
+        titleDa: "Kunne ikke stemple ind",
+        bodyDa:
+          err instanceof ApiError
+            ? err.detail
+            : "Prøv igen eller åbn Stempel & timer.",
+        linkPath: "/timer",
+        variant: "error",
+      });
+    } finally {
+      setClockActionShiftId(null);
+    }
+  };
+
+  const handleClockOutForShift = async (
+    shift: ShiftRead,
+    entry: TimeEntryDetailWithSupplements
+  ) => {
+    setClockActionShiftId(shift.id);
+    try {
+      const updated = await clockOutTimeEntry(entry.id, {});
+      const outTime = formatShiftTimeDa(
+        updated.clock_out_at ?? new Date().toISOString()
+      );
+      pushToast({
+        titleDa: "Stemplet ud",
+        bodyDa:
+          updated.status === "GODKENDT" &&
+          updated.approval_source === "AUTO_WITHIN_5M"
+            ? `Stemplet ud kl. ${outTime} — godkendt automatisk (±5 min).`
+            : `Stemplet ud kl. ${outTime} — sendt til chefens godkendelse.`,
+        linkPath: null,
+        variant: "success",
+      });
+      await loadData({ silent: true });
+      await refreshNavBadges();
+    } catch (err) {
+      pushToast({
+        titleDa: "Kunne ikke stemple ud",
+        bodyDa:
+          err instanceof ApiError
+            ? err.detail
+            : "Prøv igen eller åbn Stempel & timer.",
+        linkPath: "/timer",
+        variant: "error",
+      });
+    } finally {
+      setClockActionShiftId(null);
+    }
+  };
 
   const shiftsById = useMemo(
     () => new Map(shifts.map((s) => [s.id, s])),
@@ -584,7 +677,7 @@ export function MinVagtplanPage() {
             className="flex min-h-[40px] flex-1 items-center justify-center gap-1.5 rounded-lg px-3.5 py-2 text-sm font-medium text-stone-600 transition hover:bg-stone-100 hover:text-stone-900 sm:flex-none"
           >
             <Users className="h-4 w-4 shrink-0" aria-hidden={true} />
-            Teamoversigt
+            Vagtoversigt
           </Link>
         </div>
 
@@ -875,28 +968,40 @@ export function MinVagtplanPage() {
           )}
         </section>
       ) : (
-        <ul className="space-y-3" aria-label="Mine udgivne vagter">
+        <ul className="space-y-2.5" aria-label="Mine udgivne vagter">
           {visibleShifts.map((shift) => {
             const isToday = shift.local_date === todayIso;
             const isTomorrow = shift.local_date === tomorrowIso;
-            const netHours = computeNetHours(shift);
+            const activeSick = activeSickReportByShiftId.get(shift.id);
+            const isPendingSick = activeSick?.status === "AFVENTER_CHEF";
+            const canClockToday =
+              isToday && !shift.is_sick_reported && !isPendingSick;
+            const linkedEntry = timeEntryByShiftId.get(shift.id) ?? null;
+            const isOpenOnThisShift =
+              linkedEntry !== null && linkedEntry.clock_out_at === null;
+            const isFinishedToday =
+              linkedEntry !== null && linkedEntry.clock_out_at !== null;
+            const isBusyClocking = clockActionShiftId === shift.id;
 
             return (
               <li
                 key={shift.id}
                 style={{ borderLeftColor: shift.color_hex }}
                 className={[
-                  "rounded-2xl border border-stone-200 border-l-4 bg-white p-4 shadow-sm transition",
+                  "flex items-stretch overflow-hidden rounded-2xl border border-stone-200 border-l-4 bg-white shadow-sm transition",
                   shift.is_sick_reported ? "bg-purple-50/50" : "",
                 ].join(" ")}
               >
-                {/* Date + Shift Type Badge */}
-                <div className="flex flex-wrap items-start justify-between gap-2">
-                  <div className="min-w-0">
-                    <div className="flex flex-wrap items-center gap-2">
-                      <h3 className="text-sm font-semibold text-stone-900 sm:text-base">
+                {/* Left area: elongated clickable shift summary -> opens shift inside Vagtoversigt */}
+                <div className="flex min-w-0 flex-1 flex-col justify-between gap-2 p-3 sm:flex-row sm:items-center sm:gap-3 sm:px-4 sm:py-3">
+                  <Link
+                    to={`/teamoversigt?date=${shift.local_date}&shiftId=${shift.id}`}
+                    className="group min-w-0 flex-1 rounded-xl focus-visible:outline focus-visible:outline-2 focus-visible:outline-brand-700"
+                  >
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <span className="text-sm font-semibold text-stone-950 group-hover:text-brand-900">
                         {formatLongDateDa(shift.local_date)}
-                      </h3>
+                      </span>
                       {isToday && (
                         <span className="rounded-full bg-brand-100 px-2 py-0.5 text-[11px] font-semibold text-brand-900">
                           I dag
@@ -907,190 +1012,145 @@ export function MinVagtplanPage() {
                           I morgen
                         </span>
                       )}
+                      {shift.pending_confirmation_id && (
+                        <span className="inline-flex items-center gap-1 rounded-full border border-amber-300 bg-amber-50 px-2 py-0.5 text-[11px] font-semibold text-amber-950">
+                          <Hourglass className="h-3 w-3" aria-hidden={true} />
+                          Afventer accept
+                        </span>
+                      )}
+                      {isPendingSick && !shift.is_sick_reported && (
+                        <span className="inline-flex items-center gap-1 rounded-full border border-amber-300 bg-amber-50 px-2 py-0.5 text-[11px] font-semibold text-amber-950">
+                          <Thermometer className="h-3 w-3" aria-hidden={true} />
+                          Sygemelding afventer
+                        </span>
+                      )}
+                      {shift.is_sick_reported && (
+                        <span className="inline-flex items-center gap-1 rounded-full border border-purple-300 bg-purple-100 px-2 py-0.5 text-[11px] font-semibold text-purple-900">
+                          <AlertTriangle className="h-3 w-3" aria-hidden={true} />
+                          Sygemeldt
+                        </span>
+                      )}
                     </div>
+
+                    <div className="mt-1.5 flex flex-wrap items-center gap-x-2.5 gap-y-1 text-xs tabular-nums text-stone-700">
+                      <span className="inline-flex items-center gap-1 text-sm font-semibold text-stone-900">
+                        <Clock
+                          className="h-3.5 w-3.5 text-brand-700"
+                          aria-hidden={true}
+                        />
+                        {formatShiftTimeDa(shift.starts_at)}–
+                        {formatShiftTimeDa(shift.ends_at)}
+                      </span>
+
+                      <span
+                        style={
+                          {
+                            backgroundColor: `${shift.color_hex}1A`,
+                            color: shift.color_hex,
+                            "--shift-color": shift.color_hex,
+                          } as CSSProperties
+                        }
+                        className="shift-type-badge inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-semibold"
+                      >
+                        <ShiftTypeIcon code={shift.shift_type_code} />
+                        {shift.shift_type_name_da}
+                      </span>
+
+                      <span className="inline-flex items-center gap-1 text-stone-600">
+                        <Coffee
+                          className="h-3 w-3 text-stone-500"
+                          aria-hidden={true}
+                        />
+                        {shift.break_minutes > 0
+                          ? `${shift.break_minutes} min.`
+                          : "Ingen pause"}
+                      </span>
+
+                      <span className="inline-flex items-center gap-0.5 text-[11px] font-medium text-brand-800 group-hover:underline">
+                        Detaljer
+                        <ChevronRight className="h-3 w-3" aria-hidden={true} />
+                      </span>
+                    </div>
+                  </Link>
+
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setChecklistModalShift(shift)}
+                      aria-label={`Tjekliste for ${formatLongDateDa(shift.local_date)}`}
+                      className="btn-tactile inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-xl border border-emerald-200 bg-emerald-50/80 px-3 py-1.5 text-xs font-semibold text-emerald-950 transition hover:bg-emerald-100"
+                    >
+                      <ClipboardCheck
+                        className="h-3.5 w-3.5 shrink-0"
+                        aria-hidden={true}
+                      />
+                      Tjekliste
+                    </button>
                   </div>
-
-                  <span
-                    style={
-                      {
-                        backgroundColor: `${shift.color_hex}1A`,
-                        color: shift.color_hex,
-                        "--shift-color": shift.color_hex,
-                      } as CSSProperties
-                    }
-                    className="shift-type-badge inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-semibold"
-                  >
-                    <ShiftTypeIcon code={shift.shift_type_code} />
-                    {shift.shift_type_name_da}
-                  </span>
                 </div>
 
-                {/* Time, Net Duration & Break (#3 Tabular Numbers) */}
-                <div className="mt-3 flex flex-wrap items-center gap-x-4 gap-y-1.5 text-sm tabular-nums text-stone-800">
-                  <span className="inline-flex items-center gap-1.5 font-semibold text-stone-950">
-                    <Clock
-                      className="h-4 w-4 text-brand-700"
-                      aria-hidden={true}
-                    />
-                    {formatShiftTimeDa(shift.starts_at)}–
-                    {formatShiftTimeDa(shift.ends_at)}
-                  </span>
-
-                  <span className="text-xs font-medium text-stone-600">
-                    ({formatHoursDa(netHours)} netto)
-                  </span>
-
-                  <span className="inline-flex items-center gap-1 text-xs font-medium text-stone-600">
-                    <Coffee
-                      className="h-3.5 w-3.5 text-stone-500"
-                      aria-hidden={true}
-                    />
-                    Pause:{" "}
-                    {shift.break_minutes > 0
-                      ? `${shift.break_minutes} min.`
-                      : "Ingen pause"}
-                  </span>
-                </div>
-
-                {/* Status Badges */}
-                {(() => {
-                  const activeSick = activeSickReportByShiftId.get(shift.id);
-                  const isPendingSick = activeSick?.status === "AFVENTER_CHEF";
-                  const isReportable =
-                    new Date(shift.ends_at).getTime() >= nowMs &&
-                    !shift.is_sick_reported &&
-                    !activeSick;
-                  return (
-                    <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2">
-                      <div className="flex flex-wrap gap-2">
-                        {shift.pending_confirmation_id && (
-                          <span className="inline-flex items-center gap-1 rounded-full border border-amber-300 bg-amber-50 px-2.5 py-0.5 text-xs font-semibold text-amber-950">
-                            <Hourglass className="h-3 w-3" aria-hidden={true} />
-                            Afventer din accept (se banner øverst)
-                          </span>
-                        )}
-                        {isPendingSick && !shift.is_sick_reported && (
-                          <span className="inline-flex items-center gap-1 rounded-full border border-amber-300 bg-amber-50 px-2.5 py-0.5 text-xs font-semibold text-amber-950">
-                            <Thermometer
-                              className="h-3 w-3"
-                              aria-hidden={true}
-                            />
-                            Sygemelding afventer chefens godkendelse
-                          </span>
-                        )}
-                        {shift.is_sick_reported && (
-                          <span className="inline-flex items-center gap-1 rounded-full border border-purple-300 bg-purple-100 px-2.5 py-0.5 text-xs font-semibold text-purple-900">
-                            <AlertTriangle
-                              className="h-3 w-3"
-                              aria-hidden={true}
-                            />
-                            Sygemeldt (godkendt fravær)
-                          </span>
-                        )}
+                {/* Right stub: Today-only inline Clock In / Clock Out / Finished status (T177) */}
+                {canClockToday && (
+                  <div className="flex w-[108px] shrink-0 sm:w-[136px]">
+                    {isOpenOnThisShift && linkedEntry ? (
+                      <button
+                        type="button"
+                        disabled={isBusyClocking}
+                        onClick={() =>
+                          void handleClockOutForShift(shift, linkedEntry)
+                        }
+                        className="btn-tactile flex h-full min-h-[44px] w-full flex-col items-center justify-center gap-1 border-l border-brand-700 bg-brand-800 px-2.5 py-2 text-center text-xs font-bold text-white transition hover:bg-brand-900 disabled:opacity-60"
+                      >
+                        <LogOut className="h-4 w-4 shrink-0" aria-hidden={true} />
+                        <span>
+                          {isBusyClocking ? "Stempler…" : "Stempel ud"}
+                        </span>
+                        <span className="text-[10px] font-medium tabular-nums text-brand-100">
+                          Ind kl. {formatShiftTimeDa(linkedEntry.clock_in_at)}
+                        </span>
+                      </button>
+                    ) : isFinishedToday && linkedEntry ? (
+                      <div
+                        aria-label={`Stemplet ud kl. ${formatShiftTimeDa(linkedEntry.clock_out_at ?? "")}`}
+                        className="flex h-full w-full flex-col items-center justify-center gap-0.5 border-l border-emerald-200 bg-emerald-50 px-2.5 py-2 text-center text-emerald-950"
+                      >
+                        <CheckCircle2
+                          className="h-4 w-4 shrink-0 text-emerald-700"
+                          aria-hidden={true}
+                        />
+                        <span className="text-[11px] font-bold leading-tight">
+                          Stemplet ud
+                        </span>
+                        <span className="text-[11px] font-semibold tabular-nums">
+                          {formatShiftTimeDa(linkedEntry.clock_out_at ?? "")}
+                        </span>
+                        <span className="text-[10px] font-medium text-emerald-800">
+                          {linkedEntry.status === "GODKENDT"
+                            ? "Godkendt"
+                            : "Afventer"}
+                        </span>
                       </div>
-                      <div className="flex flex-wrap items-center gap-2">
-                        <button
-                          type="button"
-                          aria-expanded={expandedChecklistShiftId === shift.id}
-                          onClick={() =>
-                            setExpandedChecklistShiftId((prev) =>
-                              prev === shift.id ? null : shift.id
-                            )
-                          }
-                          className={[
-                            "inline-flex min-h-[44px] items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-semibold transition",
-                            expandedChecklistShiftId === shift.id
-                              ? "border-emerald-700 bg-emerald-800 text-white"
-                              : "border-emerald-200 bg-emerald-50/80 text-emerald-950 hover:bg-emerald-100",
-                          ].join(" ")}
-                        >
-                          <ClipboardCheck
-                            className="h-3.5 w-3.5"
-                            aria-hidden={true}
-                          />
-                          Tjekliste &amp; noter
-                        </button>
-                        <Link
-                          to={`/chat?shiftId=${shift.id}`}
-                          className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl border border-brand-200 bg-brand-50/80 px-3 py-1.5 text-xs font-semibold text-brand-900 transition hover:bg-brand-100"
-                        >
-                          <MessageSquare
-                            className="h-3.5 w-3.5"
-                            aria-hidden={true}
-                          />
-                          Vagtchat
-                        </Link>
-                        {isReportable && (
-                          <button
-                            type="button"
-                            onClick={() => openSickModal(shift.id)}
-                            className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl border border-purple-200 bg-purple-50/80 px-3 py-1.5 text-xs font-semibold text-purple-950 transition hover:bg-purple-100"
-                          >
-                            <Thermometer
-                              className="h-3.5 w-3.5"
-                              aria-hidden={true}
-                            />
-                            Meld syg
-                          </button>
-                        )}
-                      </div>
-                    </div>
-                  );
-                })()}
-
-                {/* Overlapping Co-Workers (GDPR-safe: name + competencies ONLY) */}
-                <div className="mt-3 border-t border-stone-100 pt-3">
-                  <p className="flex items-center gap-1.5 text-xs font-semibold text-stone-600">
-                    <Users className="h-3.5 w-3.5" aria-hidden={true} />
-                    På vagt sammen med:
-                  </p>
-                  {shift.co_workers.length === 0 ? (
-                    <p className="mt-1 text-xs text-stone-500">
-                      Ingen overlappende kolleger registreret på denne vagt.
-                    </p>
-                  ) : (
-                    <div className="mt-2 flex flex-wrap gap-2">
-                      {shift.co_workers.map((colleague) => (
-                        <div
-                          key={colleague.id}
-                          className="inline-flex flex-wrap items-center gap-1.5 rounded-xl border border-stone-200 bg-stone-50 px-2.5 py-1.5 text-xs"
-                        >
-                          <span className="font-semibold text-stone-900">
-                            {colleague.full_name}
-                          </span>
-                          {colleague.competencies.map((comp) => {
-                            const { label, Icon } = competencyMetaDa(comp);
-                            return (
-                              <span
-                                key={comp}
-                                className="inline-flex items-center gap-0.5 rounded-full bg-white px-1.5 py-0.5 text-[10px] font-medium text-stone-600 ring-1 ring-stone-200"
-                              >
-                                <Icon
-                                  className="h-2.5 w-2.5 shrink-0"
-                                  aria-hidden={true}
-                                />
-                                {label}
-                              </span>
-                            );
-                          })}
-                        </div>
-                      ))}
-                    </div>
-                  )}
-                </div>
-
-                {/* Shift Notes */}
-                {shift.notes && (
-                  <p className="mt-2.5 rounded-xl bg-stone-50 px-3 py-2 text-xs text-stone-700">
-                    <span className="font-semibold text-stone-800">Note: </span>
-                    {shift.notes}
-                  </p>
-                )}
-
-                {/* Expandable Vagttjekliste & Overleveringsnoter (US-17, T132) */}
-                {expandedChecklistShiftId === shift.id && (
-                  <div className="mt-3 border-t border-stone-200 pt-3">
-                    <ShiftChecklistHandoverPanel shift={shift} compact />
+                    ) : activeOpenEntry ? (
+                      <Link
+                        to="/timer"
+                        className="flex h-full min-h-[44px] w-full flex-col items-center justify-center gap-1 border-l border-amber-200 bg-amber-50 px-2 py-2 text-center text-[11px] font-semibold text-amber-950 hover:bg-amber-100"
+                      >
+                        <Clock className="h-4 w-4 shrink-0" aria-hidden={true} />
+                        <span>Aktiv vagt i Timer</span>
+                      </Link>
+                    ) : (
+                      <button
+                        type="button"
+                        disabled={isBusyClocking}
+                        onClick={() => void handleClockInForShift(shift)}
+                        className="btn-tactile flex h-full min-h-[44px] w-full flex-col items-center justify-center gap-1 border-l border-brand-200 bg-brand-50 px-2.5 py-2 text-center text-xs font-bold text-brand-950 transition hover:bg-brand-100 disabled:opacity-60"
+                      >
+                        <LogIn className="h-4 w-4 shrink-0" aria-hidden={true} />
+                        <span>
+                          {isBusyClocking ? "Stempler…" : "Stempel ind"}
+                        </span>
+                      </button>
+                    )}
                   </div>
                 )}
               </li>
@@ -1098,6 +1158,70 @@ export function MinVagtplanPage() {
           })}
         </ul>
       )}
+
+      {/* Compact Shift Checklist & Handover Dialog (T177) */}
+      <dialog
+        ref={checklistDialogRef}
+        aria-labelledby="frontpage-checklist-title"
+        onClose={() => setChecklistModalShift(null)}
+        onPointerDown={(e) => {
+          const dialog = checklistDialogRef.current;
+          if (!dialog) return;
+          const r = dialog.getBoundingClientRect();
+          checklistPointerDownOutsideRef.current =
+            e.clientX < r.left ||
+            e.clientX > r.right ||
+            e.clientY < r.top ||
+            e.clientY > r.bottom;
+        }}
+        onPointerUp={(e) => {
+          const dialog = checklistDialogRef.current;
+          if (!dialog || !checklistPointerDownOutsideRef.current) return;
+          const r = dialog.getBoundingClientRect();
+          const outside =
+            e.clientX < r.left ||
+            e.clientX > r.right ||
+            e.clientY < r.top ||
+            e.clientY > r.bottom;
+          checklistPointerDownOutsideRef.current = false;
+          if (outside) {
+            setChecklistModalShift(null);
+          }
+        }}
+        className="origin-modal m-auto max-h-[90vh] w-[calc(100%-1.5rem)] max-w-lg overflow-y-auto rounded-3xl border border-stone-200 bg-white p-5 text-stone-900 shadow-2xl sm:p-6"
+      >
+        {checklistModalShift && (
+          <div className="space-y-4">
+            <div className="flex items-start justify-between gap-3">
+              <div>
+                <h2
+                  id="frontpage-checklist-title"
+                  className="text-lg font-semibold text-brand-900"
+                >
+                  Tjekliste &amp; overlevering
+                </h2>
+                <p className="mt-0.5 text-xs text-stone-600 tabular-nums">
+                  {formatLongDateDa(checklistModalShift.local_date)} ·{" "}
+                  {formatShiftTimeDa(checklistModalShift.starts_at)}–
+                  {formatShiftTimeDa(checklistModalShift.ends_at)} (
+                  {checklistModalShift.shift_type_name_da})
+                </p>
+              </div>
+              <button
+                type="button"
+                autoFocus
+                onClick={() => setChecklistModalShift(null)}
+                aria-label="Luk tjekliste"
+                className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-xl text-stone-500 hover:bg-stone-100"
+              >
+                <X className="h-5 w-5" aria-hidden={true} />
+              </button>
+            </div>
+
+            <ShiftChecklistHandoverPanel shift={checklistModalShift} />
+          </div>
+        )}
+      </dialog>
 
       {/* Calendar Sync Modal (FR-015) */}
       {calendarModalOpen && (

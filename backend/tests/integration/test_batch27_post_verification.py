@@ -213,6 +213,7 @@ async def test_t142_unavailability_manager_notification_and_review_workflow(
             n.category == "CRITICAL_SHIFT"
             and n.link_path == "/utilgaengelighed"
             and "utilgængelighed" in n.title_da.lower()
+            and "fraværsanmodning" in n.body_da.lower()
             for n in anna_notifs
         )
 
