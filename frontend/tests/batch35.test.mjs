@@ -116,15 +116,28 @@ describe("T178: Vagtoversigt defaults to own shifts for staff and opens rich det
 });
 
 describe("T179: Simplified date-grouped LoenkontrolOgEksportPage", () => {
-  it("defaults to ACTION_NEEDED when blocking items exist, groups by date, and wraps budget in collapsed <details>", () => {
+  it("defaults to ACTION_NEEDED when blocking items exist, hides Godkend on GODKENDT entries, groups by date, and wraps budget in collapsed <details>", () => {
     const src = readSrc("pages/LoenkontrolOgEksportPage.tsx");
     assert.match(src, /useState<StatusFilter>\("ACTION_NEEDED"\)/);
     assert.match(src, /data\.blocking_count > 0 \? "ACTION_NEEDED" : "ALL"/);
     assert.match(src, /groupedEntriesByDate/);
+    assert.match(src, /const isAlreadyApproved = entry\.status === "GODKENDT"/);
+    assert.match(src, /canQuickApprove && !isAlreadyApproved/);
     assert.match(src, /Vis tillægsfordeling/);
     assert.match(
       src,
       /<details[\s\S]*Normtimer &amp; estimeret lønbudget[\s\S]*<ScheduleBudgetPanel/
     );
+  });
+
+  it("LoginPage and ChangePasswordPage support IME-safe Enter-to-submit from input fields", () => {
+    const loginSrc = readSrc("pages/LoginPage.tsx");
+    assert.match(loginSrc, /e\.key === "Enter"/);
+    assert.match(loginSrc, /requestSubmit\(\)/);
+    assert.match(loginSrc, /enterKeyHint="go"/);
+
+    const cpSrc = readSrc("pages/ChangePasswordPage.tsx");
+    assert.match(cpSrc, /e\.key === "Enter"/);
+    assert.match(cpSrc, /requestSubmit\(\)/);
   });
 });

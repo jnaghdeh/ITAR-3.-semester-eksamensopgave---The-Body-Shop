@@ -145,7 +145,22 @@ export function ChangePasswordPage() {
             </div>
           )}
 
-          <form onSubmit={handleSubmit} className="space-y-4" noValidate>
+          <form
+            onSubmit={handleSubmit}
+            onKeyDown={(e) => {
+              if (
+                e.key === "Enter" &&
+                !e.nativeEvent.isComposing &&
+                !submitting &&
+                e.target instanceof HTMLInputElement
+              ) {
+                e.preventDefault();
+                e.currentTarget.requestSubmit();
+              }
+            }}
+            className="space-y-4"
+            noValidate
+          >
             <div>
               <label
                 htmlFor="cp-current"

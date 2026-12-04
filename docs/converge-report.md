@@ -64,7 +64,7 @@ All 19 team-authored design principles from `context/team/ui-designprincipper/de
 
 | # | Design Principle | Concrete Implementation in BodyShift |
 | --- | --- | --- |
-| 1 | **Enter to submit** | Native `<form>` submission across all forms plus IME-safe (`!e.nativeEvent.isComposing`) `Enter` to submit / `Shift+Enter` for newline in `VagtOgTeamChatPage.tsx` and `ShiftChecklistHandoverPanel.tsx` (`enterKeyHint="send"`). |
+| 1 | **Enter to submit** | Native `<form>` submission + explicit IME-safe `Enter` (`requestSubmit()`) on `LoginPage.tsx` and `ChangePasswordPage.tsx`, plus `!e.nativeEvent.isComposing` `Enter` to submit / `Shift+Enter` for newline in `VagtOgTeamChatPage.tsx` and `ShiftChecklistHandoverPanel.tsx` (`enterKeyHint`). |
 | 2 | **Kerning** | Global optical kerning (`font-kerning: normal; font-feature-settings: "kern" 1, "liga" 1; text-rendering: optimizeLegibility`) and optical heading tracking (`-0.015em`) in `frontend/src/index.css`. |
 | 3 | **Tabular numbers** | `font-variant-numeric: tabular-nums` globally on `<time>` and date/time/number inputs in `index.css` plus `.tabular-nums` across `ShiftCard`, `MinVagtplanPage`, `ScheduleBudgetPanel`, `StempelOgTimerPage`, `LoenkontrolOgEksportPage`, `FravaerskalenderPage`, `NotificationBell`, and `ShiftChecklistHandoverPanel`. |
 | 4 | **Touch Target** | `min-h-[44px]` / `min-w-[44px]` enforced on all mobile buttons, bottom-nav tabs (`58px`), checkboxes, modal close buttons (`ComplianceWarningModal`, `FravaerskalenderPage`, `NotificationBell`), and mobile drawer triggers. |

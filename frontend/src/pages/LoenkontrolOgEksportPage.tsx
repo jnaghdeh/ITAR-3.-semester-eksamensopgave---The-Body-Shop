@@ -1066,6 +1066,7 @@ export function LoenkontrolOgEksportPage() {
                   const canQuickApprove =
                     entry.clock_out_at !== null ||
                     entry.requested_clock_out_at !== null;
+                  const isAlreadyApproved = entry.status === "GODKENDT";
                   const isManagerApproved =
                     entry.status === "GODKENDT" &&
                     entry.approval_source === "MANAGER_APPROVED";
@@ -1203,7 +1204,7 @@ export function LoenkontrolOgEksportPage() {
 
                         {/* Right: Manager Decision Controls */}
                         <div className="flex flex-wrap items-center gap-2 lg:shrink-0">
-                          {canQuickApprove && !isManagerApproved && (
+                          {canQuickApprove && !isAlreadyApproved && (
                             <button
                               type="button"
                               onClick={() => void handleQuickApprove(entry)}
