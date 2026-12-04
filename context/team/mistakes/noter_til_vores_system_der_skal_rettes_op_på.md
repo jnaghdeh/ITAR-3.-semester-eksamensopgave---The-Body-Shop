@@ -13,14 +13,14 @@
 
 
 
-[]Batch 14:
+[X] Batch 14:
 	- Chefen kan ikke godkende, kun afvise fordi personen hun byttede med var allerede på arbejde den dag
 	- Freja kan godt se at chefen har afvist hendes ønske om at bytte vagt dog er det ikke særlig tydeligt
 
 
 
 
-[]Batch 16: 
+[X] Batch 16: 
 
     - Chefen kan godt godkende samt afvise (tror jeg er ikke afprøvet)
 
@@ -32,7 +32,7 @@ Ikke godt:
 
 
 
-[]Batch 17:
+[X] Batch 17:
  - Freja kan sætte en ledig vagt op, og kan klikke på vagtchat, dog kan det være svært for andre at se da de ingen notifikationer får, og manuelt skal gå ind og tjekke.
 
 [X] Efter første omgang af fejl er blevet patched. Under notifikationsklokken, så ser farverne meget mærkelige ud, fordi baggrundsfarven nu er sort i stedet for hvid (hvilket er fedt)! Men farven ser næsten grå ud, og man kan eks. ikke læse "notifikationsindstillinger & fritidsro". Det er ikke kun notifikationsklokken, der laver skøre farver. Det er også under min vagtplan, der kan se helt fucked ud. Også under meld akut sygdom osv.

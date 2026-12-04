@@ -37,10 +37,14 @@ No manual `.env` creation, database migration command, or seed script execution 
 
 | Role | Name | Email | Persona / Competencies |
 |---|---|---|---|
-| `BUTIKSCHEF` | Anna Jacobsen | `anna@bodyshift.dk` | Remote Store Owner · *Åbne-/lukkeansvarlig*, *Erfaren* |
-| `BUTIKSMEDARBEJDER` | Jasmina El-Khoury | `jasmina@bodyshift.dk` | Store Informant · *Åbne-/lukkeansvarlig*, *Erfaren* |
-| `BUTIKSMEDARBEJDER` | Freja Lindholm | `freja@bodyshift.dk` | Persona 1 (Part-time CBS student) · *Erfaren* |
+| `BUTIKSCHEF` | Anna Jacobsen | `anna@bodyshift.dk` | Remote Store Owner (`37.0t`) · *Åbne-/lukkeansvarlig*, *Erfaren* |
 | `BUTIKSMEDARBEJDER` | Maja Sørensen | `maja@bodyshift.dk` | Full-time (`37.0t`) · *Åbne-/lukkeansvarlig*, *Erfaren* |
+| `BUTIKSMEDARBEJDER` | Camilla Lind | `camilla@bodyshift.dk` | Full-time (`37.0t`) · *Åbne-/lukkeansvarlig*, *Erfaren* |
+| `BUTIKSMEDARBEJDER` | Jasmina El-Khoury | `jasmina@bodyshift.dk` | Store Informant (`20.0t`) · *Åbne-/lukkeansvarlig*, *Erfaren* |
+| `BUTIKSMEDARBEJDER` | Emilie Krogh | `emilie@bodyshift.dk` | Part-time (`20.0t`) · *Åbne-/lukkeansvarlig*, *Erfaren* |
+| `BUTIKSMEDARBEJDER` | Freja Lindholm | `freja@bodyshift.dk` | Persona 1 (Part-time CBS student, `15.0t`) · *Erfaren* |
+| `BUTIKSMEDARBEJDER` | Laura Bjerre | `laura@bodyshift.dk` | Part-time (`15.0t`) · *Erfaren* |
+| `BUTIKSMEDARBEJDER` | Nadia Vestergaard | `nadia@bodyshift.dk` | Part-time (`15.0t`) · *Erfaren* |
 | `BUTIKSMEDARBEJDER` | Sofie Nørgaard | `sofie@bodyshift.dk` | Part-time (`12.0t`) · *Nyansat* (tests supervision & keyholder rules) |
 
 *(Local dev password is defined in `.env.example` / `README.md` and never reused in production.)*
@@ -80,7 +84,7 @@ docker compose exec backend pytest tests/security/ -v       # 401 vs 403 RBAC ma
 1. As Freja on mobile, open a published shift's contextual chat thread (`US-14`), post a message, and post the shift to *Ledige vagter* (`US-10`).
 2. Confirm *Nyansat* Sofie cannot claim an *Åbne-/lukkeansvarlig*-required shift, whereas *Jasmina* sees and clicks *"Overtag"* directly in the shift chat (`AFVENTER_CHEF`).
 3. As Anna, approve with one click (`US-11`): confirm the schedule updates for everyone simultaneously, Freja's `.ics` feed emits `STATUS:CANCELLED` for that `UID`, and Jasmina's `.ics` feed includes the newly assigned shift.
-4. Report acute sickness on a shift as Freja (`US-12`), approve it and release it with one click as Anna (`"Ledig grundet Sygdom"`, `US-13`), and verify urgent alerts target only free, qualified, rule-compliant staff.
+4. Report acute sickness on a shift as Freja (`US-12`), approve it as Anna (automatically releasing the shift as `"Ledig grundet Sygdom"`, `US-13`), and verify urgent alerts target only free, qualified, rule-compliant staff.
 
 ### Scenario D — Statutory Time Tracking & `salary.dk` CSV Export (`E5`: `US-18`, `US-19`)
 1. Clock in as Freja (`POST /api/v1/time-entries/clock-in`) and verify a second clock-in attempt returns `409 Conflict`.

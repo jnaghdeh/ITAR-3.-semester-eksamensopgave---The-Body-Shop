@@ -37,11 +37,15 @@ No manual `.env` creation, database migration command, or seed script is require
 
 | Role | Name | Email | Competencies & Contract |
 | --- | --- | --- | --- |
-| `BUTIKSCHEF` | Anna Jacobsen | `anna@bodyshift.dk` | *Åbne-/lukkeansvarlig*, *Erfaren* · Remote Store Owner |
-| `BUTIKSMEDARBEJDER` | Jasmina El-Khoury | `jasmina@bodyshift.dk` | *Åbne-/lukkeansvarlig*, *Erfaren* · Senior Floor Staff |
-| `BUTIKSMEDARBEJDER` | Freja Lindholm | `freja@bodyshift.dk` | *Erfaren* · Part-time Student |
-| `BUTIKSMEDARBEJDER` | Maja Sørensen | `maja@bodyshift.dk` | *Åbne-/lukkeansvarlig*, *Erfaren* · Full-time (`37.0t`) |
-| `BUTIKSMEDARBEJDER` | Sofie Nørgaard | `sofie@bodyshift.dk` | *Nyansat* · Part-time (`12.0t`) — verifies supervision & keyholder rules |
+| `BUTIKSCHEF` | Anna Jacobsen | `anna@bodyshift.dk` | *Åbne-/lukkeansvarlig*, *Erfaren* · `37.0t` · Remote Store Owner |
+| `BUTIKSMEDARBEJDER` | Maja Sørensen | `maja@bodyshift.dk` | *Åbne-/lukkeansvarlig*, *Erfaren* · `37.0t` · Full-time |
+| `BUTIKSMEDARBEJDER` | Camilla Lind | `camilla@bodyshift.dk` | *Åbne-/lukkeansvarlig*, *Erfaren* · `37.0t` · Full-time |
+| `BUTIKSMEDARBEJDER` | Jasmina El-Khoury | `jasmina@bodyshift.dk` | *Åbne-/lukkeansvarlig*, *Erfaren* · `20.0t` · Senior Part-time |
+| `BUTIKSMEDARBEJDER` | Emilie Krogh | `emilie@bodyshift.dk` | *Åbne-/lukkeansvarlig*, *Erfaren* · `20.0t` · Part-time |
+| `BUTIKSMEDARBEJDER` | Freja Lindholm | `freja@bodyshift.dk` | *Erfaren* · `15.0t` · Part-time CBS Student |
+| `BUTIKSMEDARBEJDER` | Laura Bjerre | `laura@bodyshift.dk` | *Erfaren* · `15.0t` · Part-time |
+| `BUTIKSMEDARBEJDER` | Nadia Vestergaard | `nadia@bodyshift.dk` | *Erfaren* · `15.0t` · Part-time |
+| `BUTIKSMEDARBEJDER` | Sofie Nørgaard | `sofie@bodyshift.dk` | *Nyansat* · `12.0t` — verifies supervision & keyholder rules |
 
 ---
 
@@ -192,7 +196,7 @@ BodyShift commits **zero real secrets** to Git (`.env` is gitignored; `.env.exam
 ## 8. Running Tests & Quality Gates
 
 ```bash
-# Full backend test suite (220 tests: architecture, rules, exporters, OpenAPI contract, integration, security)
+# Full backend test suite (architecture, rules, exporters, OpenAPI contract, integration, security)
 docker compose exec -T backend pytest -v
 
 # Backend linter
