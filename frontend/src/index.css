@@ -96,6 +96,19 @@
     overscroll-behavior: contain;
   }
 
+  dialog.safe-modal:modal {
+    inset-block-start: calc(env(safe-area-inset-top, 0px) + 0.75rem);
+    inset-block-end: calc(env(safe-area-inset-bottom, 0px) + 0.75rem);
+    max-block-size: calc(
+      100dvh - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px) - 1.5rem
+    );
+    max-height: calc(
+      100dvh - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px) - 1.5rem
+    );
+    margin-inline: auto;
+    margin-block: auto;
+  }
+
   dialog::backdrop {
     background: rgb(12 10 9 / 0.55);
     overflow: hidden;

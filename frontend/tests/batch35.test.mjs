@@ -106,6 +106,7 @@ describe("T178: Vagtoversigt defaults to own shifts for staff and opens rich det
     assert.match(src, /isManager \? "ALL" : "MINE"/);
     assert.match(src, /Vagtoversigt/);
     assert.match(src, /<dialog[\s\S]*detailDialogRef/);
+    assert.match(src, /safe-modal/);
     assert.match(src, /På vagt sammen med/);
     assert.match(src, /ShiftChecklistHandoverPanel/);
     assert.match(src, /\/chat\?shiftId=\$\{primaryShift\.id\}/);

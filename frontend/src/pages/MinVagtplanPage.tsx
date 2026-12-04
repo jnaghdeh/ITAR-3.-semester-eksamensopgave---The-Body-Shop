@@ -1188,7 +1188,7 @@ export function MinVagtplanPage() {
             setChecklistModalShift(null);
           }
         }}
-        className="origin-modal m-auto max-h-[90vh] w-[calc(100%-1.5rem)] max-w-lg overflow-y-auto rounded-3xl border border-stone-200 bg-white p-5 text-stone-900 shadow-2xl sm:p-6"
+        className="safe-modal origin-modal w-[calc(100%-1.5rem)] max-w-lg overflow-y-auto rounded-3xl border border-stone-200 bg-white p-5 text-stone-900 shadow-2xl sm:p-6"
       >
         {checklistModalShift && (
           <div className="space-y-4">
