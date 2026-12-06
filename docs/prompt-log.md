@@ -145,6 +145,30 @@
 - **Key Prompt Summary**: Explicitly instructed the agent to weave all 19 team-authored UI principles (OKLCH tokens, tabular numbers, kerning/leading, `safe-area` insets, `>= 44×44 px` touch targets & bigger hit areas, IME-safe `Enter` to submit, origin-aware `< 300ms` interruptible transitions, staging of focus, Gestalt grouping, low-motion high-frequency actions, and clear milestone feedback) into the `T138` UI/WCAG polish before running full backend/frontend test suites and E2E resilience checks.
 - **Human Review & Outcome**: Verified `220/220` backend tests, `0` `ruff` errors, `15/15` frontend tests, clean `tsc --noEmit && vite build`, live `200` on `:8080`/`:8081`, exact row-count persistence across `down`/`up` and `pg_dump`/`pg_restore`, and verified live `HTTP 503 DATABASE_UNAVAILABLE` + automatic `200` recovery on `docker compose stop/start db`.
 
+### `P-16` — Deterministic Draft Auto-Scheduler (`FR-033`, `Batch 30`: `T146`–`T148`)
+- **Date**: 2026-12-03
+- **Spec Kit Phase**: `/speckit-implement T146-T148`
+- **Model**: Gemini 4 Neon / Hydrogen
+- **Intent**: Provide *Butikschef* with a one-click **"Auto-udfyld kladde"** solver (`POST /api/v1/schedules/{schedule_id}/auto-fill`) that populates compliant draft shifts across open store days while respecting Danish public holidays, `MIN_STAFFING_2`, opening/closing keyholder coverage, *Nyansat* supervision, approved unavailability/sickness, and contract weekly hours (including full-time 37h weekday priority and ~every 3rd weekend rotation).
+- **Key Prompt Summary**: Directed the agent to implement `auto_schedule_service.py` strictly inside Layer 2 (`business/services/`) reusing `evaluate_schedule_compliance`, wire `PlanlaeggerPage.tsx` with a clear Danish summary/unresolved-issues modal, remove `auto-fill` from `DEFERRED_WAVE2_WAVE3_OPERATIONS`, and add full integration tests (`test_auto_schedule.py`).
+- **Human Review & Outcome**: Verified `403`/`409` guards, holiday skipping, keyholder/min-2 staffing, absence avoidance, and full OpenAPI contract sync (`fae9779`).
+
+### `P-17` — Hands-On QA Refinement Rounds 1–5 (`Batches 27–29, 31–32`: `T141`–`T145`, `T149`–`T169`)
+- **Date**: 2026-12-03
+- **Spec Kit Phase**: Cross-level Spec Sync (`spec.md`, `tasks.md`, `implementerings-batches.md`) + `/speckit-implement`
+- **Model**: Gemini 4 Hydrogen (High) / Neon
+- **Intent**: Systematically log every defect and UX gap discovered during manual desktop/mobile testing (`context/team/mistakes/noter_til_vores_system_der_skal_rettes_op_på.md`), translate them into Spec Kit tasks before coding (`T141`–`T145`, `T149`–`T169`), and resolve each batch with regression tests.
+- **Key Prompt Summary**: Instructed the agent to keep `spec.md`, `tasks.md`, `implementerings-batches.md`, and `openapi.yaml` synchronised (`T1`) while adding `MIN_STAFFING_2` & `SHIFT_TYPE_HOURS`, deactivated-employee reactivation/deletion, light/dark mode contrast fixes, chat read/delivery receipts (*Leveret*/*Læst*) & live red nav action badges, moving absence approvals from *Fraværskalender* to *Utilgængelighed*, auto-releasing approved sick shifts with accurate error-red toast when `0` colleagues qualify, *"Markér alt som læst"* (`POST /api/v1/notifications/read-all`), full 9-person December seed, and excluding `BUTIKSCHEF` from payroll control/floor scheduling.
+- **Human Review & Outcome**: Verified across committed batches (`02141b2`, `4a670f2`, `af5503d`, `28a6358`, `ae2196c`) with dedicated backend integration suites and frontend test suites (`batch27`–`batch32.test.mjs`).
+
+### `P-18` — Mobile Web Push, Same-Day Split Shifts & Per-User Push Binding (`Batches 33–34`: `T170`–`T175`)
+- **Date**: 2026-12-03
+- **Spec Kit Phase**: `/speckit-implement T170-T172` & `T173-T175`
+- **Model**: Gemini 4 Neon / Hydrogen
+- **Intent**: Fix smartphone W3C Web Push delivery, resolve a real-world same-day split-shift edge case (`Laura` taking `10:00–14:30` before `14:30–19:00`), merge adjacent same-day shifts visually in *Teamoversigt*, and prevent cross-user push leakage on shared test devices.
+- **Key Prompt Summary**: Enforced valid `mailto:` VAPID subjects and automatic stale `applicationServerKey` re-subscription + *"Send test-notifikation"* (`POST /api/v1/notifications/test-push`), adjusted `REST_11H` for contiguous same-workday shifts while preserving 11h rest between workdays, merged adjacent same-day non-sick shifts visually in `TeamoversigtPage.tsx`, and added `DELETE /api/v1/notifications/push-subscriptions` on logout + automatic re-bind on login/session restore.
+- **Human Review & Outcome**: Verified with unit/integration/security tests and `batch33.test.mjs` / `batch34.test.mjs` (`39855aa`, `a369c40`).
+
 ---
 
 ## 3. AI Architecture Decisions Evaluated by the Team (`T2 › 10`)
@@ -159,9 +183,11 @@
 | **Acute Sick-Leave Activation & Recovery (`FR-022`, `CHK020`)** | Immediate active sick-reporting on employee click without confirmation or manager approval | **Modified by Team** → Mandatory confirmation modal, `AFVENTER_CHEF` manager approval before team release, and 15-min manager reversal grace window | Prevents accidental sick reports from disrupting floor coverage and ensures the store manager controls team-wide release while retaining a short undo window for misclicks. |
 | **UI Craft & Accessibility Polish (`FR-006`, `T138`)** | Generic default Tailwind hex colours and ad-hoc component transitions | **Directed by Team** → Curated 19 UI design principles (`context/team/ui-designprincipper/designprincipper.md`) + Modern Web Guidance | Introduced perceptually uniform OKLCH tokens (`>= 4.5:1` AA contrast), global `tabular-nums`, iOS `safe-area` insets, `>= 44px` touch targets + `.hit-area-expand`, IME-safe `Enter` to submit, Danish skip link, and `< 300ms` interruptible/origin-aware transitions respecting `prefers-reduced-motion`. |
 | **OpenAPI Schema Drift & Schema-Module DAG (`T125`, `T134`)** | FastAPI Pydantic defaults silently marking required error fields optional & cross-module circular schema import (`schedules` ↔ `planning`) | **Caught by Automated Gate & Refactored** → Removed optional defaults on `ComplianceConflictError` and enforced acyclic schema DAG (`planning` → `schedules` → `sick_reports`) | Guarantees Swagger UI (`:8081`) and `contracts/openapi.yaml` remain 100 % byte-level schema-compatible with `0` deferred endpoints (`test_openapi_sync.py`). |
+| **Same-Day Adjacent Shifts & *Teamoversigt* (`T171`, `T173`)** | Strict `>= 660 min` `REST_11H` check between any two shift rows & separate rows per shift in *Teamoversigt* (blocking `10:00–14:30` + `14:30–19:00` or duplicating employee) | **Modified by Team** → Same-workday non-overlapping shifts treated as one workday in `REST_11H` and merged **visually** in `TeamoversigtPage.tsx` while keeping DB `shifts` rows separate | Preserves foreign-key integrity for `sick_reports` 15-min undo, shift checklists, and shift chat threads while presenting one clean daily shift (`10:00–19:00`) in *Teamoversigt* (`test_labour_law.py`, `batch34.test.mjs`). |
+| **Shared-Device Web Push Leakage (`T174`)** | Browser `push_subscriptions` persisted per `endpoint` without unbinding on sign-out, causing prior manager alerts to push after switching accounts | **Caught in Mobile QA & Remediated** → `DELETE /api/v1/notifications/push-subscriptions` on `signOut()` + automatic `PushManager` re-bind on login/session restore | Ensures switching accounts (e.g. *Butikschef* Anna → *Butiksmedarbejder* Freja) on the same phone/browser never delivers manager push pop-ups to Freja (`test_chat_announcements_notifications.py`, `batch34.test.mjs`). |
 
 ---
 
 ## 4. Completion Status
 
-All 26 implementation batches (`T001`–`T140`) across Wave 1A, Wave 1B, Wave 1C, Wave 2, Wave 3, and Phase 22 Polish & Deliverables are complete and verified. See [docs/converge-report.md](./converge-report.md) for the final Spec Kit convergence audit.
+All **34 implementation batches (`T001`–`T175`)** across Wave 1A, Wave 1B, Wave 1C, Wave 2, Wave 3, Phase 22 Polish & Deliverables, Auto-Scheduler (`FR-033`), and Post-Verification QA Refinement Rounds (`Phases 23–30`) are implemented in `tasks.md` and `implementerings-batches.md`. Note that [docs/converge-report.md](./converge-report.md) currently records the Phase 22 (`T001`–`T140`) audit and should be refreshed with a final `/speckit-converge` run (alongside the think-aloud usability test) prior to exam submission.

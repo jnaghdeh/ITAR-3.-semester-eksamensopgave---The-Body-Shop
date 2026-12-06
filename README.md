@@ -37,10 +37,14 @@ No manual `.env` creation, database migration command, or seed script is require
 
 | Role | Name | Email | Competencies & Contract |
 | --- | --- | --- | --- |
-| `BUTIKSCHEF` | Anna Jacobsen | `anna@bodyshift.dk` | *Åbne-/lukkeansvarlig*, *Erfaren* · Remote Store Owner |
-| `BUTIKSMEDARBEJDER` | Jasmina El-Khoury | `jasmina@bodyshift.dk` | *Åbne-/lukkeansvarlig*, *Erfaren* · Senior Floor Staff |
-| `BUTIKSMEDARBEJDER` | Freja Lindholm | `freja@bodyshift.dk` | *Erfaren* · Part-time Student |
+| `BUTIKSCHEF` | Anna Jacobsen | `anna@bodyshift.dk` | *Åbne-/lukkeansvarlig*, *Erfaren* · Remote Store Owner (`37.0t`) |
 | `BUTIKSMEDARBEJDER` | Maja Sørensen | `maja@bodyshift.dk` | *Åbne-/lukkeansvarlig*, *Erfaren* · Full-time (`37.0t`) |
+| `BUTIKSMEDARBEJDER` | Camilla Lind | `camilla@bodyshift.dk` | *Åbne-/lukkeansvarlig*, *Erfaren* · Full-time (`37.0t`) |
+| `BUTIKSMEDARBEJDER` | Jasmina El-Khoury | `jasmina@bodyshift.dk` | *Åbne-/lukkeansvarlig*, *Erfaren* · Part-time (`20.0t`) |
+| `BUTIKSMEDARBEJDER` | Emilie Krogh | `emilie@bodyshift.dk` | *Åbne-/lukkeansvarlig*, *Erfaren* · Part-time (`20.0t`) |
+| `BUTIKSMEDARBEJDER` | Freja Lindholm | `freja@bodyshift.dk` | *Erfaren* · Part-time Student (`15.0t`) |
+| `BUTIKSMEDARBEJDER` | Laura Bjerre | `laura@bodyshift.dk` | *Erfaren* · Part-time (`15.0t`) |
+| `BUTIKSMEDARBEJDER` | Nadia Vestergaard | `nadia@bodyshift.dk` | *Erfaren* · Part-time (`15.0t`) |
 | `BUTIKSMEDARBEJDER` | Sofie Nørgaard | `sofie@bodyshift.dk` | *Nyansat* · Part-time (`12.0t`) — verifies supervision & keyholder rules |
 
 ---
@@ -117,6 +121,7 @@ flowchart TB
 | **Wave 1C** | `US-18`–`US-19` | Active clock-in/out (`±5 min` auto-approval, single open clock-in lock), deviation requests & audit logs, manager time control with minute-by-minute Copenhagen supplement calculation (`+29`/`+52`/`+58 kr./t`), hard-blocked `salary.dk` UTF-8 BOM CSV export with frozen `payroll_exports` snapshots, OpenAPI 3.0.3 parity & full RBAC/GDPR/503 security suites. |
 | **Wave 2** | `US-08`–`US-09` | Reusable 1/2/4-week shift templates (`merge`/`replace`), live employee norm-hours & estimated wage-cost tracker (including supplements), and consolidated team absence calendar highlighting keyholder overlaps with shift-unassignment conflict confirmation. |
 | **Wave 3** | `US-17` | Manager-editable shift-type checklists, live completion progress visible to *Butikschef* (non-blocking for clock-out), and timestamped handover notes spanning the same business day plus the next open business day (skipping closed weekdays & Danish public holidays). |
+| **Auto-Scheduler & QA (`Batches 27–34`)** | `FR-033`, `T141`–`T175` | Deterministic draft *"Auto-udfyld kladde"* solver, `MIN_STAFFING_2` & `SHIFT_TYPE_HOURS` rules, same-day split-shift `REST_11H` & visual *Teamoversigt* merge, light/dark theme, live nav action badges, auto-released sick shifts, mobile Web Push device binding & *"Markér alt som læst"*, and full 9-user December demo seed. |
 
 ---
 
@@ -192,7 +197,7 @@ BodyShift commits **zero real secrets** to Git (`.env` is gitignored; `.env.exam
 ## 8. Running Tests & Quality Gates
 
 ```bash
-# Full backend test suite (220 tests: architecture, rules, exporters, OpenAPI contract, integration, security)
+# Full backend test suite (architecture, rules, exporters, OpenAPI contract, integration, security)
 docker compose exec -T backend pytest -v
 
 # Backend linter
