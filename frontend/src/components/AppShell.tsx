@@ -48,12 +48,12 @@ interface NavItem {
 
 const DAILY_NAV_ITEMS: NavItem[] = [
   { to: "/min-vagtplan", label: "Min vagtplan", shortLabel: "Vagter", icon: Calendar },
-  { to: "/teamoversigt", label: "Teamoversigt", icon: Users },
+  { to: "/teamoversigt", label: "Vagtoversigt", icon: Users },
   { to: "/vagtbytte", label: "Ledige vagter & bytte", shortLabel: "Bytte", icon: ArrowLeftRight },
-  { to: "/chat", label: "Vagt- og teamchat", shortLabel: "Chat", icon: MessageSquare },
+  { to: "/chat", label: "Chat", shortLabel: "Chat", icon: MessageSquare },
   { to: "/opslagstavle", label: "Opslagstavle", shortLabel: "Opslag", icon: Megaphone },
   { to: "/timer", label: "Stempel & timer", shortLabel: "Timer", icon: Clock },
-  { to: "/utilgaengelighed", label: "Utilgængelighed", icon: CalendarClock },
+  { to: "/utilgaengelighed", label: "Fraværsanmodning", icon: CalendarClock },
 ];
 
 const MANAGER_NAV_ITEMS: NavItem[] = [
@@ -85,6 +85,15 @@ const FOCUSABLE_SELECTOR =
   'a[href], button:not([disabled]), textarea:not([disabled]), input:not([disabled]), select:not([disabled]), [tabindex]:not([tabindex="-1"])';
 
 export function matchesNavRoute(pathname: string, targetPath: string): boolean {
+  if (targetPath === "/teamoversigt" && (pathname === "/vagtoversigt" || pathname.startsWith("/vagtoversigt/"))) {
+    return true;
+  }
+  if (
+    targetPath === "/utilgaengelighed" &&
+    (pathname === "/fravaersanmodning" || pathname.startsWith("/fravaersanmodning/"))
+  ) {
+    return true;
+  }
   return pathname === targetPath || pathname.startsWith(`${targetPath}/`);
 }
 

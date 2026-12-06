@@ -169,6 +169,14 @@
 - **Key Prompt Summary**: Enforced valid `mailto:` VAPID subjects and automatic stale `applicationServerKey` re-subscription + *"Send test-notifikation"* (`POST /api/v1/notifications/test-push`), adjusted `REST_11H` for contiguous same-workday shifts while preserving 11h rest between workdays, merged adjacent same-day non-sick shifts visually in `TeamoversigtPage.tsx`, and added `DELETE /api/v1/notifications/push-subscriptions` on logout + automatic re-bind on login/session restore.
 - **Human Review & Outcome**: Verified with unit/integration/security tests and `batch33.test.mjs` / `batch34.test.mjs` (`39855aa`, `a369c40`).
 
+### `P-19` — Think-Aloud Usability Test Iterations & Batch 35 Red-Thread Alignment (`T176`–`T182`)
+- **Date**: 2026-12-04
+- **Spec Kit Phase**: Post-verification Usability Refinement — Batch 35 (`T176`–`T182`) + Final `/speckit-converge`
+- **Model**: Gemini 4 Hydrogen (XHigh)
+- **Intent**: Translate empirical findings from the team's think-aloud usability test (`context/team/Brugertest/brugertest-resultater.md`) into cohesive UX, seed, and cross-artefact specification updates while keeping every architectural, GDPR, and labour-law guardrail intact.
+- **Key Prompt Summary**: Team reviewed test observations and clarified design decisions across two alignment rounds: rename menu items (*Fraværsanmodning*, *Vagtoversigt*, *Chat*, keeping *Timer*), default staff swaps to *Nyt bytte*, add ~1.5s animated calculation loading on *Auto-udfyld kladde*, slim *Min vagtplan* into compact elongated shift rows with today-only inline *Stempel ind* / *Stempel ud* / finished status and click-through to *Vagtoversigt*, expand *Vagtoversigt* with staff-first *"Kun mine vagter"* default and clickable `<dialog>` shift details (co-workers, checklist, shift chat, *Byt vagt*, *Meld syg*, with iOS `safe-area` modal framing), simplify *Lønkontrol & eksport* (date-grouped chronological view starting on *Kræver kontrol*, skipping fully auto-approved days, hiding *Godkend* on already-approved entries, collapsed `<details>` budget panel), add explicit *Enter to submit* on login/password-change forms, and enrich December `time_entries` across all 8 floor staff in `seed.py`.
+- **Human Review & Outcome**: Updated specs, tasks, and batches (`T176`–`T182`), rebuilt Docker containers, and verified `242/242` backend `pytest` tests (`0` `ruff` errors), clean `tsc --noEmit && vite build`, and `56/56` frontend tests (`batch35.test.mjs` + `docs/converge-report.md`).
+
 ---
 
 ## 3. AI Architecture Decisions Evaluated by the Team (`T2 › 10`)
@@ -190,4 +198,4 @@
 
 ## 4. Completion Status
 
-All **34 implementation batches (`T001`–`T175`)** across Wave 1A, Wave 1B, Wave 1C, Wave 2, Wave 3, Phase 22 Polish & Deliverables, Auto-Scheduler (`FR-033`), and Post-Verification QA Refinement Rounds (`Phases 23–30`) are implemented in `tasks.md` and `implementerings-batches.md`. Note that [docs/converge-report.md](./converge-report.md) currently records the Phase 22 (`T001`–`T140`) audit and should be refreshed with a final `/speckit-converge` run (alongside the think-aloud usability test) prior to exam submission.
+All **35 implementation batches (`T001`–`T182`)** across Wave 1A, Wave 1B, Wave 1C, Wave 2, Wave 3, Phase 22 Polish & Deliverables, Auto-Scheduler (`FR-033`), Post-Verification QA Refinement Rounds (`Phases 23–30`), and Think-Aloud Usability Test Refinements (`Phase 31 / Batch 35`) are complete and verified. See [docs/converge-report.md](./converge-report.md) for the final Spec Kit convergence audit (`182 / 182` tasks, `242` backend + `56` frontend tests passed).

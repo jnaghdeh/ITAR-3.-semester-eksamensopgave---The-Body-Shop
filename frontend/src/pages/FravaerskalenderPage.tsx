@@ -315,9 +315,8 @@ export function FravaerskalenderPage() {
             Fraværskalender
           </h1>
           <p className="mt-1 text-sm text-stone-600">
-            Læseoversigt over ferieønsker, godkendt ferie, utilgængelighed og
-            sygdom på tværs af hele butiksteamet — inkl. advarsel ved
-            nøglebærer-overlap. Godkendelser håndteres under Utilgængelighed.
+            Læseoversigt over teamets ferieønsker, godkendt ferie, fravær og
+            sygdom inkl. nøglebærer-overlap. Godkendelser håndteres under Fraværsanmodning.
           </p>
         </div>
 

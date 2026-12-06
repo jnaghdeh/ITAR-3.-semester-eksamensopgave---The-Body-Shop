@@ -1451,7 +1451,12 @@ class TestLivePostgresBatch3Isolated:
                     """
                 )
                 entries = cur.fetchall()
-                assert [e["status"] for e in entries] == ["AFVENTER_GODKENDELSE", "GODKENDT"]
+                statuses = {e["status"] for e in entries}
+                assert statuses == {"AFVENTER_GODKENDELSE", "GODKENDT"}
+                if anchor_day.day >= 4 and anchor_day != date(2026, 12, 24):
+                    # T180: multiple distinct floor employees & multiple pending deviation dates
+                    distinct_emps = {e["te_emp"] for e in entries}
+                    assert len(distinct_emps) >= 4
                 for entry in entries:
                     assert entry["clock_out_at"] < anchor_now_utc
                     local_in = entry["clock_in_at"].astimezone(tz)

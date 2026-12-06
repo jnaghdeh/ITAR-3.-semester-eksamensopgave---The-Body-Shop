@@ -112,8 +112,16 @@ export default function App() {
               <Route path="/min-vagtplan" element={<MinVagtplanPage />} />
               <Route path="/teamoversigt" element={<TeamoversigtPage />} />
               <Route
+                path="/vagtoversigt"
+                element={<Navigate to="/teamoversigt" replace />}
+              />
+              <Route
                 path="/utilgaengelighed"
                 element={<UtilgaengelighedPage />}
+              />
+              <Route
+                path="/fravaersanmodning"
+                element={<Navigate to="/utilgaengelighed" replace />}
               />
               <Route path="/vagtbytte" element={<LedigeVagterOgByttePage />} />
               <Route path="/chat" element={<VagtOgTeamChatPage />} />

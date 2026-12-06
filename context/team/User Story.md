@@ -115,19 +115,19 @@ _Fordeling efter krydstjek: **16 Must Have (MVP)**, **2 Should Have** og **1 Cou
     - **Givet** at en vagtplan udgives eller en allerede udgivet vagt ændres af chefen, **når** opdateringen gemmes, **så** udsendes en automatisk notifikation til de berørte medarbejdere med tydelig angivelse af ændringen.
         
 
-#### US-07: Se "Min vagtplan", samlet teamoversigt og synkronisere med privat kalender _(Opdateret)_
+#### US-07: Se "Min vagtplan", Vagtoversigt og synkronisere med privat kalender _(Opdateret)_
 
 - **Prioritet:** Must Have (MVP)
     
 - **Sporbarhed:** Fase 3: _Vagtplan & Fjernstyring_ (slipper for forældede billeder og manuel kalenderindtastning) | BPMN TO-BE | VPC Medarbejder: J1, J3, J6, P3, P7, G1, G5, PS1, PS5, PR3, PR6, GC1, GC5
     
-- **User Story:** Som butiksmedarbejder ønsker jeg et hurtigt, mobiloptimeret overblik over både _"Min vagtplan"_ og hele butikkens samlede teamoversigt i realtid samt automatisk synkronisering til min private kalender, så jeg altid ved, hvornår og med hvem jeg skal arbejde, uden at indtaste vagterne manuelt.
+- **User Story:** Som butiksmedarbejder ønsker jeg et hurtigt, slanket mobiloverblik på _"Min vagtplan"_ med direkte stempel på dagens vagt, en uddybende _"Vagtoversigt"_ (med mine egne vagter først samt mulighed for at se kolleger og hele teamet) og automatisk synkronisering til min private kalender, så jeg altid har overblik uden at indtaste vagterne manuelt.
     
 - **Acceptkriterier (Confirmation):**
     
-    - **Givet** at der findes en udgivet vagtplan, **når** jeg åbner _"Min vagtplan"_ på mobilen, **så** vises mine kommende vagter tydeligt med dato, start- og sluttid, pause, rolle/vagttype samt hvilke kolleger jeg er på vagt sammen med.
+    - **Givet** at der findes en udgivet vagtplan, **når** jeg åbner _"Min vagtplan"_ på mobilen, **så** vises mine vagter som kompakte, aflange kort med dato, start- og sluttid, pause, vagttype og tjekliste samt direkte _"Stempel ind"_ / _"Stempel ud"_ på dagens vagt, og klik på vagten åbner detaljerne i _Vagtoversigt_.
         
-    - **Givet** at jeg vil se butikkens samlede bemanding, **når** jeg skifter til _Teamoversigt_, **så** kan jeg se den altid opdaterede vagtplan for hele butiksteamet i realtid (uden adgang til kollegers private kontaktoplysninger eller løndata).
+    - **Givet** at jeg vil se detaljer om vagten eller butikkens bemanding, **når** jeg skifter til _Vagtoversigt_, **så** vises mine egne vagter som udgangspunkt med filter til kolleger eller hele teamet i realtid, og klik på vagten viser kolleger, tjekliste, vagtchat samt evt. bytte/sygdom (uden adgang til kollegers private kontaktoplysninger eller løndata).
         
     - **Givet** at jeg har aktiveret kalendersynkronisering med min private mobilkalender (Apple/Google), **når** en ny vagtplan udgives, eller en af mine vagter ændres eller byttes væk, **så** oprettes, opdateres eller fjernes vagten automatisk i min private kalender.
         
@@ -332,10 +332,10 @@ _Fordeling efter krydstjek: **16 Must Have (MVP)**, **2 Should Have** og **1 Cou
 
 |Element i VPC (Medarbejder)|Dækket af User Stories|Status|
 |---|---|---|
-|**J1 / G1 / PS1 / GC1** (_Min vagtplan & teamoversigt på mobil_)|US-07|Dækket (Must Have)|
+|**J1 / G1 / PS1 / GC1** (_Min vagtplan & Vagtoversigt på mobil_)|US-07|Dækket (Must Have)|
 |**J2 / G3 / PS3 / GC3** (_1-til-1 bytte, overdragelse, ledige vagter & live status_)|US-10, US-11, US-13, US-14|Dækket (Must Have)|
 |**J3 / P1 / P4 / G2 / PR1 / GC2** (_Grænse ml. arbejde/fritid, ingen private numre, notifikationskontrol_)|US-01, US-02, US-16|Dækket (Must Have)|
-|**J4 / G6 / PS6 / GC6** (_Utilgængelighed, ferieønsker & akut sygemelding_)|US-03, US-09, US-12|Dækket (Must Have + Should)|
+|**J4 / G6 / PS6 / GC6** (_Fraværsanmodning, ferieønsker & akut sygemelding_)|US-03, US-09, US-12|Dækket (Must Have + Should)|
 |**J5 / P5 / G4 / PS4 / PR4 / GC4** (_Stemple ind/ud, afvigelser inkl. overarbejde/tidligere fri & timeoversigt_)|US-18, US-19|Dækket (Must Have)|
 |**J6** (_Fremstå som pålidelig og hjælpsom kollega_)|US-07, US-10, US-14, US-17|Dækket|
 |**P2 / PR2** (_Vagtchat med "Overtag"-knap & statussporing_)|US-10, US-14|Dækket (Must Have)|

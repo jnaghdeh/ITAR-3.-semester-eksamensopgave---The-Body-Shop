@@ -463,6 +463,8 @@ def _seed_operational_demo_data(
         ),
     )
 
+    curr_past_shifts: list[tuple[str, date, UUID, datetime, datetime, int]] = []
+
     def _insert_shift(
         key: str,
         schedule_id: UUID,
@@ -507,6 +509,10 @@ def _seed_operational_demo_data(
                 notes,
             ),
         )
+        if schedule_id == curr_schedule_id and local_day < today and emp_slug is not None:
+            curr_past_shifts.append(
+                (emp_slug, local_day, sid, starts_at, ends_at, break_minutes)
+            )
         return sid, starts_at, ends_at
 
     # Build list of open non-holiday days in current month
@@ -1393,12 +1399,175 @@ def _seed_operational_demo_data(
         ),
     )
 
+    # Enrich current-month past shifts across all 8 floor employees (T180):
+    # - Most past days/shifts are auto-approved (AUTO_WITHIN_5M)
+    # - Specific earlier past date(s) also contain pending deviations so *Kræver kontrol*
+    #   cleanly skips fully auto-approved dates while *Alle* shows the full month's history.
+    seeded_shift_ids: set[UUID] = set()
+    if jasmina_time_shift is not None:
+        seeded_shift_ids.add(jasmina_time_shift[0])
+    if freja_time_shift is not None:
+        seeded_shift_ids.add(freja_time_shift[0])
+
+    extra_past_shifts = [
+        item for item in curr_past_shifts if item[2] not in seeded_shift_ids
+    ]
+    extra_past_days = sorted({item[1] for item in extra_past_shifts})
+    early_deviation_day = (
+        extra_past_days[0]
+        if extra_past_days and extra_past_days[0] < past_open_day
+        else None
+    )
+    mid_deviation_day = (
+        extra_past_days[len(extra_past_days) // 2]
+        if len(extra_past_days) >= 5
+        and extra_past_days[len(extra_past_days) // 2] not in (early_deviation_day, past_open_day)
+        else None
+    )
+
+    deviation_shift_ids: dict[UUID, tuple[int, str]] = {}
+    if early_deviation_day is not None:
+        early_day_shifts = [
+            item for item in extra_past_shifts if item[1] == early_deviation_day
+        ]
+        if early_day_shifts:
+            chosen_early = early_day_shifts[min(1, len(early_day_shifts) - 1)]
+            deviation_shift_ids[chosen_early[2]] = (
+                20,
+                "Ekstra gaveindpakning og kasseafstemning ved lukketid (+20 min)",
+            )
+    if mid_deviation_day is not None:
+        mid_day_shifts = [
+            item for item in extra_past_shifts if item[1] == mid_deviation_day
+        ]
+        if mid_day_shifts:
+            chosen_mid = mid_day_shifts[0]
+            deviation_shift_ids[chosen_mid[2]] = (
+                15,
+                "Mødte 15 min. før aftalt pga. kampagneopsætning",
+            )
+
+    for emp_slug, _shift_day, shift_id, s_start, s_end, s_break in extra_past_shifts:
+        entry_uuid = _seed_uuid(f"time_entry:curr:{shift_id}")
+        audit_uuid = _seed_uuid(f"time_audit:curr:{shift_id}")
+        local_in = s_start.astimezone(tz)
+        entry_pay_period = f"{local_in.year:04d}-{local_in.month:02d}"
+
+        if shift_id in deviation_shift_ids:
+            extra_mins, dev_comment = deviation_shift_ids[shift_id]
+            c_in = s_start
+            c_out = s_end + timedelta(minutes=extra_mins)
+            cur.execute(
+                """
+                INSERT INTO time_entries (
+                    id,
+                    employee_id,
+                    shift_id,
+                    pay_period,
+                    clock_in_at,
+                    clock_out_at,
+                    break_minutes,
+                    requested_clock_in_at,
+                    requested_clock_out_at,
+                    deviation_comment,
+                    status
+                )
+                VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, 'AFVENTER_GODKENDELSE')
+                """,
+                (
+                    entry_uuid,
+                    emp_ids[emp_slug],
+                    shift_id,
+                    entry_pay_period,
+                    c_in,
+                    c_out,
+                    s_break,
+                    c_in,
+                    c_out,
+                    dev_comment,
+                ),
+            )
+            cur.execute(
+                """
+                INSERT INTO time_entry_audit_logs (
+                    id, time_entry_id, actor_id, action, previous_snapshot, new_snapshot
+                )
+                VALUES (%s, %s, %s, 'DEVIATION_SUBMITTED', NULL, %s::jsonb)
+                """,
+                (
+                    audit_uuid,
+                    entry_uuid,
+                    emp_ids[emp_slug],
+                    json.dumps(
+                        {
+                            "status": "AFVENTER_GODKENDELSE",
+                            "clock_in_at": c_in.isoformat(),
+                            "clock_out_at": c_out.isoformat(),
+                            "break_minutes": s_break,
+                            "deviation_comment": dev_comment,
+                        }
+                    ),
+                ),
+            )
+        else:
+            c_in = s_start + timedelta(minutes=1)
+            c_out = s_end - timedelta(minutes=1)
+            cur.execute(
+                """
+                INSERT INTO time_entries (
+                    id,
+                    employee_id,
+                    shift_id,
+                    pay_period,
+                    clock_in_at,
+                    clock_out_at,
+                    break_minutes,
+                    status,
+                    approval_source,
+                    approved_at
+                )
+                VALUES (%s, %s, %s, %s, %s, %s, %s, 'GODKENDT', 'AUTO_WITHIN_5M', %s)
+                """,
+                (
+                    entry_uuid,
+                    emp_ids[emp_slug],
+                    shift_id,
+                    entry_pay_period,
+                    c_in,
+                    c_out,
+                    s_break,
+                    c_out,
+                ),
+            )
+            cur.execute(
+                """
+                INSERT INTO time_entry_audit_logs (
+                    id, time_entry_id, actor_id, action, previous_snapshot, new_snapshot
+                )
+                VALUES (%s, %s, %s, 'CLOCK_OUT_AUTO_APPROVED', NULL, %s::jsonb)
+                """,
+                (
+                    audit_uuid,
+                    entry_uuid,
+                    emp_ids[emp_slug],
+                    json.dumps(
+                        {
+                            "status": "GODKENDT",
+                            "approval_source": "AUTO_WITHIN_5M",
+                            "clock_in_at": c_in.isoformat(),
+                            "clock_out_at": c_out.isoformat(),
+                            "break_minutes": s_break,
+                        }
+                    ),
+                ),
+            )
+
     # Sample initial in-app notifications for manager & employee
     cur.execute(
         """
         INSERT INTO notifications (id, recipient_id, category, title_da, body_da, link_path)
         VALUES
-            (%s, %s, 'SWAP_AND_SICK', %s, %s, '/ledige-vagter'),
+            (%s, %s, 'SWAP_AND_SICK', %s, %s, '/vagtbytte'),
             (%s, %s, 'TIME_AND_PAYROLL', %s, %s, '/loenkontrol'),
             (%s, %s, 'CRITICAL_SHIFT', %s, %s, '/min-vagtplan')
         """,

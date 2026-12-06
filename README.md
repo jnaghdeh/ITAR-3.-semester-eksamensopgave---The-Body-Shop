@@ -37,15 +37,15 @@ No manual `.env` creation, database migration command, or seed script is require
 
 | Role | Name | Email | Competencies & Contract |
 | --- | --- | --- | --- |
-| `BUTIKSCHEF` | Anna Jacobsen | `anna@bodyshift.dk` | *Åbne-/lukkeansvarlig*, *Erfaren* · Remote Store Owner (`37.0t`) |
-| `BUTIKSMEDARBEJDER` | Maja Sørensen | `maja@bodyshift.dk` | *Åbne-/lukkeansvarlig*, *Erfaren* · Full-time (`37.0t`) |
-| `BUTIKSMEDARBEJDER` | Camilla Lind | `camilla@bodyshift.dk` | *Åbne-/lukkeansvarlig*, *Erfaren* · Full-time (`37.0t`) |
-| `BUTIKSMEDARBEJDER` | Jasmina El-Khoury | `jasmina@bodyshift.dk` | *Åbne-/lukkeansvarlig*, *Erfaren* · Part-time (`20.0t`) |
-| `BUTIKSMEDARBEJDER` | Emilie Krogh | `emilie@bodyshift.dk` | *Åbne-/lukkeansvarlig*, *Erfaren* · Part-time (`20.0t`) |
-| `BUTIKSMEDARBEJDER` | Freja Lindholm | `freja@bodyshift.dk` | *Erfaren* · Part-time Student (`15.0t`) |
-| `BUTIKSMEDARBEJDER` | Laura Bjerre | `laura@bodyshift.dk` | *Erfaren* · Part-time (`15.0t`) |
-| `BUTIKSMEDARBEJDER` | Nadia Vestergaard | `nadia@bodyshift.dk` | *Erfaren* · Part-time (`15.0t`) |
-| `BUTIKSMEDARBEJDER` | Sofie Nørgaard | `sofie@bodyshift.dk` | *Nyansat* · Part-time (`12.0t`) — verifies supervision & keyholder rules |
+| `BUTIKSCHEF` | Anna Jacobsen | `anna@bodyshift.dk` | *Åbne-/lukkeansvarlig*, *Erfaren* · `37.0t` · Remote Store Owner |
+| `BUTIKSMEDARBEJDER` | Maja Sørensen | `maja@bodyshift.dk` | *Åbne-/lukkeansvarlig*, *Erfaren* · `37.0t` · Full-time |
+| `BUTIKSMEDARBEJDER` | Camilla Lind | `camilla@bodyshift.dk` | *Åbne-/lukkeansvarlig*, *Erfaren* · `37.0t` · Full-time |
+| `BUTIKSMEDARBEJDER` | Jasmina El-Khoury | `jasmina@bodyshift.dk` | *Åbne-/lukkeansvarlig*, *Erfaren* · `20.0t` · Senior Part-time |
+| `BUTIKSMEDARBEJDER` | Emilie Krogh | `emilie@bodyshift.dk` | *Åbne-/lukkeansvarlig*, *Erfaren* · `20.0t` · Part-time |
+| `BUTIKSMEDARBEJDER` | Freja Lindholm | `freja@bodyshift.dk` | *Erfaren* · `15.0t` · Part-time CBS Student |
+| `BUTIKSMEDARBEJDER` | Laura Bjerre | `laura@bodyshift.dk` | *Erfaren* · `15.0t` · Part-time |
+| `BUTIKSMEDARBEJDER` | Nadia Vestergaard | `nadia@bodyshift.dk` | *Erfaren* · `15.0t` · Part-time |
+| `BUTIKSMEDARBEJDER` | Sofie Nørgaard | `sofie@bodyshift.dk` | *Nyansat* · `12.0t` — verifies supervision & keyholder rules |
 
 ---
 
@@ -116,12 +116,12 @@ flowchart TB
 
 | Wave | Scope | Highlights |
 | --- | --- | --- |
-| **Wave 1A** | `US-01`–`US-07` | Employee lifecycle & instant revocation (`HttpOnly` sessions, WS `4401`, `.ics` `404`, zero phone numbers), planning periods & unavailability deadlines, draft planner (`Dag`/`Uge`/`Måned`) with 3 gap types, 7-rule Danish labour-law & competency engine + logged emergency override, SSOT publishing with `< 4 week` confirmations, mobile *"Min vagtplan"*, GDPR-safe *"Teamoversigt"*, and RFC 5545 `.ics` sync with token rotation. |
+| **Wave 1A** | `US-01`–`US-07` | Employee lifecycle & instant revocation (`HttpOnly` sessions, WS `4401`, `.ics` `404`, zero phone numbers), planning periods & unavailability deadlines (*Fraværsanmodning*), draft planner (`Dag`/`Uge`/`Måned`) with 3 gap types & animated auto-fill, 7-rule Danish labour-law & competency engine + logged emergency override, SSOT publishing with `< 4 week` confirmations, streamlined mobile *"Min vagtplan"* (with today-only inline clock-in/out), GDPR-safe *"Vagtoversigt"* (staff-first filter + clickable detail modal), and RFC 5545 `.ics` sync with token rotation. |
 | **Wave 1B** | `US-10`–`US-16` | Pre-validated 1-to-1 swaps, handovers & *Ledige vagter*, 1-click manager approval, acute sick leave (`AFVENTER_CHEF` + 15-min undo) & 1-click *"Ledig grundet Sygdom"* release, contextual shift chat with inline *"Overtag"*, operations announcement board with explicit read receipts, 1-to-1/group WebSocket chat, and user-controlled quiet-mode W3C Web Push (VAPID). |
 | **Wave 1C** | `US-18`–`US-19` | Active clock-in/out (`±5 min` auto-approval, single open clock-in lock), deviation requests & audit logs, manager time control with minute-by-minute Copenhagen supplement calculation (`+29`/`+52`/`+58 kr./t`), hard-blocked `salary.dk` UTF-8 BOM CSV export with frozen `payroll_exports` snapshots, OpenAPI 3.0.3 parity & full RBAC/GDPR/503 security suites. |
 | **Wave 2** | `US-08`–`US-09` | Reusable 1/2/4-week shift templates (`merge`/`replace`), live employee norm-hours & estimated wage-cost tracker (including supplements), and consolidated team absence calendar highlighting keyholder overlaps with shift-unassignment conflict confirmation. |
 | **Wave 3** | `US-17` | Manager-editable shift-type checklists, live completion progress visible to *Butikschef* (non-blocking for clock-out), and timestamped handover notes spanning the same business day plus the next open business day (skipping closed weekdays & Danish public holidays). |
-| **Auto-Scheduler & QA (`Batches 27–34`)** | `FR-033`, `T141`–`T175` | Deterministic draft *"Auto-udfyld kladde"* solver, `MIN_STAFFING_2` & `SHIFT_TYPE_HOURS` rules, same-day split-shift `REST_11H` & visual *Teamoversigt* merge, light/dark theme, live nav action badges, auto-released sick shifts, mobile Web Push device binding & *"Markér alt som læst"*, and full 9-user December demo seed. |
+| **Auto-Scheduler & QA (`Batches 27–35`)** | `FR-033`, `T141`–`T182` | Deterministic draft *"Auto-udfyld kladde"* solver, `MIN_STAFFING_2` & `SHIFT_TYPE_HOURS` rules, same-day split-shift `REST_11H` & visual *Vagtoversigt* merge, light/dark theme, live nav action badges, auto-released sick shifts, mobile Web Push device binding & *"Markér alt som læst"*, think-aloud usability refinements (`Batch 35`), and full 9-user December demo seed. |
 
 ---
 

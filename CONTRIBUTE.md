@@ -17,7 +17,7 @@ Every feature change in BodyShift follows the governed Spec Kit lifecycle rather
 1. **Constitution (`.specify/memory/constitution.md`)**: Non-negotiable architectural, security, GDPR, language (Danish UI / English code & engineering docs), and testing rules.
 2. **Specification & Clarification (`specs/001-bodyshift-mvp/spec.md`)**: All 19 Danish user stories (`US-01`–`US-19`), functional requirements (`FR-001`–`FR-033`), and closed domain rules (`OQ-1`–`OQ-5`).
 3. **Plan & Contracts (`plan.md`, `data-model.md`, `contracts/openapi.yaml`, `contracts/realtime-and-external-interfaces.md`)**: Authoritative 3-layer design, PostgreSQL 17 schema, and OpenAPI `3.0.3` contract.
-4. **Tasks (`tasks.md`)**: Dependency-ordered tasks (`T001`–`T175`) grouped into MoSCoW waves (`Wave 1A`, `Wave 1B`, `Wave 1C`, `Wave 2`, `Wave 3`, `Phase 22`) and post-verification refinement & auto-scheduler phases (`Phases 23–30`).
+4. **Tasks (`tasks.md`)**: Dependency-ordered tasks (`T001`–`T182`) grouped into MoSCoW waves (`Wave 1A`, `Wave 1B`, `Wave 1C`, `Wave 2`, `Wave 3`, `Phase 22`) and post-verification refinement & auto-scheduler phases (`Phases 23–31`).
 5. **Implement & Converge**: Execute one coherent task or small batch at a time, run automated tests, review the full diff, commit, and verify 100 % spec parity via `/speckit-converge` (`docs/converge-report.md`).
 
 ---

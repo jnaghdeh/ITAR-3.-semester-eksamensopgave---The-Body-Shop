@@ -980,12 +980,12 @@ export function UtilgaengelighedPage() {
       <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
         <div>
           <h2 className="text-xl font-semibold text-stone-900">
-            Utilgængelighed og ferieønsker
+            Fraværsanmodning
           </h2>
           <p className="mt-1 text-sm text-stone-600">
             {isManager
-              ? "Åbn planlægningsperioder med deadline, godkend eller afvis teamets ferieønsker, utilgængeligheder og sygemeldinger, og registrér aftalte ændringer."
-              : "Indmeld eksamener, fritidsaktiviteter og ferieønsker inden planlægningsdeadlinen."}
+              ? "Godkend eller afvis teamets fravær og sygemeldinger, og åbn planlægningsperioder."
+              : "Anmod om fri (eksamen, fritid eller ferieønske) inden deadlinen."}
           </p>
         </div>
 
@@ -1227,8 +1227,8 @@ export function UtilgaengelighedPage() {
               </p>
               <p className="mt-1 text-sm text-stone-600">
                 {isManager
-                  ? "Der er ingen utilgængeligheds- eller ferieønsker i denne visning endnu."
-                  : 'Klik på "Ny indmelding" for at registrere utilgængelighed eller et ferieønske inden deadlinen.'}
+                  ? "Der er ingen fraværsanmodninger eller ferieønsker i denne visning endnu."
+                  : 'Tryk på "Ny indmelding" for at sende en fraværsanmodning eller et ferieønske.'}
               </p>
             </div>
           ) : (

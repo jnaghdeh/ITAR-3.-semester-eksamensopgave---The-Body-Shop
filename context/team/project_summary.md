@@ -108,8 +108,8 @@ Hele applikationen er udviklet gennem **GitHub Spec Kit** i `.specify/` og `spec
 4. **`Plan` (`plan.md`, `research.md`, `data-model.md`, `contracts/`, `quickstart.md`):**
    - Fastlægger 3-lags Python-arkitekturen, 31 PostgreSQL-tabeller, den kanoniske OpenAPI `3.0.3` kontrakt (`62` paths / `82` operationer), WebSocket/Web Push/`.ics`/CSV-protokoller, alle 10 arkitekturbeslutninger (`R-01`–`R-10`) og opdelingen af Wave 1 i sub-waves `1A`, `1B` og `1C`.
 5. **`Tasks` (`tasks.md` & `context/team/implementerings-batches.md`):**
-   - Nedbryder arbejdet i afhængighedsstyrede, testbare tasks organiseret i overskuelige implementerings-batches (`Batch 1`–`34`, i alt **175 tasks `T001`–`T175`**) med menneskeligt diff-review og testkørsel før hvert commit (Princip X).
-6. **`Implement` & Iterativ Brugervalidering (`Batch 1`–`34`):**
+   - Nedbryder arbejdet i afhængighedsstyrede, testbare tasks organiseret i overskuelige implementerings-batches (`Batch 1`–`35`, i alt **182 tasks `T001`–`T182`**) med menneskeligt diff-review og testkørsel før hvert commit (Princip X).
+6. **`Implement` & Iterativ Brugervalidering (`Batch 1`–`35`):**
    - **Batches 1–26 (`T001`–`T140`):** Implementerer hele Wave 1A, 1B, 1C, 2, 3 samt Phase 22 (inkl. teamets **19 UI-designprincipper** fra `context/team/ui-designprincipper/designprincipper.md`: OKLCH-farveskala, `tabular-nums`, kerning/leading, `safe-area` til iPhone notch, `>= 44×44 px` touch targets, IME-sikker `Enter` to submit, Jakob's Law, Gestalt-gruppering og `< 300ms` afbrydelige animationer).
    - **Batches 27–34 (`T141`–`T175`):** Efter grundig gennemtestning i browser og på mobil indsamlede teamet konkrete fejl og UX-forbedringer i `context/team/mistakes/noter_til_vores_system_der_skal_rettes_op_på.md` (alle 97 linjer løst og afkrydset `[X]`):
      - *Batch 27 (`T141`–`T145`):* Genaktivering/sletning af deaktiverede medarbejdere + påkrævet kompetence, chef-godkendelse af al utilgængelighed, `MIN_STAFFING_2` (min. 2 på vagt), `SHIFT_TYPE_HOURS`, konkret regeltekst i fejl, personlige indstillinger m. Lyst/Mørkt tema, samt chat ulæst-badge & notifikationssynk.
@@ -119,11 +119,11 @@ Hele applikationen er udviklet gennem **GitHub Spec Kit** i `.specify/` og `spec
      - *Batch 31 (`T160`–`T166`):* Ren læseoversigt i *Fraværskalender* + godkendelser/badge flyttet til *Utilgængelighed*, flyttet lønbudget nederst i *Lønkontrol*, øjeblikkelig auto-frigivelse ved godkendt sygemelding, rød fejl-toast ved 0 kvalificerede kolleger, *"Markér alt som læst"* i klokken, og fuld december-vagtplan i `seed.py`.
      - *Batch 32 (`T167`–`T169`):* Ekskludering af *Butikschef* fra lønkontrol/normtimer og standard gulvbemanding + fuld december `salary.dk` CSV-eksempel.
      - *Batch 33 (`T170`–`T172`):* Fuld mobil W3C Web Push-fejlfinding (`mailto:` VAPID-subject, stale subscription-fornyelse, *"Send test-notifikation"*) + justering af `REST_11H` for ikke-overlappende samme-dags vagter (f.eks. `10:00–14:30` + `14:30–19:00`).
-     - *Batch 34 (`T173`–`T175`):* Visuel sammenlægning af tilstødende samme-dags vagter i *Teamoversigt* + automatisk binding/afmelding af enhedens Web Push-abonnement ved log ud og brugerskift.
-   - **Kravsynkronisering på tværs af niveauer (`T1`):** Ændringer fra fejlrunderne er opdateret synkront i `spec.md`, `tasks.md`, `implementerings-batches.md`, `contracts/openapi.yaml`, backend, frontend og tests.
-   - **Tænke-højt-test:** Der er udarbejdet et neutralt manuskript (`context/team/taenke-hoejt-test-manuskript.md`) med 6 medarbejder-opgaver (mobil) og 5 chef-opgaver (desktop), observationsskema og debriefing; testen er allerede gennemført, og den indsamlede feedback er implementeret i systemet.
+     - *Batch 34 (`T173`–`T175`):* Visuel sammenlægning af tilstødende samme-dags vagter i *Vagtoversigt* (tidl. *Teamoversigt*) + automatisk binding/afmelding af enhedens Web Push-abonnement ved log ud og brugerskift.
+   - **Tænke-højt-test & Batch 35 (`T176`–`T182`):** Der blev udarbejdet et neutralt manuskript (`context/team/Brugertest/taenke-hoejt-test-manuskript.md`), gennemført brugertest med konkrete resultater (`context/team/Brugertest/brugertest-resultater.md`), og feedbacken blev omsat til **Batch 35 (`T176`–`T182`)**: omdøbning til mere intuitive menunavne (*Fraværsanmodning*, *Vagtoversigt*, *Chat*), standardfane *"Nyt bytte"*, slanket *"Min vagtplan"* med direkte stempel-knap på dagens vagt, klikbare vagtdetaljer i *Vagtoversigt*, datogrupperet *Lønkontrol* (*Kræver kontrol* øverst), *Enter to submit* på login samt fulde december-tidsregistreringer for alle 8 gulvmedarbejdere i `seed.py`.
+   - **Kravsynkronisering på tværs af niveauer (`T1`):** Ændringer fra fejl- og brugertestrunderne er opdateret synkront i `spec.md`, `plan.md`, `tasks.md`, `implementerings-batches.md`, `contracts/openapi.yaml`, backend, frontend og tests.
 7. **`Converge` (`docs/converge-report.md`):**
-   - Verificerer 100 % paritet mellem spec, plan, kontrakt, tests og kode *(bemærk: `converge-report.md` dækker pt. `T001`–`T140` pr. 2026-12-02 og køres én sidste gang for `T141`–`T175` før aflevering)*.
+   - Verificerer **100 % paritet (`182 / 182 tasks`, `0` åbne huller)** mellem constitution, spec, plan, kontrakt, tests og kode pr. `2026-12-04`.
 
 ---
 
@@ -243,9 +243,8 @@ flowchart TB
 
 ## 6. Aktuel Status & Huskeliste før Eksamensaflevering (`16/12 kl. 12:00`)
 
-- **Implementeringsstatus (`2026-12-06`):** Alle **34 batches / 175 tasks (`T001`–`T175`)** i `tasks.md` og `implementerings-batches.md` samt alle fejlfund i `noter_til_vores_system_der_skal_rettes_op_på.md` er markeret `[X]` (seneste commit `a369c40` færdiggjorde Batch 34).
-- **Verificeringsstatus i artefakter:** `docs/converge-report.md` dokumenterer fuld bestået E2E- og test-audit for Phase 1–22 (`220/220` backend-tests, `15/15` frontend-tests, `30/30` AST-checks, `4/4` OpenAPI-tests pr. 2026-12-02), og Batches 23–34 har tilføjet dedikerede integration/unit/frontend-testsuiter (`test_templates_absence.py`, `test_checklists_handover.py`, `test_auto_schedule.py`, `test_batch27_post_verification.py`, `frontend/tests/batch27..34.test.mjs`).
+- **Implementeringsstatus (`2026-12-06`):** Alle **35 batches / 182 tasks (`T001`–`T182`)** i `tasks.md` og `implementerings-batches.md` samt alle fejlfund i `noter_til_vores_system_der_skal_rettes_op_på.md` er gennemført og markeret `[X]`.
+- **Verificeringsstatus (`docs/converge-report.md`):** `/speckit-converge` er kørt og bestået (`182 / 182` tasks, `0` åbne huller, **`242` backend-tests + `56` frontend-tests bestået**, `0` lint-/typefejl) på tværs af alle testsuiter (`test_templates_absence.py`, `test_checklists_handover.py`, `test_auto_schedule.py`, `test_batch27_post_verification.py`, `frontend/tests/batch27..35.test.mjs`).
 - **Udestående punkter inden endelig aflevering:**
-  1. **Opdatér `context/teacher/images/Brugerrejse/Fase 4 - Anbefalinger.png`** (hvis den skal med i rapporten/bilag) og vedlæg resultaterne fra tænke-højt-testen i rapporten/bilag.
-  2. **Kør `/speckit-converge` én sidste gang** (med Docker Desktop kørende), så `docs/converge-report.md` (`D8`) afspejler alle `T001`–`T175` med friskkørte `pytest`-, `ruff`- og `npm test`-tal efter Batch 34 (`docs/prompt-log.md`, `README.md` og `CONTRIBUTE.md` er allerede synkroniseret).
-  3. **Skriv eksamensrapporten (`maks. 30 normalsider`):** Brug strukturen fra `Analyse og procesrækkefølge.md`, indsæt nøglemodeller i teksten og støttemodeller i PDF-bilag, husk Harvard-referencer, GitHub-link og testresultater fra tænke-højt-testen.
+  1. **Opdatér `context/teacher/images/Brugerrejse/Fase 4 - Anbefalinger.png`** (hvis den skal med i rapporten/bilag) og vedlæg resultaterne fra `context/team/Brugertest/brugertest-resultater.md` i rapporten/bilag.
+  2. **Skriv eksamensrapporten (`maks. 30 normalsider`):** Brug strukturen fra `Analyse og procesrækkefølge.md`, indsæt nøglemodeller i teksten og støttemodeller i PDF-bilag, husk Harvard-referencer, GitHub-link, udvalgte prompts fra `docs/prompt-log.md` og fundene fra tænke-højt-testen.

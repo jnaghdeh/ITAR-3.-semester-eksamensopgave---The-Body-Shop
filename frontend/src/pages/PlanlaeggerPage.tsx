@@ -28,6 +28,7 @@ import {
   FileEdit,
   Hourglass,
   KeyRound,
+  Loader2,
   Megaphone,
   Plus,
   RefreshCw,
@@ -1021,9 +1022,12 @@ export function PlanlaeggerPage() {
     setAutoFilling(true);
     setAutoFillError(null);
     try {
-      const response = await autoFillSchedule(detail.id, {
-        strategy: autoFillStrategy,
-      });
+      const [response] = await Promise.all([
+        autoFillSchedule(detail.id, {
+          strategy: autoFillStrategy,
+        }),
+        new Promise((resolve) => setTimeout(resolve, 1500)),
+      ]);
       setDetail(response.schedule);
       setDraftSaveWarnings([]);
       setAutoFillResult(response);
@@ -2747,6 +2751,26 @@ export function PlanlaeggerPage() {
                     </div>
                   )}
 
+                {autoFilling && (
+                  <div
+                    role="status"
+                    className="flex items-center gap-3 rounded-xl border border-brand-200 bg-brand-50/70 px-4 py-3 text-xs text-brand-900"
+                  >
+                    <Loader2
+                      className="h-5 w-5 shrink-0 animate-spin text-brand-800"
+                      aria-hidden={true}
+                    />
+                    <div>
+                      <p className="font-semibold">
+                        Beregner lovlig vagtplan…
+                      </p>
+                      <p className="mt-0.5 text-[11px] text-brand-800">
+                        Tjekker 11-timers hvile, nøglebærere, normtimer og weekendfordeling.
+                      </p>
+                    </div>
+                  </div>
+                )}
+
                 {autoFillError && (
                   <div
                     role="alert"
@@ -2775,7 +2799,14 @@ export function PlanlaeggerPage() {
                     onClick={() => void handleRunAutoFill()}
                     className="inline-flex min-h-[44px] items-center justify-center gap-2 rounded-xl bg-brand-900 px-5 py-2 text-sm font-semibold text-white shadow-sm hover:bg-brand-800 disabled:opacity-60"
                   >
-                    <Sparkles className="h-4 w-4" aria-hidden={true} />
+                    {autoFilling ? (
+                      <Loader2
+                        className="h-4 w-4 animate-spin"
+                        aria-hidden={true}
+                      />
+                    ) : (
+                      <Sparkles className="h-4 w-4" aria-hidden={true} />
+                    )}
                     {autoFilling ? "Auto-udfylder…" : "Kør auto-udfyldning"}
                   </button>
                 </div>

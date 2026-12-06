@@ -154,7 +154,22 @@ export function LoginPage() {
             </div>
           )}
 
-          <form onSubmit={handleSubmit} className="space-y-4" noValidate>
+          <form
+            onSubmit={handleSubmit}
+            onKeyDown={(e) => {
+              if (
+                e.key === "Enter" &&
+                !e.nativeEvent.isComposing &&
+                !submitting &&
+                e.target instanceof HTMLInputElement
+              ) {
+                e.preventDefault();
+                e.currentTarget.requestSubmit();
+              }
+            }}
+            className="space-y-4"
+            noValidate
+          >
             <div>
               <label
                 htmlFor="login-email"
@@ -169,6 +184,7 @@ export function LoginPage() {
                 autoComplete="username"
                 autoCapitalize="none"
                 autoCorrect="off"
+                enterKeyHint="next"
                 required
                 value={email}
                 onChange={(e) => setEmail(e.target.value)}
@@ -190,6 +206,7 @@ export function LoginPage() {
                   name="password"
                   type={showPassword ? "text" : "password"}
                   autoComplete="current-password"
+                  enterKeyHint="go"
                   required
                   value={password}
                   onChange={(e) => setPassword(e.target.value)}
