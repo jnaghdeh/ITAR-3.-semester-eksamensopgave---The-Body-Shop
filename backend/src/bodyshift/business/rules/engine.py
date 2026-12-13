@@ -1,15 +1,15 @@
-"""Authoritative store coverage-gap & 7-rule Danish compliance engine (T040, T049).
+"""Authoritative store coverage-gap & 9-rule Danish compliance engine (T040, T049).
 
 Layer 2 (business) ONLY: pure Python, zero FastAPI, Pydantic, or psycopg imports.
 
 Provides:
 - `evaluate_coverage_gaps`: FR-010 opening-hour coverage gaps (`ZERO_COVERAGE`,
   `MISSING_KEYHOLDER`, `SICK_UNCOVERED`).
-- `evaluate_shift_assignment`: unified 7-rule real-time validation for single-shift
+- `evaluate_shift_assignment`: unified 9-rule real-time validation for single-shift
   creation/editing (`KLADDE_SHIFT_SAVE` vs. `PUBLISHED_SHIFT_EDIT` vs. `SWAP_APPROVAL`),
   returning day-level `KEYHOLDER_COVERAGE` as non-blocking `WARNING` during incremental
   `KLADDE` shift saves and `BLOCKING` on published-shift edits and swaps/claims.
-- `evaluate_schedule_compliance`: full-schedule 7-rule compliance & coverage-gap audit
+- `evaluate_schedule_compliance`: full-schedule 9-rule compliance & coverage-gap audit
   for `POST /schedules/{id}/validate` and `POST /schedules/{id}/publish`.
 """
 
@@ -359,7 +359,7 @@ def evaluate_shift_assignment(
     previous_local_date: date | None = None,
     store_timezone: str = DEFAULT_STORE_TIMEZONE,
 ) -> list[ComplianceWarningData]:
-    """Evaluate all 7 Danish labour-law and competency rules for a single shift assignment.
+    """Evaluate all 9 Danish labour-law, competency, and store rules for a single shift assignment.
 
     - If `candidate.id` matches a shift in `existing_shifts`, that prior shift is replaced
       by `candidate` before evaluation.
@@ -492,7 +492,7 @@ def evaluate_schedule_compliance(
     context: str = CONTEXT_SCHEDULE_PUBLISH,
     store_timezone: str = DEFAULT_STORE_TIMEZONE,
 ) -> tuple[list[ComplianceWarningData], list[CoverageGap]]:
-    """Evaluate all 7 compliance rules and FR-010 coverage gaps across a schedule."""
+    """Evaluate all 9 compliance rules and FR-010 coverage gaps across a schedule."""
     if context not in VALID_EVALUATION_CONTEXTS:
         raise ValueError(f"Unsupported compliance evaluation context: {context!r}")
 

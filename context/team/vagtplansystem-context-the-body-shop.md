@@ -36,7 +36,7 @@ Arbejdsgiveren har det juridiske ansvar for, at arbejdstidsreglerne overholdes �
 | **Fridøgn & dage i træk** | Min. **1 ugentligt fridøgn** pr. 7-dages periode (i forlængelse af en hvileperiode, helst søndag) – dvs. normalt maks. 6 arbejdsdage i træk. |
 | **Maksimal arbejdstid**   | **48-timers reglen:** Maks. 48 timer/uge i gennemsnit over 4 måneder (inkl. overarbejde).                                                    |
 | **Tilladt tidsrum**       | Ingen fast lovgrænse (overenskomst styrer aften-/weekendtillæg).                                                                             |
-| **Pauser**                | Krav om pause ved over 6 timer (ofte 30 min. via overenskomst).                                                                              |
+| **Pauser**                | Krav om pause ved >= 6 timer (ofte 30 min. via overenskomst; lovkrav > 6 timer).                                                              |
 | **Alenearbejde**          | Tilladt efter almindelige arbejdsmiljøregler.                                                                                                |
 
 **Øvrige lovkrav og driftsmæssige kabaler i detailhandel**

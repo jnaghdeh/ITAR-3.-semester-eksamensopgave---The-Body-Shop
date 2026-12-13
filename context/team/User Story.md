@@ -91,7 +91,7 @@ _Fordeling efter krydstjek: **16 Must Have (MVP)**, **2 Should Have** og **1 Cou
     
 - **Acceptkriterier (Confirmation):**
     
-    - **Givet** at jeg tildeler en medarbejder en vagt, **når** vagten udløser brud på 11-timers daglig hvile, manglende ugentligt fridøgn (over 6 arbejdsdage i træk), overskridelse af 48-timers gennemsnittet over 4 måneder, manglende indlagt pause på vagter over 6 timer, dobbeltbooking eller godkendt fravær/utilgængelighed, **så** viser systemet straks en tydelig advarsel med angivelse af den præcise regel.
+    - **Givet** at jeg tildeler en medarbejder en vagt, **når** vagten udløser brud på 11-timers daglig hvile, manglende ugentligt fridøgn (over 6 arbejdsdage i træk), overskridelse af 48-timers gennemsnittet over 4 måneder, manglende indlagt pause på vagter på 6 timer eller derover, dobbeltbooking eller godkendt fravær/utilgængelighed, **så** viser systemet straks en tydelig advarsel med angivelse af den præcise regel.
         
     - **Givet** at der planlægges bemanding på en dag, **når** åbning eller lukning mangler en medarbejder med kompetencen _Åbne-/lukkeansvarlig_, eller en medarbejder med mærkatet _Nyansat_ sættes til at arbejde alene, **så** viser systemet straks en kompetenceadvarsel.
         

@@ -15,7 +15,7 @@ Sørg bl.a. for:
 Kør alle relevante frontend- og backend-tests (inkl. `npm test`, build, `pytest` og `ruff`) samt quickstart E2E-tjek til sidst, og giv mig en kort oversigt over ændrede filer, testresultat, hvordan designprincipperne blev omsat, og hvad jeg bør tjekke manuelt i browseren (både 375px mobil og desktop), før jeg committer.
 ```
 
-*(Hvis du vil holde Batch 26 lidt mere overskuelig, kan du også køre `T138`+designpolering i én prompt før `T139-T140`, så du kan godkende det visuelle diff særskilt — det bestemmer du selv).*
+*(Hvis du vil holde Batch 26 lidt mere overskuelig, kan du også køre `T138`+designpolering i én prompt før `T139-T140`, så du kan godkende den visuelle designpolering særskilt — det bestemmer du selv).*
 
 ---
 
