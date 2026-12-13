@@ -3,9 +3,10 @@
 Enforces Constitution Principle III (`presentation -> business -> data` strictly
 downward without layer skipping):
 - Layer 1 (`bodyshift.presentation`): MUST NOT import `bodyshift.data`, `bodyshift.main`,
-  `psycopg`, or `psycopg_pool`.
+  `psycopg`, `psycopg_pool`, or `pywebpush`.
 - Layer 2 (`bodyshift.business`): MUST NOT import `bodyshift.presentation`,
-  `bodyshift.main`, `fastapi`, `starlette`, `pydantic`, `uvicorn`, `psycopg`, or `psycopg_pool`.
+  `bodyshift.main`, `fastapi`, `starlette`, `pydantic`, `uvicorn`, `psycopg`,
+  `psycopg_pool`, `pywebpush`, `requests`, `httpx`, or `urllib.request`.
 - Layer 3 (`bodyshift.data`): MUST NOT import `bodyshift.business`,
   `bodyshift.presentation`, `bodyshift.main`, `fastapi`, or `starlette`.
 - Shared configuration (`bodyshift.config`): MUST NOT import any layer package,
@@ -34,6 +35,7 @@ FORBIDDEN_IMPORTS_BY_LAYER: dict[str, tuple[str, ...]] = {
         "bodyshift.main",
         "psycopg",
         "psycopg_pool",
+        "pywebpush",
     ),
     "business": (
         "bodyshift.presentation",
@@ -44,6 +46,10 @@ FORBIDDEN_IMPORTS_BY_LAYER: dict[str, tuple[str, ...]] = {
         "uvicorn",
         "psycopg",
         "psycopg_pool",
+        "pywebpush",
+        "requests",
+        "httpx",
+        "urllib.request",
     ),
     "data": (
         "bodyshift.business",
@@ -61,6 +67,10 @@ FORBIDDEN_IMPORTS_BY_LAYER: dict[str, tuple[str, ...]] = {
         "starlette",
         "psycopg",
         "psycopg_pool",
+        "pywebpush",
+        "requests",
+        "httpx",
+        "urllib.request",
     ),
     "root_init": (
         "bodyshift.presentation",
@@ -71,6 +81,10 @@ FORBIDDEN_IMPORTS_BY_LAYER: dict[str, tuple[str, ...]] = {
         "starlette",
         "psycopg",
         "psycopg_pool",
+        "pywebpush",
+        "requests",
+        "httpx",
+        "urllib.request",
     ),
 }
 
@@ -304,9 +318,17 @@ def test_presentation_layer_never_imports_data_or_db_drivers() -> None:
 
 
 def test_business_layer_never_imports_presentation_fastapi_or_psycopg() -> None:
-    """Layer 2 (business) must stay free of presentation, FastAPI/Starlette, Pydantic, and DB."""
+    """Layer 2 (business) must stay free of presentation, HTTP/network I/O, Pydantic, and DB."""
     violations = _check_layer_directory("business")
     assert not violations, "Business layer boundary violations:\n" + "\n".join(violations)
+
+    for net_pkg in ("pywebpush", "requests", "httpx", "urllib.request"):
+        synthetic = check_module_boundaries(
+            "bodyshift.business.services.bad",
+            f"import {net_pkg}\n",
+            is_package=False,
+        )
+        assert synthetic and any(net_pkg in item for item in synthetic)
 
 
 def test_data_layer_has_zero_upward_or_http_imports() -> None:

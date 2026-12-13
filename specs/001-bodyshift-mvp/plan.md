@@ -38,7 +38,7 @@ Technically, BodyShift is built as a **strict three-layer Python 3.13 / FastAPI 
 | **III** | Strict 3-layer backend (`presentation → business → data`) with downward-only calls + current architecture analysis (`T2 › 1`) | **PASS** | **PASS** — Every backend module is assigned to exactly one layer in Project Structure; `data/` has zero upward imports; AST test `test_layer_boundaries.py` enforces compliance; AS-IS baseline documented in Section 1. |
 | **IV** | Versioned `/api/v1` REST/JSON + cookie-authenticated WebSockets; synced OpenAPI 3.0 + Docker Swagger UI; clean `.ics`, CSV & Web Push boundaries | **PASS** | **PASS** — Canonical OpenAPI `3.0.3` spec in `contracts/openapi.yaml`, mounted into `swagger-ui` container and checked by `test_openapi_sync.py`; `/ws`, `.ics`, Web Push & CSV specified in `contracts/realtime-and-external-interfaces.md`. |
 | **V** | PostgreSQL 17 SSOT, auto schema/seed on `docker compose up`, named volume, `pg_dump`/`pg_restore`, clean DB outage UX | **PASS** | **PASS** — All 31 tables reside in PostgreSQL 17 (`data-model.md`) on `bodyshift_pgdata`; DB unavailability returns `503` Danish banner without wiping client form state. |
-| **VI** | All 7 Danish labour-law & competency rules, immutable override logs, and statutory time tracking enforced once in `business/rules/` | **PASS** | **PASS** — Deterministic `Europe/Copenhagen` algorithms specified in `research.md › R-09` and backed by `compliance_overrides`, `time_entries` (`uq_time_entries_single_open_clockin`), and `time_entry_audit_logs`. |
+| **VI** | All 9 Danish labour-law, competency & store rules, immutable override logs, and statutory time tracking enforced once in `business/rules/` | **PASS** | **PASS** — Deterministic `Europe/Copenhagen` algorithms specified in `research.md › R-09` (plus Batch 27 `MIN_STAFFING_2` & `SHIFT_TYPE_HOURS`) and backed by `compliance_overrides`, `time_entries` (`uq_time_entries_single_open_clockin`), and `time_entry_audit_logs`. |
 | **VII** | `HttpOnly` PostgreSQL sessions, `Argon2id`, instant offboarding revocation, strict `401` vs. `403`, GDPR field protection, zero secrets in Git | **PASS** | **PASS** — No phone column exists in `employees`; `EmployeeColleagueSummary` omits `hourly_wage_dkk`; deactivation wipes `sessions`, closes WebSockets (`4401`), and nulls `calendar_token`. |
 | **VIII** | Mobile-first React/TS/Tailwind PWA in Nginx + single-command `docker compose up` with healthchecks & internal network | **PASS** | **PASS** — 4-service `docker-compose.yml` topology (`db`, `backend`, `frontend`, `swagger-ui`) with `service_healthy` startup ordering and single-origin proxy on `:8080`. |
 | **IX** | `pytest` rule boundary unit tests, OpenAPI contract tests, WebSocket tests, and `401`/`403`/GDPR security tests | **PASS** | **PASS** — Dedicated test directories mapped in Project Structure and runnable via `quickstart.md`. |
@@ -81,6 +81,7 @@ flowchart TB
     subgraph Clients["External Clients & Store Actors"]
         EmpMobile["Butiksmedarbejder Smartphone<br/>(React/TS/Tailwind PWA + Service Worker)"]
         MgrDesktop["Butikschef Desktop / Mobile<br/>(Remote Browser – Faroe Islands / Store)"]
+        DevBrowser["Developer / Client Browser<br/>(OpenAPI Contract Consumer)"]
         ExtCal["Apple / Google Calendar<br/>(RFC 5545 .ics Pull)"]
         PushSvc["Browser Push Service<br/>(W3C Web Push / VAPID)"]
         SalaryDK["salary.dk & Bookkeeper<br/>(UTF-8 BOM CSV Upload)"]
@@ -88,27 +89,28 @@ flowchart TB
 
     subgraph DockerHost["Docker Compose Stack (bodyshift_internal bridge network)"]
         Nginx["frontend container: Nginx (:8080 -> :80)<br/>Serves Static PWA Bundle + Reverse Proxy (/api, /ws)"]
-        Swagger["swagger-ui container (:8081 -> :8080)<br/>Serves contracts/openapi.yaml"]
+        Swagger["swagger-ui container (:8081 -> :8080)<br/>Serves contracts/openapi.yaml (read-only)"]
 
         subgraph Backend["backend container: Python 3.13 + FastAPI / Uvicorn (:8000 internal)"]
             direction TB
-            Pres["1. Presentation Layer (bodyshift.presentation)<br/>REST Routers (/api/v1) · WebSocket (/ws) · Pydantic DTOs · 401/403 RBAC"]
-            Biz["2. Business Layer (bodyshift.business)<br/>Use-Case Services · Danish Labour-Law & Competency Engine<br/>Supplement/CSV Builder · RFC 5545 .ics Builder · Notification Dispatcher"]
-            Data["3. Data Layer (bodyshift.data)<br/>UnitOfWork TX · Parameterised psycopg Repositories · Schema/Seed Bootstrap"]
+            Pres["1. Presentation Layer (bodyshift.presentation)<br/>17 REST Routers (/api/v1) · WebSocket (/ws) · Pydantic DTOs · 401/403 RBAC"]
+            Biz["2. Business Layer (bodyshift.business)<br/>17 Use-Case Services · 9-Rule Danish Labour-Law, Competency & Store Engine<br/>Supplement/CSV Builder · RFC 5545 .ics Builder · Quiet-Mode Notification Service"]
+            Data["3. Data Layer (bodyshift.data)<br/>UnitOfWork TX · 13 Parameterised psycopg Repositories · W3C Web Push Gateway"]
             Pres --> Biz
             Biz --> Data
         end
 
-        DB[("db container: PostgreSQL 17 (:5432 internal)<br/>SSOT + Named Volume (bodyshift_pgdata)")]
-        Data --> DB
+        DB[("db container: PostgreSQL 17 (:5432 internal · pg_isready)<br/>SSOT (31 tables in total) + Named Volume (bodyshift_pgdata)")]
+        Data -->|"TCP :5432 · depends_on: db (service_healthy)"| DB
     end
 
-    EmpMobile <-->|"HTTP/REST + WebSocket (HttpOnly Cookie)"| Nginx
-    MgrDesktop <-->|"HTTP/REST + WebSocket (HttpOnly Cookie)"| Nginx
+    EmpMobile <-->|"HTTP(S) / REST + WS(S) (HttpOnly Cookie · TLS 1.3 in prod)"| Nginx
+    MgrDesktop <-->|"HTTP(S) / REST + WS(S) (HttpOnly Cookie · TLS 1.3 in prod)"| Nginx
+    DevBrowser -.->|"API Docs (HTTP :8081)"| Swagger
     ExtCal -->|"GET /api/v1/calendar/{token}.ics"| Nginx
     MgrDesktop -.->|"Downloads CSV -> Uploads"| SalaryDK
-    Nginx --> Pres
-    Biz -->|"Encrypted VAPID Push"| PushSvc
+    Nginx -->|"Internal proxy (/api, /ws) · depends_on: backend"| Pres
+    Data -->|"Encrypted VAPID Push (RFC 8292)"| PushSvc
     PushSvc -.->|"OS Pop-up Alert"| EmpMobile
 ```
 
@@ -122,11 +124,11 @@ flowchart TB
    - Calls `swap_service.decide_swap(manager_id=..., swap_id=..., decision='GODKEND', override=None)`.
 4. **Business Layer (`business/services/swap_service.py` & `business/rules/engine.py`)**:
    - Opens a transactional `UnitOfWork` and loads the locked swap request, target shift, store opening hours, employee competencies, absences, and 17-week surrounding shifts/time entries.
-   - Executes all 7 compliance rules (`REST_11H`, `WEEKLY_DAY_OFF`, `MAX_48H_AVG`, `MANDATORY_BREAK_6H`, `SHIFT_CONFLICT`, `KEYHOLDER_COVERAGE`, `NYANSAT_SUPERVISION`). If any rule fails without a valid `OverrideInput`, raises `ComplianceViolationError` (mapped to HTTP `409 Conflict` with Danish `ComplianceWarning` items).
+   - Executes all 9 compliance & store rules (`REST_11H`, `WEEKLY_DAY_OFF`, `MAX_48H_AVG`, `MANDATORY_BREAK_6H`, `SHIFT_CONFLICT`, `KEYHOLDER_COVERAGE`, `NYANSAT_SUPERVISION`, `MIN_STAFFING_2`, `SHIFT_TYPE_HOURS`). If any rule fails without a valid `OverrideInput`, raises `ComplianceViolationError` (mapped to HTTP `409 Conflict` with Danish `ComplianceWarning` items).
 5. **Data Layer (`data/repositories/swap_repo.py`, `shift_repo.py`, `notification_repo.py`) & PostgreSQL 17**:
    - Inside a single ACID transaction (`SELECT ... FOR UPDATE` on the `shifts` row to prevent race conditions): updates `shifts.employee_id` to the new colleague, increments `shifts.version` (`SEQUENCE`), resets `open_status = 'NONE'`, inserts a `shift_assignment_tombstone` row for the former assignee's `.ics` feed, sets `swap_requests.status = 'GODKENDT'`, cancels any competing pending requests for the same shift (`ANNULLERET`), persists Danish `notifications` rows for affected employees, and executes `COMMIT`.
 6. **Post-Commit Real-Time Dispatch & HTTP Response**:
-   - `NotificationDispatcher` pushes `swap.updated`, `shift.updated`, and `notification.created` frames over active WebSockets (`ConnectionManager`) and dispatches W3C Web Push notifications respecting quiet-mode settings.
+   - `NotificationService` pushes `swap.updated`, `shift.updated`, and `notification.created` frames over active WebSockets (`ConnectionManager`) and dispatches W3C Web Push notifications respecting quiet-mode settings via the Layer 3 `webpush_gateway`.
    - Presentation serialises the updated swap DTO as `200 OK` JSON through Nginx back to Anna's browser, which updates the UI state immediately (`< 2s` total round-trip).
 
 ---
@@ -160,7 +162,8 @@ README.md                                        # Architecture diagram, request
 CONTRIBUTE.md                                    # Dev workflow, pytest commands, commit rules & model guide (D3)
 docs/
 ├── prompt-log.md                                # Curated key prompts, Gemini 4 models & AI decision reviews (D9)
-└── converge-report.md                           # Final Converge verification audit (D8)
+├── converge-report.md                           # Final Converge verification audit (D8)
+└── to-be-arkitekturdiagram.png                  # High-resolution TO-BE container, 3-layer & integration diagram
 
 backend/
 ├── Dockerfile
@@ -190,17 +193,19 @@ backend/
 │       │   ├── exporters/
 │       │   │   ├── ics_builder.py               # RFC 5545 VCALENDAR + VTIMEZONE + STATUS:CANCELLED tombstones
 │       │   │   └── salary_csv.py                # Supplement slicer (+29/+52/+58 kr./t) & UTF-8 BOM CSV builder
-│       │   └── services/                        # health, auth, employee, store_settings, planning, schedule,
-│       │                                        #   template, swap, sick_leave, chat, announcement, notification
-│       │                                        #   (VAPID/quiet mode), checklist, time_tracking, payroll services
-│       └── data/                                # LAYER 3: PostgreSQL Connection Pool, Transactions & SQL ONLY
+│       │   └── services/                        # 17 services: health, auth, session, employee, store_settings,
+│       │                                        #   planning, schedule, auto_schedule, template, swap, sick_leave,
+│       │                                        #   chat, announcement, notification (quiet-mode orchestration),
+│       │                                        #   checklist, time_tracking, payroll
+│       └── data/                                # LAYER 3: PostgreSQL Pool, Transactions, SQL & External Network I/O
 │           ├── db.py                            # psycopg_pool management & health probe
 │           ├── uow.py                           # Transactional UnitOfWork context manager
 │           ├── records.py                       # Plain-Python persistence dataclasses (no upward imports)
+│           ├── webpush_gateway.py               # Outbound W3C Web Push (pywebpush / RFC 8292 VAPID) HTTP gateway
 │           ├── sql/
-│           │   └── 001_schema.sql               # Idempotent PostgreSQL 17 DDL & indexes
-│           ├── seed.py                          # Realistic Frederiksberg Centret store seed runner
-│           └── repositories/                    # Parameterised SQL repositories for all domain tables
+│           │   └── 001_schema.sql               # Idempotent PostgreSQL 17 DDL & indexes (31 tables)
+│           ├── seed.py                          # Realistic Frederiksberg Centret 9-user December seed runner
+│           └── repositories/                    # 13 parameterised SQL repositories for all domain tables
 └── tests/
     ├── architecture/
     │   └── test_layer_boundaries.py             # AST verification of presentation -> business -> data
@@ -285,7 +290,7 @@ To maintain fast feedback loops and clean parallel work before the `2026-12-16` 
 
 | Wave / Sub-Wave | Priority | User Stories | Core Scope & Runnable Milestone |
 |---|---|---|---|
-| **Wave 1A: Foundation, Access & Core Scheduling** | *Must Have* (7) | `US-01`–`US-07` | Docker Compose stack (`db`, `backend`, `frontend`, `swagger-ui`), PostgreSQL 17 schema + seed, 3-layer backend skeleton + AST layer-boundary test, `HttpOnly` session auth + `401`/`403` RBAC + instant offboarding (`US-01`, `US-02`), planning periods & unavailability (`US-03`), draft planner + opening-hour gap detection (`US-04`), authoritative 7-rule Danish labour-law & competency engine + logged override (`US-05`), SSOT publishing (`US-06`), mobile *"Min vagtplan"*, *"Vagtoversigt"* & RFC 5545 `.ics` sync (`US-07`). **Milestone:** Digital SSOT schedule fully replaces the backroom paper calendar. |
+| **Wave 1A: Foundation, Access & Core Scheduling** | *Must Have* (7) | `US-01`–`US-07` | Docker Compose stack (`db`, `backend`, `frontend`, `swagger-ui`), PostgreSQL 17 schema + seed, 3-layer backend skeleton + AST layer-boundary test, `HttpOnly` session auth + `401`/`403` RBAC + instant offboarding (`US-01`, `US-02`), planning periods & unavailability (`US-03`), draft planner + opening-hour gap detection (`US-04`), authoritative Danish labour-law & competency engine (7 core rules, expanded to 9 in Batch 27) + logged override (`US-05`), SSOT publishing (`US-06`), mobile *"Min vagtplan"*, *"Vagtoversigt"* & RFC 5545 `.ics` sync (`US-07`). **Milestone:** Digital SSOT schedule fully replaces the backroom paper calendar. |
 | **Wave 1B: Daily Operations — Swaps, Acute Sickness & Real-Time Chat** | *Must Have* (7) | `US-10`–`US-16` | Pre-validated 1-to-1 swaps, handovers & *Ledige vagter* (`US-10`), 1-click *Butikschef* approval with atomic schedule/`.ics` updates & competing-bid cancellation (`US-11`), acute sick reporting (`US-12`), 1-click *"Ledig grundet Sygdom"* release (`US-13`), contextual shift chat with direct *"Overtag"* (`US-14`), operations announcement board with read receipts (`US-15`), 1-to-1/group WebSocket chat (`/ws`) + W3C Web Push & day-off quiet mode (`US-16`). **Milestone:** Private WhatsApp group is 100 % retired. |
 | **Wave 1C: Statutory Time Tracking, `salary.dk` Export & Wave 1 Audit** | *Must Have* (2 + QA) | `US-18`–`US-19` | Active clock-in/out (double clock-in prevention, ±5 min auto-approval), deviation submissions & mobile hours view (`US-18`), manager time-control view with supplement math (`+29`/`+52`/`+58 kr./t`), immutable approval lock & hard-blocked `salary.dk` UTF-8 BOM CSV export (`US-19`), plus full Wave 1 verification (complete `401`/`403`/GDPR security suite, OpenAPI 3.0.3 parity test, DB outage `503` test, fresh-clone `docker compose up`). **Milestone:** Complete, production-ready MVP. |
 | **Wave 2: Extended Planning & Absence Calendar** | *Should Have* (2) | `US-08`, `US-09` | Multi-week reusable shift templates (`1/2/4` weeks) with immediate rule validation, live employee norm-hours & estimated wage-cost tracker (`US-08`), and consolidated team vacation/absence approval calendar with booking lock (`US-09`). |

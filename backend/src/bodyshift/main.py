@@ -35,6 +35,7 @@ from bodyshift.config import DEFAULT_SESSION_COOKIE_NAME, Settings, load_setting
 from bodyshift.data.db import apply_schema, check_database_health, close_pool, create_pool
 from bodyshift.data.seed import seed_database
 from bodyshift.data.uow import make_uow_factory
+from bodyshift.data.webpush_gateway import send_vapid_web_push
 from bodyshift.presentation.api.routes import announcements as announcements_routes
 from bodyshift.presentation.api.routes import auth as auth_routes
 from bodyshift.presentation.api.routes import calendar as calendar_routes
@@ -99,6 +100,7 @@ def wire_application_services(
             *store_settings_service.ensure_vapid_keys(),
             store_settings_service.vapid_subject,
         ),
+        web_push_sender=send_vapid_web_push,
         store_timezone=settings.store_timezone,
     )
     app.state.notification_service = notification_service

@@ -58,6 +58,7 @@ flowchart TB
     subgraph Clients["External Clients & Store Actors"]
         EmpMobile["Butiksmedarbejder Smartphone<br/>(React/TS/Tailwind PWA + Service Worker)"]
         MgrDesktop["Butikschef Desktop / Mobile<br/>(Remote Browser – Faroe Islands / Store)"]
+        DevBrowser["Developer / Client Browser<br/>(OpenAPI Contract Consumer)"]
         ExtCal["Apple / Google Calendar<br/>(RFC 5545 .ics Pull)"]
         PushSvc["Browser Push Service<br/>(W3C Web Push / VAPID)"]
         SalaryDK["salary.dk & Bookkeeper<br/>(UTF-8 BOM CSV Upload)"]
@@ -65,27 +66,28 @@ flowchart TB
 
     subgraph DockerHost["Docker Compose Stack (bodyshift_internal bridge network)"]
         Nginx["frontend container: Nginx (:8080 -> :80)<br/>Serves Static PWA Bundle + Reverse Proxy (/api, /ws)"]
-        Swagger["swagger-ui container (:8081 -> :8080)<br/>Serves contracts/openapi.yaml"]
+        Swagger["swagger-ui container (:8081 -> :8080)<br/>Serves contracts/openapi.yaml (62 paths / 82 ops)"]
 
         subgraph Backend["backend container: Python 3.13 + FastAPI / Uvicorn (:8000 internal)"]
             direction TB
-            Pres["1. Presentation Layer (bodyshift.presentation)<br/>REST Routers (/api/v1) · WebSocket (/ws) · Pydantic DTOs · 401/403 RBAC"]
-            Biz["2. Business Layer (bodyshift.business)<br/>Use-Case Services · 7-Rule Danish Labour-Law & Competency Engine<br/>Supplement/CSV Builder · RFC 5545 .ics Builder · Notification & Quiet-Mode Dispatcher"]
-            Data["3. Data Layer (bodyshift.data)<br/>UnitOfWork TX · Parameterised psycopg Repositories · Schema/Seed Bootstrap"]
+            Pres["1. Presentation Layer (bodyshift.presentation)<br/>17 REST Routers (/api/v1) · WebSocket (/ws) · Pydantic DTOs · 401/403 RBAC"]
+            Biz["2. Business Layer (bodyshift.business)<br/>17 Use-Case Services · 9-Rule Danish Labour-Law, Competency & Store Engine<br/>Supplement/CSV Builder · RFC 5545 .ics Builder · Quiet-Mode Notification Service"]
+            Data["3. Data Layer (bodyshift.data)<br/>UnitOfWork TX · 13 Parameterised psycopg Repositories · W3C Web Push Gateway · Schema/Seed Bootstrap"]
             Pres --> Biz
             Biz --> Data
         end
 
-        DB[("db container: PostgreSQL 17 (:5432 internal)<br/>SSOT (31 tables) + Named Volume (bodyshift_pgdata)")]
-        Data --> DB
+        DB[("db container: PostgreSQL 17 (:5432 internal · pg_isready)<br/>SSOT (31 tables in total) + Named Volume (bodyshift_pgdata)")]
+        Data -->|"TCP :5432 · depends_on: db (service_healthy)"| DB
     end
 
-    EmpMobile <-->|"HTTP/REST + WebSocket (HttpOnly Cookie)"| Nginx
-    MgrDesktop <-->|"HTTP/REST + WebSocket (HttpOnly Cookie)"| Nginx
+    EmpMobile <-->|"HTTP(S) / REST + WS(S) (HttpOnly Cookie · TLS 1.3 in prod)"| Nginx
+    MgrDesktop <-->|"HTTP(S) / REST + WS(S) (HttpOnly Cookie · TLS 1.3 in prod)"| Nginx
+    DevBrowser -.->|"API Documentation (HTTP :8081)"| Swagger
     ExtCal -->|"GET /api/v1/calendar/{token}.ics"| Nginx
     MgrDesktop -.->|"Downloads CSV -> Uploads"| SalaryDK
-    Nginx --> Pres
-    Biz -->|"Encrypted VAPID Push"| PushSvc
+    Nginx -->|"Internal proxy (/api, /ws) · depends_on: backend"| Pres
+    Data -->|"Encrypted VAPID Push (RFC 8292)"| PushSvc
     PushSvc -.->|"OS Pop-up Alert"| EmpMobile
 ```
 
@@ -103,11 +105,11 @@ flowchart TB
    - Delegates to `SwapService.decide_swap(...)`.
 4. **Layer 2 — Business (`business/services/swap_service.py` & `business/rules/engine.py`)**:
    - Opens an ACID `UnitOfWork` transaction and loads the swap request, locked target shift, store opening hours, employee competencies, absences, and 17-week shift/time-entry window.
-   - Re-evaluates all 7 Danish labour-law & competency rules (`REST_11H`, `WEEKLY_DAY_OFF`, `MAX_48H_AVG`, `MANDATORY_BREAK_6H`, `SHIFT_CONFLICT`, `KEYHOLDER_COVERAGE`, `NYANSAT_SUPERVISION`). Any unresolved violation raises `ComplianceViolationError` (mapped to `409 Conflict` with structured Danish `ComplianceWarning` items unless a valid written `OverrideInput` is provided).
+   - Re-evaluates all 9 Danish labour-law, competency & store rules (`REST_11H`, `WEEKLY_DAY_OFF`, `MAX_48H_AVG`, `MANDATORY_BREAK_6H`, `SHIFT_CONFLICT`, `KEYHOLDER_COVERAGE`, `NYANSAT_SUPERVISION`, `MIN_STAFFING_2`, `SHIFT_TYPE_HOURS`). Any unresolved violation raises `ComplianceViolationError` (mapped to `409 Conflict` with structured Danish `ComplianceWarning` items unless a valid written `OverrideInput` is provided).
 5. **Layer 3 — Data (`data/repositories/swap_repo.py`, `schedule_repo.py`, `notification_repo.py`) & PostgreSQL 17**:
    - Acquires a row lock (`SELECT ... FOR UPDATE`) on the shift to prevent concurrent double-approval, reassigns `shifts.employee_id`, increments `shifts.version` (RFC 5545 `SEQUENCE`), resets `open_status = 'NONE'`, writes a `shift_assignment_tombstones` row (`STATUS:CANCELLED` for the former employee's `.ics` feed), marks `swap_requests.status = 'GODKENDT'`, cancels competing pending swaps (`ANNULLERET`), persists Danish `notifications`, and executes `COMMIT`.
 6. **Post-Commit Real-Time Broadcast & HTTP Response**:
-   - `NotificationService` emits `swap.updated`, `shift.updated`, and `notification.created` over active WebSockets (`ConnectionManager`) and dispatches W3C Web Push alerts respecting user quiet-mode rules (`FR-027`).
+   - `NotificationService` emits `swap.updated`, `shift.updated`, and `notification.created` over active WebSockets (`ConnectionManager`), evaluates server-side quiet-mode rules (`FR-027`), and delegates outbound encrypted W3C Web Push HTTP delivery downward to Layer 3 (`data/webpush_gateway.py`).
    - Presentation serialises `SwapRequestRead` as `200 OK` JSON back through Nginx to Anna's browser (`< 2s` end-to-end).
 
 ---
@@ -116,7 +118,7 @@ flowchart TB
 
 | Wave | Scope | Highlights |
 | --- | --- | --- |
-| **Wave 1A** | `US-01`–`US-07` | Employee lifecycle & instant revocation (`HttpOnly` sessions, WS `4401`, `.ics` `404`, zero phone numbers), planning periods & unavailability deadlines (*Fraværsanmodning*), draft planner (`Dag`/`Uge`/`Måned`) with 3 gap types & animated auto-fill, 7-rule Danish labour-law & competency engine + logged emergency override, SSOT publishing with `< 4 week` confirmations, streamlined mobile *"Min vagtplan"* (with today-only inline clock-in/out), GDPR-safe *"Vagtoversigt"* (staff-first filter + clickable detail modal), and RFC 5545 `.ics` sync with token rotation. |
+| **Wave 1A** | `US-01`–`US-07` | Employee lifecycle & instant revocation (`HttpOnly` sessions, WS `4401`, `.ics` `404`, zero phone numbers), planning periods & unavailability deadlines (*Fraværsanmodning*), draft planner (`Dag`/`Uge`/`Måned`) with 3 gap types & animated auto-fill, 9-rule Danish labour-law, competency & store engine + logged emergency override, SSOT publishing with `< 4 week` confirmations, streamlined mobile *"Min vagtplan"* (with today-only inline clock-in/out), GDPR-safe *"Vagtoversigt"* (staff-first filter + clickable detail modal), and RFC 5545 `.ics` sync with token rotation. |
 | **Wave 1B** | `US-10`–`US-16` | Pre-validated 1-to-1 swaps, handovers & *Ledige vagter*, 1-click manager approval, acute sick leave (`AFVENTER_CHEF` + 15-min undo) & 1-click *"Ledig grundet Sygdom"* release, contextual shift chat with inline *"Overtag"*, operations announcement board with explicit read receipts, 1-to-1/group WebSocket chat, and user-controlled quiet-mode W3C Web Push (VAPID). |
 | **Wave 1C** | `US-18`–`US-19` | Active clock-in/out (`±5 min` auto-approval, single open clock-in lock), deviation requests & audit logs, manager time control with minute-by-minute Copenhagen supplement calculation (`+29`/`+52`/`+58 kr./t`), hard-blocked `salary.dk` UTF-8 BOM CSV export with frozen `payroll_exports` snapshots, OpenAPI 3.0.3 parity & full RBAC/GDPR/503 security suites. |
 | **Wave 2** | `US-08`–`US-09` | Reusable 1/2/4-week shift templates (`merge`/`replace`), live employee norm-hours & estimated wage-cost tracker (including supplements), and consolidated team absence calendar highlighting keyholder overlaps with shift-unassignment conflict confirmation. |

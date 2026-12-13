@@ -1,10 +1,11 @@
 """Notification service: in-app persistence, WebSocket emission & quiet-mode W3C Web Push (T100).
 
-Layer 2 (business) ONLY: zero FastAPI, Pydantic, or psycopg imports.
+Layer 2 (business) ONLY: zero FastAPI, Pydantic, psycopg, or outbound HTTP/pywebpush imports.
 Implements `FR-027` & `contracts/realtime-and-external-interfaces.md` Section 2:
 - All notifications are always stored in PostgreSQL and emitted to the user's in-app
   notification centre over WebSocket (`notification.created`).
-- W3C Web Push (`pywebpush` + RFC 8292 VAPID) is gated server-side by user preferences:
+- W3C Web Push (RFC 8292 VAPID, dispatched downward via Layer 3 `webpush_gateway`) is gated
+  server-side by user preferences:
   1. `web_push_enabled == False` -> suppress all Web Push.
   2. `category == 'GROUP_CHAT'` and `mute_group_chat == True` -> suppress Web Push.
   3. `CRITICAL_SHIFT`, `SWAP_AND_SICK`, `ANNOUNCEMENT` -> delivered when
@@ -25,9 +26,6 @@ from datetime import date, datetime
 from typing import Any
 from uuid import UUID
 from zoneinfo import ZoneInfo
-
-import pywebpush
-from pywebpush import WebPushException
 
 from bodyshift.business.exceptions import (
     BodyShiftError,
@@ -56,6 +54,7 @@ from bodyshift.data.records import (
     PushSubscriptionRecord,
 )
 from bodyshift.data.uow import UnitOfWork, UnitOfWorkFactory
+from bodyshift.data.webpush_gateway import WebPushSender, send_vapid_web_push
 
 logger = logging.getLogger(__name__)
 
@@ -138,21 +137,7 @@ def _build_web_push_payload(item: NotificationItem) -> str:
     )
 
 
-def _extract_webpush_status_code(exc: WebPushException) -> int | None:
-    response = getattr(exc, "response", None)
-    status_code = getattr(response, "status_code", None)
-    return int(status_code) if isinstance(status_code, int) else None
-
-
-def _extract_webpush_response_text(exc: WebPushException) -> str:
-    response = getattr(exc, "response", None)
-    text = getattr(response, "text", None)
-    if isinstance(text, str) and text.strip():
-        return text.strip()[:200]
-    return ""
-
-
-def _format_webpush_error_da(status_code: int | None, exc: Exception) -> str:
+def _format_webpush_error_da(status_code: int | None, response_text: str = "") -> str:
     """Format an actionable Danish error message for mobile/browser Web Push diagnostics."""
     if status_code in (404, 410):
         return (
@@ -166,7 +151,7 @@ def _format_webpush_error_da(status_code: int | None, exc: Exception) -> str:
             "'Tilmeld denne enhed til push' for at forny abonnementet."
         )
     if status_code == 400:
-        detail = _extract_webpush_response_text(exc) if isinstance(exc, WebPushException) else ""
+        detail = response_text.strip()[:200]
         suffix = f" ({detail})" if detail else ""
         return (
             f"Push-tjenesten afviste forespørgslen (HTTP 400){suffix}. "
@@ -189,11 +174,13 @@ class NotificationService:
         *,
         event_emitter: RealtimeEventEmitter | None = None,
         vapid_credentials_provider: VapidCredentialsProvider | None = None,
+        web_push_sender: WebPushSender = send_vapid_web_push,
         store_timezone: str = "Europe/Copenhagen",
     ) -> None:
         self._uow_factory = uow_factory
         self._event_emitter = event_emitter
         self._vapid_credentials_provider = vapid_credentials_provider
+        self._web_push_sender = web_push_sender
         self._tz = ZoneInfo(store_timezone)
 
     def emit_realtime_event(
@@ -300,36 +287,30 @@ class NotificationService:
         for item, sub in deliveries:
             payload = _build_web_push_payload(item)
             urgency = "high" if item.category in CRITICAL_PUSH_CATEGORIES else "normal"
-            try:
-                pywebpush.webpush(
-                    subscription_info={
-                        "endpoint": sub.endpoint,
-                        "keys": {
-                            "p256dh": sub.p256dh_key,
-                            "auth": sub.auth_key,
-                        },
-                    },
-                    data=payload,
-                    vapid_private_key=private_key,
-                    vapid_claims={"sub": vapid_subject},
-                    headers={"Urgency": urgency},
-                    ttl=3600,
-                    timeout=10,
+            outcome = self._web_push_sender(
+                endpoint=sub.endpoint,
+                p256dh_key=sub.p256dh_key,
+                auth_key=sub.auth_key,
+                payload=payload,
+                vapid_private_key=private_key,
+                vapid_subject=vapid_subject,
+                urgency=urgency,
+                ttl=3600,
+                timeout=10,
+            )
+            if outcome.delivered:
+                continue
+            if outcome.unexpected_error:
+                logger.error("Unexpected error during Web Push delivery: %s", outcome.error_summary)
+            elif outcome.status_code in (404, 410):
+                expired_endpoints.append((sub.endpoint, sub.employee_id))
+            else:
+                logger.warning(
+                    "Web Push delivery failed for endpoint (status=%s, body=%r): %s",
+                    outcome.status_code,
+                    outcome.response_text,
+                    outcome.error_summary,
                 )
-            except WebPushException as exc:
-                status_code = _extract_webpush_status_code(exc)
-                if status_code in (404, 410):
-                    expired_endpoints.append((sub.endpoint, sub.employee_id))
-                else:
-                    resp_text = _extract_webpush_response_text(exc)
-                    logger.warning(
-                        "Web Push delivery failed for endpoint (status=%s, body=%r): %s",
-                        status_code,
-                        resp_text,
-                        exc,
-                    )
-            except Exception:
-                logger.exception("Unexpected error during Web Push delivery")
 
         if expired_endpoints:
             try:
@@ -651,44 +632,40 @@ class NotificationService:
         expired_endpoints: list[str] = []
 
         for sub in subs:
-            try:
-                pywebpush.webpush(
-                    subscription_info={
-                        "endpoint": sub.endpoint,
-                        "keys": {
-                            "p256dh": sub.p256dh_key,
-                            "auth": sub.auth_key,
-                        },
-                    },
-                    data=payload,
-                    vapid_private_key=private_key,
-                    vapid_claims={"sub": vapid_subject},
-                    headers={"Urgency": "high"},
-                    ttl=300,
-                    timeout=10,
-                )
+            outcome = self._web_push_sender(
+                endpoint=sub.endpoint,
+                p256dh_key=sub.p256dh_key,
+                auth_key=sub.auth_key,
+                payload=payload,
+                vapid_private_key=private_key,
+                vapid_subject=vapid_subject,
+                urgency="high",
+                ttl=300,
+                timeout=10,
+            )
+            if outcome.delivered:
                 delivered_count += 1
-            except WebPushException as exc:
-                failed_count += 1
-                status_code = _extract_webpush_status_code(exc)
-                resp_text = _extract_webpush_response_text(exc)
+                continue
+
+            failed_count += 1
+            if outcome.unexpected_error:
+                logger.error(
+                    "Unexpected error during test Web Push for employee %s: %s",
+                    employee_id,
+                    outcome.error_summary,
+                )
+                errors.append(_format_webpush_error_da(None))
+            else:
                 logger.warning(
                     "Test Web Push failed for employee %s (status=%s, body=%r): %s",
                     employee_id,
-                    status_code,
-                    resp_text,
-                    exc,
+                    outcome.status_code,
+                    outcome.response_text,
+                    outcome.error_summary,
                 )
-                if status_code in (404, 410):
+                if outcome.status_code in (404, 410):
                     expired_endpoints.append(sub.endpoint)
-                errors.append(_format_webpush_error_da(status_code, exc))
-            except Exception as exc:
-                failed_count += 1
-                logger.exception(
-                    "Unexpected error during test Web Push for employee %s",
-                    employee_id,
-                )
-                errors.append(_format_webpush_error_da(None, exc))
+                errors.append(_format_webpush_error_da(outcome.status_code, outcome.response_text))
 
         removed_expired_count = 0
         if expired_endpoints:

@@ -54,12 +54,12 @@ This Phase 0 artefact resolves all open planning questions (`OQ-4` and `OQ-5` fr
 
 - **Decision**: Structure the Python 3.13 / FastAPI backend into three strictly downward-pointing packages under `backend/src/bodyshift/`:
   - `presentation/` (FastAPI routers, WebSocket endpoints, Pydantic request/response DTOs, cookie/RBAC dependencies, HTTP/WS error handlers)
-  - `business/` (use-case services, authoritative Danish labour-law & competency engine `business/rules/`, supplement/payroll calculator, RFC 5545 `.ics` builder, notification dispatcher)
-  - `data/` (`psycopg_pool` connection management, `UnitOfWork` transaction context, plain-Python persistence dataclasses, parameterised SQL repositories, schema bootstrap & seed runner)
+  - `business/` (use-case services, authoritative 9-rule Danish labour-law, competency & store engine `business/rules/`, supplement/payroll calculator, RFC 5545 `.ics` builder, quiet-mode notification orchestrator)
+  - `data/` (`psycopg_pool` connection management, `UnitOfWork` transaction context, plain-Python persistence dataclasses, parameterised SQL repositories, outbound W3C Web Push HTTP gateway `webpush_gateway.py`, schema bootstrap & seed runner)
 - **Rationale**:
   - Enforces strict unidirectional static and runtime dependencies: `presentation → business → data`.
-  - `data/` exposes plain Python dataclasses (`UUID`, `datetime`, `date`, `time`, `Decimal`, `str`, `bool`) and repository/UnitOfWork methods without leaking `psycopg` types or SQL strings upward, and **never** imports from `business/` or `presentation/` (preventing circular dependencies).
-  - `business/` depends only on Python stdlib, `pywebpush`/`cryptography`/`pwdlib` helpers, and `data/` repository contracts (injected via `UnitOfWork` factory so unit tests pass fast in-memory fakes with zero database dependency).
+  - `data/` exposes plain Python dataclasses (`UUID`, `datetime`, `date`, `time`, `Decimal`, `str`, `bool`), repository/UnitOfWork methods, and the outbound Web Push gateway without leaking `psycopg` or `pywebpush` types upward, and **never** imports from `business/` or `presentation/` (preventing circular dependencies).
+  - `business/` depends only on Python stdlib, pure in-memory `cryptography`/`pwdlib` helpers, and `data/` repository & Web Push gateway contracts (injected via `UnitOfWork` factory / callable gateway so unit tests pass fast in-memory fakes with zero database or network dependency).
   - Replacing PostgreSQL requires modifying only `data/` and container configuration (`constitution.md` Principle III).
   - Verified automatically via an AST-based architectural boundary test (`backend/tests/architecture/test_layer_boundaries.py`).
 - **Alternatives considered**:

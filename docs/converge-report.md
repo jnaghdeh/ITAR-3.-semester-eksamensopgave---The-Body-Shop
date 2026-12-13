@@ -1,7 +1,7 @@
 # BodyShift Final Convergence & Verification Audit Report (`D8`)
 
 **Feature**: `001-bodyshift-mvp` — BodyShift (*The Body Shop – Frederiksberg Centret*)  
-**Audit Date**: 2026-12-04  
+**Audit Date**: 2026-12-13 (re-verified after Layer 3 `webpush_gateway.py` architecture hardening & TO-BE diagram sync)  
 **Audited Against**: [constitution.md](../.specify/memory/constitution.md) (v1.3.0) · [spec.md](../specs/001-bodyshift-mvp/spec.md) (`US-01`–`US-19`, `FR-001`–`FR-033`, `SC-001`–`SC-008`) · [plan.md](../specs/001-bodyshift-mvp/plan.md) · [data-model.md](../specs/001-bodyshift-mvp/data-model.md) · [openapi.yaml](../specs/001-bodyshift-mvp/contracts/openapi.yaml) · [realtime-and-external-interfaces.md](../specs/001-bodyshift-mvp/contracts/realtime-and-external-interfaces.md) · [tasks.md](../specs/001-bodyshift-mvp/tasks.md) (`T001`–`T182`) · [quickstart.md](../specs/001-bodyshift-mvp/quickstart.md)  
 **Overall Verdict**: **CONVERGED — 182 / 182 tasks complete (`100 %`), 0 open gaps, 0 test failures (`242` backend + `56` frontend passed), 0 lint/type errors.**
 
@@ -72,7 +72,7 @@ Zero `missing`, `partial`, `contradicts`, or `unrequested` gaps remain against `
 | --- | --- | --- |
 | **I. Spec-Driven Development** | `spec.md`, `plan.md`, `data-model.md`, `tasks.md` (`182 / 182 [X]`), `requirements.md` (`16 / 16 [x]`), `pre-implement.md` (`38 / 38 [x]`), and cross-level updates synchronised through Batch 35 (`T181`). | **PASS** |
 | **II. Bilingual Governance** | 100 % Danish UI labels, statuses, compliance warnings, notifications, `.ics` summaries, CSV headers, and all 5 explicit `FR-006` zero-state messages; English source code, identifiers, OpenAPI descriptions, and engineering docs. | **PASS** |
-| **III. Strict 3-Layer Backend** | `backend/tests/architecture/test_layer_boundaries.py`: **30 / 30 AST checks passed** (strict downward-only `presentation → business → data`, with `main.py` as sole composition root; synthetic violation guards verified). | **PASS** |
+| **III. Strict 3-Layer Backend** | `backend/tests/architecture/test_layer_boundaries.py`: **30 / 30 AST checks passed** (strict downward-only `presentation → business → data`, with `main.py` as sole composition root; zero HTTP/network client imports `pywebpush`/`requests`/`httpx`/`urllib.request` in `business/`; outbound W3C Web Push HTTP delivery isolated in Layer 3 `data/webpush_gateway.py`; synthetic violation guards verified). | **PASS** |
 | **IV. OpenAPI 3.0.3 & External Boundaries** | `backend/tests/contract/test_openapi_sync.py`: **4 / 4 passed** with **`DEFERRED_WAVE2_WAVE3_OPERATIONS = frozenset()`** — 100 % of `contracts/openapi.yaml` paths, HTTP methods, response codes, `2xx` media types, parameters, `cookieAuth`, and component schemas match live `app.openapi()`. Swagger UI live on `:8081` (`HTTP 200`). | **PASS** |
 | **V. PostgreSQL 17 SSOT & Resilience** | All 31 tables in `001_schema.sql` on named volume `bodyshift_pgdata`; idempotent schema & seed bootstrap (`seed.py`) preserves existing volume rows across container rebuilds/restarts; `pg_dump` / `pg_restore --clean --if-exists` and `HTTP 503 DATABASE_UNAVAILABLE` Danish outage banner with unsaved form-state preservation verified. | **PASS** |
 | **VI. Danish Labour-Law & Payroll Authority** | All 9 compliance & store rules (`REST_11H`, `WEEKLY_DAY_OFF`, `MAX_48H_AVG`, `MANDATORY_BREAK_6H`, `SHIFT_CONFLICT`, `KEYHOLDER_COVERAGE`, `NYANSAT_SUPERVISION`, `MIN_STAFFING_2`, `SHIFT_TYPE_HOURS`) + deterministic `FR-033` auto-scheduler + Danish holidays (Store Bededag excluded) + minute-by-minute Copenhagen supplements (`+29`/`+52`/`+58 kr./t`) + immutable `compliance_overrides`, `time_entry_audit_logs`, and `payroll_exports` snapshots verified in `tests/unit/` and `tests/integration/`. | **PASS** |
@@ -111,14 +111,14 @@ All 19 team-authored design principles from `context/team/ui-designprincipper/de
 
 ---
 
-## 6. Automated Verification Run Log (`2026-12-04`)
+## 6. Automated Verification Run Log (`2026-12-13`)
 
 | Check | Command | Observed Result |
 | --- | --- | --- |
 | Stack Build & Startup | `docker compose up -d --build` | All 4 containers built & started cleanly (`db` healthy → `backend` → `frontend` → `swagger-ui`) |
 | Backend Lint | `docker compose exec -T backend ruff check src tests` | `All checks passed!` (`0` errors) |
-| Full Backend Suite | `docker compose exec -T backend pytest -q` | **`242 passed`**, `0 failed` (`77.98s`) |
-| Architecture AST | `tests/architecture/test_layer_boundaries.py` | **`30 / 30 passed`** |
+| Full Backend Suite | `docker compose exec -T backend pytest -q` | **`242 passed`**, `0 failed` (`41.13s`, incl. Layer 3 `webpush_gateway.py` refactor) |
+| Architecture AST | `tests/architecture/test_layer_boundaries.py` | **`30 / 30 passed`** (incl. outbound HTTP/network ban in `business/`) |
 | OpenAPI 3.0.3 Parity | `tests/contract/test_openapi_sync.py` | **`4 / 4 passed`** (`0` deferred ops) |
 | Security / RBAC / GDPR | `tests/security/test_rbac_gdpr_revocation.py` | **All passed** (`401`/`403`/WS/revocation/push-unbind/`503`) |
 | Seed & Holiday Matrix | `tests/unit/test_batch3_foundation.py` | **All passed** (isolated PostgreSQL 17 schemas across 7 anchor dates, 9 accounts, full-month schedule & time entries) |

@@ -517,7 +517,16 @@ class TestBatch3LayerHygiene:
         for py_file in (SRC_ROOT / "business").rglob("*.py"):
             for mod in self._imports_in_file(py_file):
                 assert not mod.startswith(
-                    ("fastapi", "starlette", "psycopg", "bodyshift.presentation")
+                    (
+                        "fastapi",
+                        "starlette",
+                        "psycopg",
+                        "pywebpush",
+                        "requests",
+                        "httpx",
+                        "urllib.request",
+                        "bodyshift.presentation",
+                    )
                 ), f"Business file {py_file} must not import {mod}"
 
         for py_file in (SRC_ROOT / "data").rglob("*.py"):

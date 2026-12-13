@@ -61,7 +61,7 @@ docker compose exec -T backend pytest -v
 
 # Targeted verification suites (Constitution Principle IX):
 docker compose exec -T backend pytest tests/architecture/ -v   # AST 3-layer downward-only import verifier
-docker compose exec -T backend pytest tests/unit/rules/ -v     # 7 Danish labour-law & competency boundary rules
+docker compose exec -T backend pytest tests/unit/rules/ -v     # 9 Danish labour-law, competency & store boundary rules
 docker compose exec -T backend pytest tests/unit/exporters/ -v # salary.dk supplement math, UTF-8 BOM CSV & RFC 5545 .ics
 docker compose exec -T backend pytest tests/contract/ -v       # 100% OpenAPI 3.0.3 parity against contracts/openapi.yaml
 docker compose exec -T backend pytest tests/security/ -v       # 401 vs 403 matrix, GDPR redaction, WS 4401/4403 & 503 outage

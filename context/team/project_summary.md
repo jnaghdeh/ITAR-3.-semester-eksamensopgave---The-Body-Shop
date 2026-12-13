@@ -38,7 +38,7 @@ flowchart TB
 
     FD -->|"Pains, Gaps & TO-BE flows"| SU["2. SYSTEMUDVIKLING<br/>Brugerrejse (Freja & Anna) → 4 Pain-klynger<br/>→ 19 danske User Stories (US-01..US-19) + MoSCoW + FURPS+<br/>→ GitHub Spec Kit: Constitution → Specify → Clarify<br/>→ Plan → Tasks → Implement → Converge<br/>→ 19 UI-designprincipper + 7 fejlrettelsesrunder + Tænke-højt-test"]
 
-    SU -->|"Spec Kit (spec, plan, tasks, OpenAPI)"| SWA["3. SOFTWAREARKITEKTUR & IT-INFRASTRUKTUR<br/>3-lags backend (presentation → business → data) + AST-test<br/>PostgreSQL 17 SSOT (31 tabeller) + Docker Compose (4 containere)<br/>Nginx (:8080) + OpenAPI 3.0.3 / Swagger UI (:8081)<br/>HttpOnly sessions (401 vs. 403 RBAC) + GDPR (0 tlf.nr.)<br/>7-regel lovmotor + WebSocket + Web Push + .ics + salary.dk CSV"]
+    SU -->|"Spec Kit (spec, plan, tasks, OpenAPI)"| SWA["3. SOFTWAREARKITEKTUR & IT-INFRASTRUKTUR<br/>3-lags backend (presentation → business → data) + AST-test<br/>PostgreSQL 17 SSOT (31 tabeller) + Docker Compose (4 containere)<br/>Nginx (:8080) + OpenAPI 3.0.3 / Swagger UI (:8081)<br/>HttpOnly sessions (401 vs. 403 RBAC) + GDPR (0 tlf.nr.)<br/>9-regel lov- & kompetencemotor + WebSocket + Web Push + .ics + salary.dk CSV"]
 ```
 
 ### Sporbarhedstabel fra Problem til Kode (Eksempler på Den Røde Tråd)
@@ -87,7 +87,7 @@ Gruppen anvendte den udvidede 6-fase model fra undervisningen:
 
 ### 4.2 Fra Brugerrejse & VPC til 19 User Stories (`context/team/User Story.md`)
 De 4 Pain-klynger og begge VPC'er blev transformeret direkte til **5 Epics (`E1`–`E5`)** og **19 danske User Stories (`US-01`–`US-19`)** i INVEST-format med testbare *Given/When/Then* acceptkriterier (*Givet … når … så …*) og 100 % verificeret sporbarhed til samtlige koder i medarbejder- og chef-VPC'en:
-- **Wave 1A (`Must Have`, 7 stories):** `US-01`–`US-02` (Adgang, GDPR-profiler, deaktivering) + `US-03`–`US-07` (Utilgængelighed, kladdeplanlægning, 7-regel motor + nød-override, SSOT-udgivelse, mobil *"Min vagtplan"* & `.ics`-kalendersynk). *Milepæl: Papirvagtplanen erstattes.*
+- **Wave 1A (`Must Have`, 7 stories):** `US-01`–`US-02` (Adgang, GDPR-profiler, deaktivering) + `US-03`–`US-07` (Utilgængelighed, kladdeplanlægning, lov- & kompetencemotor [7 grundregler, udvidet til 9 i Batch 27] + nød-override, SSOT-udgivelse, mobil *"Min vagtplan"* & `.ics`-kalendersynk). *Milepæl: Papirvagtplanen erstattes.*
 - **Wave 1B (`Must Have`, 7 stories):** `US-10`–`US-13` (Forhåndsvaliderede vagtbytter, 1-kliks godkendelse, akut sygdom & frigivelse) + `US-14`–`US-16` (Kontekstbaseret vagtchat med *"Overtag"*, opslagstavle med læsekvitteringer, 1-til-1/gruppechat, fritidsro & Web Push). *Milepæl: Privat WhatsApp pensioneres 100 %.*
 - **Wave 1C (`Must Have`, 2 stories):** `US-18`–`US-19` (Aktiv stempling ind/ud, afvigelser, timekontrol med tillæg & `salary.dk` CSV-eksport). *Milepæl: Produktionsklar MVP.*
 - **Wave 2 (`Should Have`, 2 stories):** `US-08`–`US-09` (1/2/4-ugers vagtskabeloner, normtimer/lønbudget, samlet fraværskalender).
@@ -137,7 +137,7 @@ Hele applikationen er udviklet gennem **GitHub Spec Kit** i `.specify/` og `spec
 ### Focus 2 — Kvalitetsattributter & "Klar til produktion"
 - **Top 3 prioriterede kvalitetsattributter:**
   1. **Sikkerhed & GDPR-privatliv:** `401` vs. `403` RBAC, `HttpOnly` sessions, `Argon2id` hashing, 0 eksponerede telefonnumre/lønninger/sygenoter, `< 1s` adgangsspærring ved deaktivering, 0 secrets i Git.
-  2. **Dataintegritet & Lovoverholdelse:** Én relationel PostgreSQL `SSOT`, server-side 7-regel motor, `SELECT ... FOR UPDATE` mod race conditions, uforanderlige audit-logs (`compliance_overrides`, `time_entry_audit_logs`, `payroll_exports`).
+  2. **Dataintegritet & Lovoverholdelse:** Én relationel PostgreSQL `SSOT`, server-side 9-regel motor (7 lov-/kompetenceregler + 2 butiksregler), `SELECT ... FOR UPDATE` mod race conditions, uforanderlige audit-logs (`compliance_overrides`, `time_entry_audit_logs`, `payroll_exports`).
   3. **Ydeevne & Mobil-først brugervenlighed:** Vagtplan, regelkontrol og chat svarer på **`< 2,0 sek.`** (`SC-001`); `salary.dk` CSV-eksport på **`< 3,0 sek.`** (`SC-002`); responsiv React PWA ned til `375 px` uden vandret scroll + `>= 44×44 px` trykflader.
 - **Bevidst fravalgt i MVP:** Multi-butik multi-tenancy og horisontal multi-node clustering (unødig kompleksitet for én enkelt butik med ~9 ansatte).
 - **Dokumentation af produktionsparathed:** Omfattende automatiseret testdækning (`backend/tests/{architecture,unit,contract,integration,security}` + `frontend/tests/batch27..34` + `foundation.test.mjs`), streng OpenAPI-kontraktparitet og `503` DB-nedbrudshåndtering.
@@ -149,6 +149,7 @@ flowchart TB
     subgraph Clients["Eksterne Klienter & Virksomhedsgrænser"]
         EmpMobile["Butiksmedarbejder Smartphone<br/>(React/TS/Tailwind PWA + Service Worker)"]
         MgrDesktop["Butikschef Desktop (Færøerne / Butik)<br/>(Browser)"]
+        DevBrowser["Udvikler / Klient Browser<br/>(API-kontrakt)"]
         ExtCal["Apple / Google Kalender<br/>(RFC 5545 .ics Pull)"]
         PushSvc["Browser Push Service<br/>(W3C Web Push / VAPID)"]
         SalaryDK["salary.dk & Bogholder<br/>(UTF-8 BOM CSV Upload)"]
@@ -156,27 +157,28 @@ flowchart TB
 
     subgraph DockerHost["Docker Compose Stack (bodyshift_internal bridge netværk)"]
         Nginx["frontend container: Nginx (:8080 -> :80)<br/>Statisk PWA + Single-Origin Reverse Proxy (/api, /ws)"]
-        Swagger["swagger-ui container (:8081 -> :8080)<br/>Viser specs/001-bodyshift-mvp/contracts/openapi.yaml"]
+        Swagger["swagger-ui container (:8081 -> :8080)<br/>Viser specs/001-bodyshift-mvp/contracts/openapi.yaml (62 paths / 82 ops)"]
 
         subgraph Backend["backend container: Python 3.13 + FastAPI / Uvicorn (:8000 internt)"]
             direction TB
             Pres["1. Presentation Layer (bodyshift.presentation)<br/>17 REST Routers (/api/v1) · WebSocket (/ws) · Pydantic v2 DTOs · 401/403 RBAC"]
-            Biz["2. Business Layer (bodyshift.business)<br/>17 Services · 7-Regel Lov-/Kompetencemotor · Auto-Planlægger<br/>Supplement/CSV Builder · .ics Builder · Notification/VAPID Dispatcher"]
-            Data["3. Data Layer (bodyshift.data)<br/>psycopg_pool · UnitOfWork TX · 13 Parameteriserede Repositories"]
+            Biz["2. Business Layer (bodyshift.business)<br/>17 Services · 9-Regel Lov-, Kompetence- & Butiksmotor · Auto-Planlægger<br/>Supplement/CSV Builder · .ics Builder · Fritidsro-filtrering"]
+            Data["3. Data Layer (bodyshift.data)<br/>psycopg_pool · UnitOfWork TX · 13 Parameteriserede Repositories · W3C Web Push Gateway"]
             Pres --> Biz
             Biz --> Data
         end
 
-        DB[("db container: PostgreSQL 17 (:5432 internt)<br/>SSOT (31 tabeller) + Named Volume (bodyshift_pgdata)")]
-        Data --> DB
+        DB[("db container: PostgreSQL 17 (:5432 internt · pg_isready)<br/>SSOT (31 tabeller i alt) + Named Volume (bodyshift_pgdata)")]
+        Data -->|"TCP :5432 · depends_on: db (service_healthy)"| DB
     end
 
-    EmpMobile <-->|"HTTP/REST + WebSocket (HttpOnly Cookie)"| Nginx
-    MgrDesktop <-->|"HTTP/REST + WebSocket (HttpOnly Cookie)"| Nginx
+    EmpMobile <-->|"HTTP(S) / REST + WS(S) (HttpOnly Cookie · TLS 1.3 i prod)"| Nginx
+    MgrDesktop <-->|"HTTP(S) / REST + WS(S) (HttpOnly Cookie · TLS 1.3 i prod)"| Nginx
+    DevBrowser -.->|"API-dokumentation (HTTP :8081)"| Swagger
     ExtCal -->|"GET /api/v1/calendar/{token}.ics"| Nginx
     MgrDesktop -.->|"Downloader CSV -> Uploader"| SalaryDK
-    Nginx --> Pres
-    Biz -->|"Krypteret VAPID Push"| PushSvc
+    Nginx -->|"Intern proxy (/api, /ws) · depends_on: backend"| Pres
+    Data -->|"Krypteret VAPID Push (HTTPS POST)"| PushSvc
     PushSvc -.->|"OS Pop-up Alert"| EmpMobile
 ```
 
@@ -186,15 +188,15 @@ flowchart TB
 3. **Lag 1 — Presentation (`routes/swaps.py`, `deps.py`):** Validerer DTO (`SwapDecisionRequest`), kører `get_current_user` (SHA-256 cookie-hash → aktiv session + `is_active = TRUE`, ellers `401`), `require_active_password` + `require_manager` (`role == "BUTIKSCHEF"`, ellers `403`), og kalder `SwapService.decide_swap(...)`.
 4. **Lag 2 — Business (`services/swap_service.py`, `rules/engine.py`):** Åbner ACID `UnitOfWork`, evaluerer samtlige arbejdstids- og kompetenceregler på godkendelsestidspunktet (blokerer med `409 ComplianceConflictError` ved regelbrud uden gyldig `OverrideInput`).
 5. **Lag 3 — Data (`repositories/swap_repo.py`, `schedule_repo.py`, `notification_repo.py`) & PostgreSQL 17:** Tager række-lås (`SELECT ... FOR UPDATE`) på vagten mod samtidige godkendelser, opdaterer `shifts.employee_id`, øger `shifts.version` (`.ics SEQUENCE`), indsætter `shift_assignment_tombstones` (`STATUS:CANCELLED` til tidligere ejer), annullerer konkurrerende bud (`ANNULLERET`), gemmer danske notifikationer og udfører `COMMIT`.
-6. **Realtids-broadcast & HTTP-svar:** `NotificationService` sender `swap.updated`, `shift.updated` og `notification.created` over WebSockets (`ConnectionManager`) + W3C Web Push (respekterer `quiet_on_days_off`), og Presentation returnerer `200 OK` JSON tilbage til Annas browser på `< 2 sek.`.
+6. **Realtids-broadcast & HTTP-svar:** `NotificationService` sender `swap.updated`, `shift.updated` og `notification.created` over WebSockets (`ConnectionManager`), evaluerer `quiet_on_days_off` i Lag 2 og delegerer selve det udgående krypterede W3C Web Push HTTP-kald nedad til Lag 3 (`data/webpush_gateway.py`), hvorefter Presentation returnerer `200 OK` JSON tilbage til Annas browser på `< 2 sek.`.
 
 ### Focus 4 — Valg af 3-Lags Arkitektur & Håndhævelse af Grænser
 - **Struktur i `backend/src/bodyshift/`:**
   - `presentation/` (**17 routere**, `ws/`, `schemas/`, `deps.py`, `errors.py`): Kun HTTP/WS-transport, Pydantic-validering, `401`/`403` og fejloversættelse. **Nul** forretningsregler eller SQL.
-  - `business/` (**17 services**, **4 regelmoduler**, **2 eksportmoduler**, `exceptions.py`, `models.py`): Al domænelogik — herunder 7 arbejdstids-/kompetenceregler + `MIN_STAFFING_2` + `SHIFT_TYPE_HOURS` + dansk helligdagsberegning (Meeus/Jones/Butcher påskeformel ekskl. afskaffet *Store Bededag*) + tillægsberegning + deterministisk auto-planlægger. **Nul** afhængighed af FastAPI/HTTP eller `psycopg`.
-  - `data/` (`db.py`, `uow.py`, `records.py`, `sql/001_schema.sql`, `seed.py`, **13 repositories**): Kun PostgreSQL-connection pool, transaktioner og parameteriseret SQL. Returnerer rene Python-dataclasses opad.
+  - `business/` (**17 services**, **4 regelmoduler**, **2 eksportmoduler**, `exceptions.py`, `models.py`): Al domænelogik — herunder **9 regler** (7 arbejdstids-/kompetenceregler + 2 butiksregler: `MIN_STAFFING_2` og `SHIFT_TYPE_HOURS`) + dansk helligdagsberegning (Meeus/Jones/Butcher påskeformel ekskl. afskaffet *Store Bededag*) + tillægsberegning + deterministisk auto-planlægger + server-side fritidsro-filtrering. **Nul** afhængighed af FastAPI/HTTP, udgående netværks-I/O (`pywebpush`/`requests`/`httpx`) eller `psycopg`.
+  - `data/` (`db.py`, `uow.py`, `records.py`, `webpush_gateway.py`, `sql/001_schema.sql`, `seed.py`, **13 repositories**): Al ekstern I/O i nederste lag — PostgreSQL-connection pool, transaktioner, parameteriseret SQL samt udgående W3C Web Push HTTP-gateway (`pywebpush`). Returnerer rene Python-dataclasses opad.
   - `main.py`: Eneste *Composition Root*, der forbinder lagene.
-- **Automatisk verifikation af nedadgående afhængigheder:** `backend/tests/architecture/test_layer_boundaries.py` scanner hele kildekoden via Python **AST** (inkl. `importlib`) og fejler øjeblikkeligt, hvis et lag importerer opad, springer et lag over eller lækker `fastapi`/`psycopg` ind i `business/`.
+- **Automatisk verifikation af nedadgående afhængigheder:** `backend/tests/architecture/test_layer_boundaries.py` scanner hele kildekoden via Python **AST** (inkl. `importlib`) og fejler øjeblikkeligt, hvis et lag importerer opad, springer et lag over eller lækker `fastapi`, `psycopg` eller udgående HTTP-klienter (`pywebpush`/`requests`/`httpx`) ind i `business/`.
 - **Udskiftelighed:** At skifte database kræver kun ændringer i `data/` og Docker-opsætning; at skifte frontend kræver nul ændringer i `business/` eller `data/`.
 
 ### Focus 5 — Integration med Virksomhedens & Eksterne Systemer
@@ -203,7 +205,7 @@ flowchart TB
 - **W3C Web Push (VAPID) + Service Worker (`sw.js`):** Standard RFC 8030/8292 push uden Firebase/vendor lock-in, med `404`/`410`-oprydning, brugerstyret `quiet_on_days_off` og automatisk brugerbinding ved log ind/log ud.
 
 ### Focus 6 — REST-Design & OpenAPI 3.0.3 API-Kontrakt
-- **URL & Ressourcedesign:** Versionspræfiks **`/api/v1/...`**, plural substantiver (`schedules/{id}/shifts`, `swap-requests/{id}/manager-decision`, `time-entries/{id}/approve`, `notifications/read-all`). I alt **62 endpoints / 82 HTTP-operationer** i `specs/001-bodyshift-mvp/contracts/openapi.yaml`.
+- **URL & Ressourcedesign:** Versionspræfiks **`/api/v1/...`**, plural substantiver (`schedules/{id}/shifts`, `swap-requests/{id}/manager-decision`, `time-entries/{id}/approve`, `notifications/read-all`). I alt **62 paths / 82 HTTP-operationer** i `specs/001-bodyshift-mvp/contracts/openapi.yaml`.
 - **Dokumentation & Kontraktparitet:** FastAPI tvinges til **`openapi_version="3.0.3"`** i `main.py`; kontrakten mountes read-only i **`swagger-ui`-containeren på `:8081`**. Testen `backend/tests/contract/test_openapi_sync.py` verificerer automatisk 100 % match på stier, metoder, statuskoder, sikkerhed og alle skemaer (`DEFERRED_WAVE2_WAVE3_OPERATIONS = frozenset()`).
 - **Breaking-change versionering:** Ikke-brydende udvidelser (valgfrie felter/nye endpoints) forbliver i `/api/v1`; brydende ændringer introduceres under `/api/v2/...` i `presentation/api/` over den samme `business/`-kerne i en udfasningsperiode.
 

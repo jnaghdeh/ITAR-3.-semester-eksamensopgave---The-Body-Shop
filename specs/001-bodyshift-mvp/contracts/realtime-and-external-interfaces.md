@@ -45,6 +45,7 @@ This document specifies the three non-REST external/real-time boundaries mandate
 ## 2. W3C Web Push & Service Worker Contract (`OQ-4`, `US-16`)
 
 - **Standard**: RFC 8030 (Web Push) + RFC 8292 (VAPID ECDSA P-256).
+- **3-Layer Boundary**: Layer 2 (`business/services/notification_service.py`) evaluates quiet-mode preferences and formats Danish payloads, then delegates outbound HTTPS push delivery downward to Layer 3 (`data/webpush_gateway.py` via `WebPushSender`), keeping Layer 2 free of network/HTTP libraries.
 - **Server-Side Quiet-Mode Filter (`FR-027`)**:
   Before dispatching a Web Push payload to `push_subscriptions` for `recipient_id`:
   1. If `preferences.web_push_enabled == false` → skip Web Push (in-app DB notification still stored).
