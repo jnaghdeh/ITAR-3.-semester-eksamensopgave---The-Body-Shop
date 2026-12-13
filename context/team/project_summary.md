@@ -140,7 +140,7 @@ Hele applikationen er udviklet gennem **GitHub Spec Kit** i `.specify/` og `spec
   2. **Dataintegritet & Lovoverholdelse:** Én relationel PostgreSQL `SSOT`, server-side 9-regel motor (7 lov-/kompetenceregler + 2 butiksregler), `SELECT ... FOR UPDATE` mod race conditions, uforanderlige audit-logs (`compliance_overrides`, `time_entry_audit_logs`, `payroll_exports`).
   3. **Ydeevne & Mobil-først brugervenlighed:** Vagtplan, regelkontrol og chat svarer på **`< 2,0 sek.`** (`SC-001`); `salary.dk` CSV-eksport på **`< 3,0 sek.`** (`SC-002`); responsiv React PWA ned til `375 px` uden vandret scroll + `>= 44×44 px` trykflader.
 - **Bevidst fravalgt i MVP:** Multi-butik multi-tenancy og horisontal multi-node clustering (unødig kompleksitet for én enkelt butik med ~9 ansatte).
-- **Dokumentation af produktionsparathed:** Omfattende automatiseret testdækning (`backend/tests/{architecture,unit,contract,integration,security}` + `frontend/tests/batch27..34` + `foundation.test.mjs`), streng OpenAPI-kontraktparitet og `503` DB-nedbrudshåndtering.
+- **Dokumentation af produktionsparathed:** Omfattende automatiseret testdækning (`backend/tests/{architecture,unit,contract,integration,security}` + `frontend/tests/batch27..35` + `foundation.test.mjs`), streng OpenAPI-kontraktparitet og `503` DB-nedbrudshåndtering.
 
 ### Focus 3 — Arkitekturdiagram & End-to-End Request Trace
 
