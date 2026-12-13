@@ -108,7 +108,7 @@ Hele applikationen er udviklet gennem **GitHub Spec Kit** i `.specify/` og `spec
 4. **`Plan` (`plan.md`, `research.md`, `data-model.md`, `contracts/`, `quickstart.md`):**
    - Fastlægger 3-lags Python-arkitekturen, 31 PostgreSQL-tabeller, den kanoniske OpenAPI `3.0.3` kontrakt (`62` paths / `82` operationer), WebSocket/Web Push/`.ics`/CSV-protokoller, alle 10 arkitekturbeslutninger (`R-01`–`R-10`) og opdelingen af Wave 1 i sub-waves `1A`, `1B` og `1C`.
 5. **`Tasks` (`tasks.md` & `context/team/implementerings-batches.md`):**
-   - Nedbryder arbejdet i afhængighedsstyrede, testbare tasks organiseret i overskuelige implementerings-batches (`Batch 1`–`35`, i alt **182 tasks `T001`–`T182`**) med menneskeligt diff-review og testkørsel før hvert commit (Princip X).
+   - Nedbryder arbejdet i afhængighedsstyrede, testbare tasks organiseret i overskuelige implementerings-batches (`Batch 1`–`35`, i alt **182 tasks `T001`–`T182`**), hvor teamet før hvert commit godkendte agentens opsummering af ændringerne op mod automatiserede testresultater og løbende manuel afprøvning i browser/på mobil (Princip X).
 6. **`Implement` & Iterativ Brugervalidering (`Batch 1`–`35`):**
    - **Batches 1–26 (`T001`–`T140`):** Implementerer hele Wave 1A, 1B, 1C, 2, 3 samt Phase 22 (inkl. teamets **19 UI-designprincipper** fra `context/team/ui-designprincipper/designprincipper.md`: OKLCH-farveskala, `tabular-nums`, kerning/leading, `safe-area` til iPhone notch, `>= 44×44 px` touch targets, IME-sikker `Enter` to submit, Jakob's Law, Gestalt-gruppering og `< 300ms` afbrydelige animationer).
    - **Batches 27–34 (`T141`–`T175`):** Efter grundig gennemtestning i browser og på mobil indsamlede teamet konkrete fejl og UX-forbedringer i `context/team/mistakes/noter_til_vores_system_der_skal_rettes_op_på.md` (alle 97 linjer løst og afkrydset `[X]`):
@@ -239,7 +239,7 @@ flowchart TB
 - **Struktureret AI-styring:** Gemini 4 modelpolitik (`Carbon` til arkitektur/plan/converge, `Neon` til spec/tasks/kerne-logik/sikkerhed, `Hydrogen` til CRUD/UI/dokumentation) + dokumenterede nøgleprompts og kritiske AI-kode-reviews i `docs/prompt-log.md`.
 - **AI-beslutning ændret af teamet (`R-05`):** AI foreslog oprindeligt *stateless JWT tokens i `localStorage` og `?token=` i WebSocket-URL*. Teamet afviste dette og tvang **PostgreSQL-backed `HttpOnly` sessions** igennem, fordi `US-01` kræver øjeblikkelig spærring ved deaktivering (`< 1s`), og `localStorage`/URL-tokens skaber XSS- og log-lækagerisiko. (Flere andre review-ændringer som normaltimer-først pausefradrag og fastfrosset `csv_content`-snapshot er ligeledes dokumenteret i `prompt-log.md`.)
 - **Største arkitektoniske svaghed i produktion (`R-10`):** `ConnectionManager` holder aktive WebSocket-forbindelser i **én proces' RAM** i `backend`. Skulle løsningen skaleres horisontalt til flere backend-containere (f.eks. ved kædeudrulning), ville WebSocket-broadcasts kræve en delt pub/sub-bus (Redis Pub/Sub eller PostgreSQL `LISTEN/NOTIFY`). Desuden er ekstern `.ics`-synk pull-baseret (Google Calendar opdaterer kun hver ~12.–24. time), hvorfor akutte ændringer afhænger af in-app WebSockets og W3C Web Push.
-- **Synligt ejerskab i Git:** Alle tre gruppemedlemmer har løbende reviewede og task-mærkede commits direkte i repoet (`naghdeh`/`jnaghdeh`, `Amiraelk1006`, `MrPandahs`).
+- **Synligt ejerskab i Git:** Alle tre gruppemedlemmer har løbende godkendte, testverificerede og task-mærkede commits direkte i repoet (`naghdeh`/`jnaghdeh`, `Amiraelk1006`, `MrPandahs`).
 
 ---
 

@@ -1,6 +1,6 @@
 <!--
 Sync Impact Report (temporary review artifact — remove before committing if desired)
-- Version change: 1.2.0 → 1.3.0 (MINOR — expanded Principle X & Implement Phase Gate from single-task-only execution to allow small cohesive batches such as Setup or a single User Story slice while preserving mandatory human diff review and test verification)
+- Version change: 1.2.0 → 1.3.0 (MINOR — expanded Principle X & Implement Phase Gate from single-task-only execution to allow small cohesive batches such as Setup or a single User Story slice while preserving mandatory human approval of the agent's change summary, automated test verification, and manual system testing)
 - Modified Principles:
   - X. Human Ownership, Visible Contribution & AI Transparency (updated execution unit from "one task at a time" to "one task or one small cohesive batch (e.g., Setup or a single User Story slice) at a time")
 - Modified Sections:
@@ -193,7 +193,7 @@ Sources: `T1 › Softwarearkitektur og IT-infrastruktur` · `T2 › 2, 6, 9` · 
 
 ### X. Human Ownership, Visible Contribution & AI Transparency
 
-AI is expected throughout Spec Kit and coding. The coding agent MUST implement **one task or one small cohesive batch (e.g., Setup or a single User Story slice) at a time**, and the team member running it MUST review the entire diff and run the relevant tests before committing.
+AI is expected throughout Spec Kit and coding. The coding agent MUST implement **one task or one small cohesive batch (e.g., Setup or a single User Story slice) at a time**, and the team member running it MUST approve the agent's summary of changes against the automated test results and ongoing manual verification of the system before committing.
 
 Every team member MUST author commits to the repository using a consistent Git identity and MUST be able to explain and critically evaluate any part of the system at the exam, including AI-generated code (`T1`, `T2 › 10`).
 
@@ -231,7 +231,7 @@ All 19 Danish user stories MUST be specified in the unified MVP `spec.md` and im
 
 | ID | Deliverable |
 |---|---|
-| `D1` | Source code (3-layer backend + React/TS/Tailwind PWA frontend) with reviewed commits from every group member |
+| `D1` | Source code (3-layer backend + React/TS/Tailwind PWA frontend) with test-verified, team-approved commits from every group member |
 | `D2` | `README.md` with full system architecture diagram, end-to-end request trace, `docker compose up` guide, DB persistence/backup/restore procedure, and secret-rotation procedure |
 | `D3` | `CONTRIBUTE.md` (exact filename) with developer workflow, test commands, commit conventions, and Gemini 4 model-selection guide |
 | `D4` | Swagger UI running in a Docker container via `docker compose up` |
@@ -268,7 +268,7 @@ All 19 Danish user stories MUST be specified in the unified MVP `spec.md` and im
 - **Plan:** MUST pass the Constitution Check below before research and again after design, and resolve `OQ-4` and `OQ-5`.
 - **Tasks:** Small, concrete, dependency-ordered tasks grouped by user story and structured into Wave 1 (Must), Wave 2 (Should), and Wave 3 (Could), including all unit, contract, and security tests required by Principle IX.
 - **Checklist & Analyze:** `/speckit-checklist` and `/speckit-analyze` MUST run at least once before `Implement` to verify quality and cross-artefact consistency across `constitution.md`, `spec.md`, `plan.md`, and `tasks.md`.
-- **Implement:** Execute one task or one small cohesive batch (e.g., Setup or a single User Story slice) at a time; the team member running the agent reviews the complete diff and verifies tests before committing.
+- **Implement:** Execute one task or one small cohesive batch (e.g., Setup or a single User Story slice) at a time; the team member running the agent approves the agent's change summary against passing automated tests and ongoing manual browser/mobile testing before committing.
 - **Converge:** Verify the implementation against `spec.md`, `plan.md`, `tasks.md`, OpenAPI contract, security/GDPR rules, and all 19 stories' acceptance criteria; gaps become new tasks; repeat until closed and commit the final report (`D8`).
 
 ### Constitution Check
@@ -291,7 +291,7 @@ Every `plan.md` MUST answer yes to each gate below or explicitly record and just
 ### Commits and Review (`TD`, `T1`)
 
 - Team members commit directly to `main`; pull requests are not required.
-- Before every commit, the member MUST review the agent's full diff and run the automated test suite. Any change to Dockerfiles, `docker-compose.yml`, Nginx config, or database schema MUST also be verified with `docker compose up`.
+- Before every commit, the member MUST approve the agent's summary of changes against the automated test suite results and ongoing manual testing of affected workflows. Any change to Dockerfiles, `docker-compose.yml`, Nginx config, or database schema MUST also be verified with `docker compose up`.
 - Commit messages SHOULD reference the task ID (e.g., `feat(T012): enforce 11-hour rest rule in shift validator`).
 - The team reviews recent commits together at team check-ins and updates `docs/prompt-log.md` for key prompts.
 

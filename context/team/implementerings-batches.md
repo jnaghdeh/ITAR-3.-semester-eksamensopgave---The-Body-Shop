@@ -2,7 +2,7 @@
 
 Denne liste indeholder samtlige **182 tasks (`T001`–`T182`)** fra `specs/001-bodyshift-mvp/tasks.md` opdelt i **35 sammenhængende batches** i den præcise rækkefølge, de skal køres med `/speckit-implement`.
 
-Kør én batch ad gangen, gennemse diff'et, kør de relevante tests, og commit før næste batch startes.
+Kør én batch ad gangen, godkend agentens opsummering af ændrede filer op mod de relevante testresultater og løbende manuel afprøvning i browseren, og commit før næste batch startes.
 
 Skriv altid dette efter `/speckit-implement TXXX-TXXX`:
 `Kør relevante tests til sidst og giv mig en kort oversigt over ændrede filer, testresultat og hvad jeg evt. bør tjekke manuelt i browseren, før jeg committer.`

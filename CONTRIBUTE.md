@@ -18,19 +18,19 @@ Every feature change in BodyShift follows the governed Spec Kit lifecycle rather
 2. **Specification & Clarification (`specs/001-bodyshift-mvp/spec.md`)**: All 19 Danish user stories (`US-01`–`US-19`), functional requirements (`FR-001`–`FR-033`), and closed domain rules (`OQ-1`–`OQ-5`).
 3. **Plan & Contracts (`plan.md`, `data-model.md`, `contracts/openapi.yaml`, `contracts/realtime-and-external-interfaces.md`)**: Authoritative 3-layer design, PostgreSQL 17 schema, and OpenAPI `3.0.3` contract.
 4. **Tasks (`tasks.md`)**: Dependency-ordered tasks (`T001`–`T182`) grouped into MoSCoW waves (`Wave 1A`, `Wave 1B`, `Wave 1C`, `Wave 2`, `Wave 3`, `Phase 22`) and post-verification refinement & auto-scheduler phases (`Phases 23–31`).
-5. **Implement & Converge**: Execute one coherent task or small batch at a time, run automated tests, review the full diff, commit, and verify 100 % spec parity via `/speckit-converge` (`docs/converge-report.md`).
+5. **Implement & Converge**: Execute one coherent task or small batch at a time, run automated tests, approve the agent's change summary against test results and manual browser/mobile verification, commit, and verify 100 % spec parity via `/speckit-converge` (`docs/converge-report.md`).
 
 ---
 
-## 2. One-Task / Small-Batch Diff Review Rule
+## 2. Small-Batch Approval & Verification Rule
 
-To guarantee genuine human ownership of all AI-assisted code (`T2 › 10`, Principle X):
+To guarantee genuine human ownership of all AI-assisted work (`T2 › 10`, Principle X):
 
-- **Never generate giant unreviewed diffs**: Run `/speckit-implement` on one task or one cohesive user-story batch at a time (see `context/team/implementerings-batches.md`).
-- **Review every diff before committing**: Inspect `git status` and `git diff` to verify:
-  1. Strict three-layer downward-only backend imports (`presentation → business → data`, zero upward imports, zero SQL in `presentation` or `business`).
-  2. Exact OpenAPI `3.0.3` parity (`specs/001-bodyshift-mvp/contracts/openapi.yaml`) and strict `401` vs. `403` RBAC separation.
-  3. Zero GDPR leaks (no private phone numbers anywhere; no colleague wages, sick notes, or private time entries in colleague DTOs).
+- **Never generate giant unverified batches**: Run `/speckit-implement` on one task or one cohesive user-story batch at a time (see `context/team/implementerings-batches.md`).
+- **Approve every batch before committing**: Review the agent's summary of changed files alongside automated test/lint results (`pytest`, `ruff`, `tsc`, `npm test`) and ongoing manual browser/mobile testing (checking `git status` for staged files) to verify:
+  1. Strict three-layer downward-only backend imports (`presentation → business → data`, enforced by `test_layer_boundaries.py`).
+  2. Exact OpenAPI `3.0.3` parity (`specs/001-bodyshift-mvp/contracts/openapi.yaml`, enforced by `test_openapi_sync.py`) and strict `401` vs. `403` RBAC separation.
+  3. Zero GDPR leaks (no private phone numbers anywhere; no colleague wages, sick notes, or private time entries in colleague DTOs, enforced by `test_rbac_gdpr_revocation.py`).
   4. Danish user-facing labels/messages and English code/comments/engineering docs.
   5. Zero real secrets or `.env` files staged in Git.
 - **Keep `tasks.md` synchronized**: Mark completed tasks `[X]` only after all relevant automated tests and lint checks pass.
